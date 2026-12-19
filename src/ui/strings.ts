@@ -43,6 +43,10 @@ const strings = {
     players: 'Players',
     waitingHost: 'Waiting for the host to start the race…',
     raceInProgress: 'Race in progress. You will join when it ends.',
+    items: 'Items',
+    nitro: 'Nitro',
+    bolt: 'Bolt',
+    oil: 'Oil',
   },
   es: {
     title: 'Loop',
@@ -88,6 +92,10 @@ const strings = {
     players: 'Jugadores',
     waitingHost: 'Esperando que el anfitrión empiece la carrera…',
     raceInProgress: 'Carrera en curso. Entrás cuando termine.',
+    items: 'Ítems',
+    nitro: 'Nitro',
+    bolt: 'Perno',
+    oil: 'Aceite',
   },
 };
 

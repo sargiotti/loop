@@ -6,7 +6,7 @@ import type { SimState } from './loop';
 import { raceConfig } from './race';
 
 const DT = 1 / 60;
-const GAS = { throttle: 1 as const, brake: 0 as const, steer: 0, drift: false };
+const GAS = { throttle: 1 as const, brake: 0 as const, steer: 0, drift: false, item: false };
 
 function run(state: SimState, seconds: number): void {
   const n = Math.round(seconds / DT);

@@ -1,5 +1,7 @@
 // Sesión del Invitado o Espectador (sin DOM): manda sus controles al Anfitrión y dibuja lo que este
 // difunde, interpolando con retraso. No simula. ADR 0002.
+import { BOX_COUNT } from '../sim/items';
+import type { ItemObject } from '../sim/items';
 import { createRace } from '../sim/race';
 import type { Race } from '../sim/race';
 import type { KartInput, KartState } from '../sim/kart';
@@ -35,6 +37,9 @@ export function interpolateKart(a: KartSnap, b: KartSnap, u: number): KartSnap {
     driftLevel: b.driftLevel,
     boosting: b.boosting,
     offTrack: b.offTrack,
+    nitro: b.nitro,
+    item: b.item,
+    itemRoll: b.itemRoll,
   };
 }
 
@@ -49,6 +54,8 @@ export interface ClientView {
   accelLong: number[]; // m/s² longitudinal por kart (de la diferencia entre snaps)
   race: Race;
   raceTime: number;
+  boxes: boolean[]; // caja i activa
+  objects: ItemObject[]; // objetos de Ítem sueltos
 }
 
 // KartState mínimo para `buildKartFrame`.
@@ -56,7 +63,7 @@ export function kartStateFromSnap(k: KartSnap, accelLong: number): KartState {
   return {
     x: k.x, z: k.z, heading: k.heading, vx: k.vx, vz: k.vz, trackHint: 0,
     drifting: k.drifting, driftDir: 0, driftCharge: 0, driftLevel: k.driftLevel, driftSlide: k.driftSlide,
-    driftLocked: false, boostTimeLeft: k.boosting ? 1 : 0, yawRate: k.yawRate, steerSmooth: k.steerSmooth,
+    driftLocked: false, boostTimeLeft: k.boosting ? 1 : 0, boostExtra: k.nitro ? 1 : 0, yawRate: k.yawRate, steerSmooth: k.steerSmooth,
     impact: k.impact, accelLong, offTrack: k.offTrack,
   };
 }
@@ -130,7 +137,7 @@ export function createClientSession(
   }, PING_EVERY_MS);
 
   const sameInput = (a: KartInput, b: KartInput): boolean =>
-    a.throttle === b.throttle && a.brake === b.brake && a.steer === b.steer && a.drift === b.drift;
+    a.throttle === b.throttle && a.brake === b.brake && a.steer === b.steer && a.drift === b.drift && a.item === b.item;
 
   const sample = (hostTime: number): ClientView | null => {
     if (snaps.length === 0) return null;
@@ -154,7 +161,8 @@ export function createClientSession(
       accel = a.karts.map(() => 0);
     }
     const hud = raceFromSnap(a, race);
-    return { karts, accelLong: accel, race: hud, raceTime };
+    const boxes = Array.from({ length: BOX_COUNT }, (_, j) => (a.boxes & (1 << j)) !== 0);
+    return { karts, accelLong: accel, race: hud, raceTime, boxes, objects: a.objects };
   };
 
   return {

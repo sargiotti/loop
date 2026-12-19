@@ -11,7 +11,7 @@ import { createSimState } from '../sim/loop';
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 const track = buildTrack(testLoop);
-const GO = { throttle: 1 as const, brake: 0 as const, steer: 0, drift: false };
+const GO = { throttle: 1 as const, brake: 0 as const, steer: 0, drift: false, item: false };
 
 function setup() {
   const net = createMemoryNetwork();
@@ -52,7 +52,7 @@ describe('Carrera en red', () => {
   it('interpola la posición y el rumbo por el camino corto', () => {
     const base: KartSnap = {
       x: 0, z: 0, heading: 0, vx: 0, vz: 0, steerSmooth: 0, driftSlide: 0, drifting: false,
-      driftLevel: 0, boosting: false, yawRate: 0, impact: 0, offTrack: false,
+      driftLevel: 0, boosting: false, yawRate: 0, impact: 0, offTrack: false, nitro: false, item: null, itemRoll: 0,
     };
     const deg = Math.PI / 180;
     const a = { ...base, x: 0, heading: 350 * deg };
@@ -72,6 +72,19 @@ describe('Carrera en red', () => {
     expect(back.phase).toBe('countdown');
     expect(back.racers).toHaveLength(2);
     expect(decodeSnap({ t: 1 })).toBeNull();
+  });
+
+  it('snap: lleva cajas apagadas, Ítem y ruleta de cada kart', () => {
+    const sim = createSimState(track, 2);
+    sim.boxes[3].cooldown = 2;
+    sim.kartItems[1].item = 'nitro';
+    sim.kartItems[0].roll = 0.5;
+    const back = decodeSnap(JSON.parse(JSON.stringify(encodeSnap(sim, 50))))!;
+    expect(back.boxes & (1 << 3)).toBe(0);
+    expect(back.boxes & (1 << 4)).not.toBe(0);
+    expect(back.karts[1].item).toBe('nitro');
+    expect(back.karts[0].itemRoll).toBe(0.5);
+    expect(back.objects).toEqual([]);
   });
 
   it('un snap viejo que llega después del restart se ignora', async () => {

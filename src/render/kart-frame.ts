@@ -21,6 +21,7 @@ export function buildKartFrame(kart: KartState, prev: KartState, a: number, whee
     driftLevel: kart.driftLevel,
     driftSlide: lerp(prev.driftSlide, kart.driftSlide),
     boosting: kart.boostTimeLeft > 0,
+    nitro: kart.boostTimeLeft > 0 && kart.boostExtra > 0,
     vx: lerp(prev.vx, kart.vx),
     vz: lerp(prev.vz, kart.vz),
     speed: vf,

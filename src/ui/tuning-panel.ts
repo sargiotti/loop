@@ -1,4 +1,5 @@
 import GUI from 'lil-gui';
+import { defaultItemConfig, itemConfig } from '../sim/items';
 import { defaultKartConfig, kartConfig } from '../sim/kartConfig';
 import type { KartConfig } from '../sim/kartConfig';
 import { t } from './strings';
@@ -111,6 +112,10 @@ export function createTuningPanel(): void {
     const [min, max, step] = MOTION_RANGES[key];
     feel.add(motionConfig, key, min, max, step);
   }
+  const itemsFolder = gui.addFolder(t('items'));
+  itemsFolder.add(itemConfig, 'nitroTime', 0.2, 6, 0.05);
+  itemsFolder.add(itemConfig, 'nitroSpeed', 0, 40, 0.5);
+  itemsFolder.add(itemConfig, 'boxCooldown', 0.5, 15, 0.25);
   const cam = gui.addFolder(t('camera'));
   for (const key of Object.keys(CAMERA_RANGES) as (keyof typeof cameraConfig)[]) {
     const [min, max, step] = CAMERA_RANGES[key];
@@ -125,7 +130,7 @@ export function createTuningPanel(): void {
   inkFolder.add(inkConfig, 'fadeDistance', 10, 300, 1);
   gui.add(
     {
-      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, camera: cameraConfig, ink: inkConfig, motion: motionConfig }, null, 2)),
+      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, items: itemConfig, camera: cameraConfig, ink: inkConfig, motion: motionConfig }, null, 2)),
     },
     'copy',
   ).name(t('copyConfig'));
@@ -137,6 +142,7 @@ export function createTuningPanel(): void {
         Object.assign(kartConfig, scalars);
         kartConfig.driftLevels.splice(0, driftLevels.length, ...driftLevels);
         kartConfig.boostTime.splice(0, boostTime.length, ...boostTime);
+        Object.assign(itemConfig, defaultItemConfig);
         Object.assign(cameraConfig, defaultCameraConfig);
         Object.assign(motionConfig, defaultMotionConfig);
         Object.assign(inkConfig, defaultInkConfig);

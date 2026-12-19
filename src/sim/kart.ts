@@ -8,6 +8,7 @@ export interface KartInput {
   brake: 0 | 1;
   steer: number; // -1..1, + = izquierda
   drift: boolean; // botón de Derrape
+  item: boolean; // botón de Ítem (se usa en el flanco de subida)
 }
 
 export interface KartState {
@@ -24,6 +25,7 @@ export interface KartState {
   driftSlide: number; // rad: apertura visual suavizada (signo = driftDir), se suma al heading al renderizar
   driftLocked: boolean; // tras cancelar, no re-entra hasta soltar el botón
   boostTimeLeft: number; // s de Mini-turbo restantes
+  boostExtra: number; // m/s sobre maxSpeed del Nitro en curso (0 = solo Mini-turbo)
   yawRate: number; // rad/s: giro real del rumbo (se acerca al pedido con inercia)
   steerSmooth: number; // -1..1: dirección ya suavizada (la que ven ruedas y volante)
   impact: number; // m/s de la componente normal del último choque; decae a 0 en ~0.2 s
@@ -31,7 +33,7 @@ export interface KartState {
   offTrack: boolean; // fuera de la Pista en el último paso
 }
 
-export const NO_INPUT: KartInput = { throttle: 0, brake: 0, steer: 0, drift: false };
+export const NO_INPUT: KartInput = { throttle: 0, brake: 0, steer: 0, drift: false, item: false };
 
 const WALL_MARGIN = 4; // m más allá del borde de la Pista
 const FULL_STEER_SPEED = 4; // m/s a partir de los que el giro es completo
@@ -54,6 +56,7 @@ export function createKart(track: Track): KartState {
     driftSlide: 0,
     driftLocked: false,
     boostTimeLeft: 0,
+    boostExtra: 0,
     yawRate: 0,
     steerSmooth: 0,
     impact: 0,
@@ -159,7 +162,8 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
   // Mini-turbo: empuja hacia maxSpeed + boostSpeed; al acabar, vuelve suave a maxSpeed.
   const boosting = k.boostTimeLeft > 0 && !offTrack;
   if (k.boostTimeLeft > 0) k.boostTimeLeft = Math.max(0, k.boostTimeLeft - dt);
-  const boostTarget = cfg.maxSpeed + cfg.boostSpeed;
+  if (k.boostTimeLeft === 0) k.boostExtra = 0;
+  const boostTarget = cfg.maxSpeed + Math.max(cfg.boostSpeed, k.boostExtra);
   if (boosting && vf < boostTarget) vf = Math.min(boostTarget, vf + cfg.boostAccel * dt);
 
   const cap = offTrack ? Math.min(cfg.maxSpeed, cfg.offTrackMaxSpeed) : boosting ? boostTarget : cfg.maxSpeed;

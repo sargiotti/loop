@@ -2,6 +2,8 @@
 import { t } from './strings';
 import { computePositions, raceConfig } from '../sim/race';
 import type { Race } from '../sim/race';
+import { ITEM_KINDS } from '../sim/items';
+import type { ItemKind } from '../sim/items';
 
 const GO_SECONDS = 0.8; // el "GO!" queda en pantalla este tiempo
 const CALLOUT_SECONDS = 2.5; // aviso de vuelta
@@ -19,6 +21,7 @@ export interface HudView {
   raceTime: number; // s de Carrera
   names: string[]; // nombre de cada Corredor (mismo índice que race.racers)
   focus: number; // índice del Corredor de este jugador
+  item?: { item: ItemKind | null; roll: number }; // Ítem del Corredor (ranura arriba al centro)
 }
 
 export interface HudActions {
@@ -40,6 +43,10 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
   const topLeft = el('top:12px;left:12px;white-space:pre;line-height:1.4;');
   const topRight = el('top:12px;right:12px;text-align:right;');
   const countdown = el('top:30%;left:0;right:0;text-align:center;font-size:120px;');
+  const slot = el(
+    'top:12px;left:50%;transform:translateX(-50%);width:120px;height:44px;line-height:44px;text-align:center;' +
+      'border:3px solid #fff;border-radius:8px;background:rgba(0,0,0,0.45);font-size:20px;',
+  );
   const callout = el('top:64px;left:0;right:0;text-align:center;font-size:28px;');
 
   // Pantalla de resultados: panel centrado sobre el juego.
@@ -52,6 +59,7 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
   let seenLaps = 0;
   let calloutLeft = 0;
   let resultsShown = false;
+  let rollClock = 0;
 
   function buildResults(race: Race, names: string[], focus: number): void {
     const racer = race.racers[focus];
@@ -115,6 +123,11 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
     },
     update(view: HudView, dt: number): void {
       const { race, raceTime, names, focus } = view;
+      rollClock += dt;
+      const it = view.item;
+      if (it && it.roll > 0) slot.textContent = t(ITEM_KINDS[Math.floor(rollClock * 12) % ITEM_KINDS.length]);
+      else slot.textContent = it?.item ? t(it.item) : '';
+      slot.style.borderColor = it?.item ? '#ffd400' : '#fff';
       const racer = race.racers[focus];
       const laps = racer.lapTimes.length;
       const total = raceConfig.laps;

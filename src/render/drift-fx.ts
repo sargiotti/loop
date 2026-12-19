@@ -67,7 +67,7 @@ export function createDriftFx(scene: THREE.Scene, kart: THREE.Group) {
   }
 
   return {
-    update(drifting: boolean, level: number, boosting: boolean, dt: number): void {
+    update(drifting: boolean, level: number, boosting: boolean, dt: number, nitro = false): void {
       if (drifting && level >= 1) {
         kart.updateMatrixWorld(true);
         emitAcc += SPARKS_PER_SECOND * dt;
@@ -104,7 +104,8 @@ export function createDriftFx(scene: THREE.Scene, kart: THREE.Group) {
       flame.visible = boosting;
       if (boosting) {
         flicker += dt * 40;
-        flame.scale.set(1, 0.8 + 0.3 * Math.sin(flicker), 1);
+        const big = nitro ? 1.8 : 1; // Nitro: llama más grande que la del Mini-turbo
+        flame.scale.set(big, big * (0.8 + 0.3 * Math.sin(flicker)), big);
       }
     },
   };

@@ -8,7 +8,7 @@ import { createClientSession } from './client-session';
 import { decodeStart, KINDS } from './protocol';
 
 const log = (...a: unknown[]): void => console.log('NETTEST', ...a);
-const GO = { throttle: 1 as const, brake: 0 as const, steer: 0, drift: false };
+const GO = { throttle: 1 as const, brake: 0 as const, steer: 0, drift: false, item: false };
 
 export async function runNetTest(params: URLSearchParams): Promise<void> {
   const code = (params.get('room') ?? 'ABC234').toUpperCase();

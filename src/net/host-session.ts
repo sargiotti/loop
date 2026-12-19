@@ -27,12 +27,14 @@ export function createHostSession(
   opts: { track: Track; slots: SlotInfo[]; localInput: () => KartInput; seed?: number },
 ): HostSession {
   const { slots, localInput } = opts;
-  const sim = createSimState(opts.track, slots.length);
+  const seed = opts.seed ?? 1;
+  const sim = createSimState(opts.track, slots.length, seed);
   const selfIndex = slots.findIndex((s) => s.id === transport.selfId);
   const indexOf = new Map<PeerId, number>(slots.map((s, i) => [s.id, i]));
   const lastSeq = new Map<PeerId, number>();
   const gone = new Set<PeerId>();
-  const startMsg: StartMsg = { slots, seed: opts.seed ?? 1 };
+  const startMsg: StartMsg = { slots, seed };
+  const itemLatch: boolean[] = slots.map(() => false); // un `item` que llegó y todavía no pasó por un paso
   let epoch = 0; // sube en cada restart
   let steps = 0; // pasos desde la parrilla
   let closed = false;
@@ -44,7 +46,8 @@ export function createHostSession(
     if (i === undefined || i === selfIndex || !msg || gone.has(from)) return;
     if (msg.seq <= (lastSeq.get(from) ?? -1)) return; // viejo o repetido
     lastSeq.set(from, msg.seq);
-    sim.inputs[i] = { throttle: msg.throttle, brake: msg.brake, steer: msg.steer, drift: msg.drift };
+    sim.inputs[i] = { throttle: msg.throttle, brake: msg.brake, steer: msg.steer, drift: msg.drift, item: msg.item };
+    if (msg.item) itemLatch[i] = true;
   });
   transport.on(KINDS.ping, (data, from) => {
     const t0 = (data as { t?: unknown } | null)?.t;
@@ -66,7 +69,16 @@ export function createHostSession(
 
   const loop = createFixedStepLoop((dt) => {
     if (selfIndex >= 0) sim.inputs[selfIndex] = localInput();
+    // El flanco de subida del Ítem no se pierde si el apretar y soltar llegan entre dos pasos.
+    const real = sim.inputs.map((inp) => inp.item);
+    itemLatch.forEach((l, i) => {
+      if (l) sim.inputs[i] = { ...sim.inputs[i], item: true };
+      itemLatch[i] = false;
+    });
     stepSim(sim, dt);
+    sim.inputs.forEach((inp, i) => {
+      if (inp.item !== real[i]) sim.inputs[i] = { ...inp, item: real[i] };
+    });
     steps++;
     if (steps % STEPS_PER_SNAP === 0) {
       transport.send(KINDS.snap, encodeSnap(sim, steps * STEP_SECONDS * 1000, epoch));

@@ -3,7 +3,9 @@ import type { Track } from './track';
 import { createKart, NO_INPUT, stepKart } from './kart';
 import type { KartInput, KartState } from './kart';
 import { kartConfig } from './kartConfig';
-import { createRace, gridPose, gridSlot, isRaceOver, raceConfig, startRace, stepRace } from './race';
+import { createBoxes, createKartItem, stepItems } from './items';
+import type { ItemBox, ItemObject, KartItem } from './items';
+import { computePositions, createRace, gridPose, gridSlot, isRaceOver, raceConfig, startRace, stepRace } from './race';
 import type { Race } from './race';
 import { queryTrack } from './track';
 
@@ -18,10 +20,15 @@ export interface SimState {
   inputs: KartInput[]; // un control por Corredor (el Anfitrión los llena con lo que llega por red)
   race: Race;
   raceTime: number; // s de Carrera (se detiene al terminar)
+  seed: number; // semilla inicial del sorteo de Ítems
+  rng: { s: number }; // estado del generador (mulberry32)
+  boxes: ItemBox[]; // Cajas de Ítems
+  kartItems: KartItem[]; // Ítem de cada Corredor (mismo índice que karts)
+  objects: ItemObject[]; // objetos de Ítem sueltos en la Pista (H4-02: Perno, Aceite)
 }
 
 // `count` karts en la parrilla, con la Carrera lista para la cuenta regresiva.
-export function createSimState(track: Track, count = 1): SimState {
+export function createSimState(track: Track, count = 1, seed = 1): SimState {
   const karts: KartState[] = [];
   const race = createRace(count);
   const s: number[] = [];
@@ -40,12 +47,17 @@ export function createSimState(track: Track, count = 1): SimState {
     inputs: karts.map(() => ({ ...NO_INPUT })),
     race,
     raceTime: 0,
+    seed,
+    rng: { s: seed >>> 0 },
+    boxes: createBoxes(track),
+    kartItems: karts.map(() => createKartItem()),
+    objects: [],
   };
 }
 
 // Carrera nueva desde la parrilla, con la misma cantidad de karts (sin recargar).
 export function restartSim(state: SimState): void {
-  Object.assign(state, createSimState(state.track, state.karts.length));
+  Object.assign(state, createSimState(state.track, state.karts.length, state.seed));
 }
 
 // Choques entre karts: círculos iguales; se separan a mitad y rebota la componente normal.
@@ -99,9 +111,10 @@ export function stepSim(state: SimState, dt: number): void {
     }
   } else {
     if (race.phase === 'racing') state.raceTime += dt;
+    const frees = karts.map((_, i) => race.phase === 'racing' && !race.racers[i].finished);
     karts.forEach((kart, i) => {
       // Terminados (o Carrera cerrada): el input se ignora y el kart frena solo.
-      const free = race.phase === 'racing' && !race.racers[i].finished;
+      const free = frees[i];
       stepKart(kart, free ? state.inputs[i] : NO_INPUT, track, kartConfig, dt);
       if (!free && Math.hypot(kart.vx, kart.vz) < STOP_SPEED) {
         kart.vx = 0;
@@ -109,6 +122,11 @@ export function stepSim(state: SimState, dt: number): void {
       }
     });
     collideKarts(karts, kartConfig.kartBounce);
+    if (race.phase === 'racing') {
+      const order = computePositions(race.racers);
+      const positions = race.racers.map((r) => order.indexOf(r));
+      stepItems(karts, state.kartItems, state.boxes, state.inputs, frees, positions, state.rng, dt);
+    }
   }
   stepRace(race, karts.map((k) => queryTrack(track, k.x, k.z, k.trackHint).s), state.raceTime, track);
   if (race.phase === 'racing') {

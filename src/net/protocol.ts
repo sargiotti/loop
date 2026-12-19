@@ -3,6 +3,8 @@
 import type { KartInput, KartState } from '../sim/kart';
 import type { Race, RacePhase } from '../sim/race';
 import type { SimState } from '../sim/loop';
+import { BOX_COUNT, ITEM_KINDS } from '../sim/items';
+import type { ItemKind, ItemObject } from '../sim/items';
 
 export const SNAP_HZ = 20;
 export const KINDS = {
@@ -20,6 +22,7 @@ export interface InputMsg {
   brake: 0 | 1;
   steer: number;
   drift: boolean;
+  item: boolean;
 }
 
 export interface SlotInfo {
@@ -46,6 +49,9 @@ export interface KartSnap {
   yawRate: number;
   impact: number;
   offTrack: boolean;
+  nitro: boolean; // el impulso en curso es Nitro (llama grande)
+  item: ItemKind | null;
+  itemRoll: number; // s de ruleta restantes
 }
 export interface RacerSnap {
   lap: number;
@@ -62,6 +68,8 @@ export interface Snap {
   raceTime: number;
   karts: KartSnap[];
   racers: RacerSnap[];
+  boxes: number; // máscara de bits: bit i = caja i activa
+  objects: ItemObject[]; // objetos de Ítem sueltos (H4-02)
 }
 
 const r3 = (n: number): number => Math.round(n * 1000) / 1000;
@@ -69,7 +77,7 @@ const b = (v: boolean): 0 | 1 => (v ? 1 : 0);
 const PHASES: RacePhase[] = ['countdown', 'racing', 'finished'];
 
 export function encodeInput(seq: number, i: KartInput): InputMsg {
-  return { seq, throttle: i.throttle, brake: i.brake, steer: r3(i.steer), drift: i.drift };
+  return { seq, throttle: i.throttle, brake: i.brake, steer: r3(i.steer), drift: i.drift, item: i.item };
 }
 
 // Valida lo que llega por red: nunca confiar en el formato.
@@ -83,13 +91,18 @@ export function decodeInput(data: unknown): (KartInput & { seq: number }) | null
     brake: d.brake ? 1 : 0,
     steer: Math.max(-1, Math.min(1, d.steer)),
     drift: !!d.drift,
+    item: !!d.item,
   };
 }
+
+// Índice de ItemKind en el snap: 0 = sin Ítem.
+const itemCode = (i: ItemKind | null): number => (i ? ITEM_KINDS.indexOf(i) + 1 : 0);
 
 function kartToArr(k: KartState): number[] {
   return [
     r3(k.x), r3(k.z), r3(k.heading), r3(k.vx), r3(k.vz), r3(k.steerSmooth), r3(k.driftSlide),
     b(k.drifting), k.driftLevel, b(k.boostTimeLeft > 0), r3(k.yawRate), r3(k.impact), b(k.offTrack),
+    b(k.boostExtra > 0), 0, 0,
   ];
 }
 
@@ -101,8 +114,15 @@ export function encodeSnap(sim: SimState, t: number, epoch = 0): unknown {
     phase: PHASES.indexOf(race.phase),
     countdownLeft: r3(race.countdownLeft),
     raceTime: r3(sim.raceTime),
-    karts: sim.karts.map(kartToArr),
+    karts: sim.karts.map((k, i) => {
+      const a = kartToArr(k);
+      a[14] = itemCode(sim.kartItems[i].item);
+      a[15] = r3(sim.kartItems[i].roll);
+      return a;
+    }),
     racers: race.racers.map((r) => [r.lap, r3(r.progress), b(r.finished), r3(r.finishTime), r.lapTimes.map(r3)]),
+    boxes: sim.boxes.reduce((m, bx, i) => (bx.cooldown <= 0 ? m | (1 << i) : m), 0),
+    objects: sim.objects.map((o) => [itemCode(o.kind), r3(o.x), r3(o.z), r3(o.heading), o.owner, r3(o.life)]),
   };
 }
 
@@ -112,17 +132,20 @@ const isNums = (a: unknown, n: number): a is number[] =>
 export function decodeSnap(data: unknown): Snap | null {
   const d = data as Record<string, unknown> | null;
   if (!d || typeof d !== 'object') return null;
-  const { epoch, t, phase, countdownLeft, raceTime, karts, racers } = d;
+  const { epoch, t, phase, countdownLeft, raceTime, karts, racers, boxes, objects } = d;
   if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch)) return null;
   if (typeof t !== 'number' || typeof countdownLeft !== 'number' || typeof raceTime !== 'number') return null;
   if (typeof phase !== 'number' || !PHASES[phase]) return null;
   if (!Array.isArray(karts) || !Array.isArray(racers) || karts.length !== racers.length) return null;
+  if (typeof boxes !== 'number' || !Number.isSafeInteger(boxes) || boxes < 0 || boxes >= 2 ** BOX_COUNT) return null;
+  if (!Array.isArray(objects) || objects.length > 64) return null;
   const outKarts: KartSnap[] = [];
   for (const k of karts) {
-    if (!isNums(k, 13)) return null;
+    if (!isNums(k, 16) || k[14] < 0 || k[14] > ITEM_KINDS.length) return null;
     outKarts.push({
       x: k[0], z: k[1], heading: k[2], vx: k[3], vz: k[4], steerSmooth: k[5], driftSlide: k[6],
       drifting: !!k[7], driftLevel: k[8], boosting: !!k[9], yawRate: k[10], impact: k[11], offTrack: !!k[12],
+      nitro: !!k[13], item: k[14] ? ITEM_KINDS[k[14] - 1] : null, itemRoll: k[15],
     });
   }
   const outRacers: RacerSnap[] = [];
@@ -130,7 +153,12 @@ export function decodeSnap(data: unknown): Snap | null {
     if (!Array.isArray(r) || !isNums(r.slice(0, 4), 4) || !isNums(r[4], 0)) return null;
     outRacers.push({ lap: r[0], progress: r[1], finished: !!r[2], finishTime: r[3], lapTimes: r[4] });
   }
-  return { epoch, t, phase: PHASES[phase], countdownLeft, raceTime, karts: outKarts, racers: outRacers };
+  const outObjects: ItemObject[] = [];
+  for (const o of objects) {
+    if (!isNums(o, 6) || o[0] < 1 || o[0] > ITEM_KINDS.length) return null;
+    outObjects.push({ kind: ITEM_KINDS[o[0] - 1], x: o[1], z: o[2], heading: o[3], owner: o[4], life: o[5] });
+  }
+  return { epoch, t, phase: PHASES[phase], countdownLeft, raceTime, karts: outKarts, racers: outRacers, boxes, objects: outObjects };
 }
 
 export function decodeStart(data: unknown): StartMsg | null {

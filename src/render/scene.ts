@@ -6,6 +6,7 @@ import { createChaseCamera } from './camera';
 import { createDriftFx } from './drift-fx';
 import { createKartMotion } from './kart-motion';
 import { createInkPass } from './ink-pass';
+import { createItemsRender } from './items';
 
 export interface KartFrame {
   x: number;
@@ -18,6 +19,7 @@ export interface KartFrame {
   driftLevel: number; // 0..3
   driftSlide: number; // rad, apertura visual del Derrape (+ = izquierda)
   boosting: boolean;
+  nitro: boolean; // el impulso es Nitro (llama grande)
   vx: number; // m/s, velocidad en el mundo
   vz: number;
   speed: number; // m/s hacia adelante (con signo)
@@ -29,14 +31,14 @@ export interface KartFrame {
 
 export interface RenderScene {
   // `frames[i]` = kart i, armado desde fuera (sim local o snapshots); `focus` = kart que sigue la cámara.
-  render(frames: KartFrame[], focus: number, dtSeconds: number): void;
+  render(frames: KartFrame[], focus: number, dtSeconds: number, boxes?: boolean[]): void;
 }
 
 const KART_Y = 0.06; // tope del asfalto de la Pista de Sculta
 const HOP_HEIGHT = 0.25; // m, salto visual al entrar al Derrape
 const HOP_TIME = 0.22; // s
 
-export function createScene(parent: HTMLElement, _track: Track): RenderScene {
+export function createScene(parent: HTMLElement, track: Track): RenderScene {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -59,6 +61,7 @@ export function createScene(parent: HTMLElement, _track: Track): RenderScene {
   sun.position.set(5, 10, 7);
   scene.add(sun);
 
+  const itemsFx = createItemsRender(scene, track);
   void createTrackMesh().then((mesh) => scene.add(mesh));
   // Un slot por kart. root: posición y rumbo; tilt: roll/pitch/rebote (peso visual); dentro va el modelo.
   interface KartSlot {
@@ -92,7 +95,8 @@ export function createScene(parent: HTMLElement, _track: Track): RenderScene {
   });
 
   return {
-    render(frames: KartFrame[], focus: number, dtSeconds: number): void {
+    render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = []): void {
+      itemsFx.update(boxes, dtSeconds);
       while (slots.length < frames.length) addSlot(slots.length);
       slots.forEach((slot, i) => {
         const f = frames[i];
@@ -110,7 +114,7 @@ export function createScene(parent: HTMLElement, _track: Track): RenderScene {
         slot.tilt.position.y = m.bounce;
         setKartPose(slot.model, { steer: -f.steer, wheelSpin: f.wheelSpin });
         slot.root.updateMatrixWorld(true);
-        slot.fx?.update(f.drifting, f.driftLevel, f.boosting, dtSeconds);
+        slot.fx?.update(f.drifting, f.driftLevel, f.boosting, dtSeconds, f.nitro);
       });
       const fo = frames[focus];
       if (fo) chase.update(fo, dtSeconds);
