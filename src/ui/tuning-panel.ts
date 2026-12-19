@@ -22,6 +22,7 @@ const DRIFT_KEYS: ScalarKey[] = [
   'driftTurnMin',
   'driftVisualAngle',
   'driftGrip',
+  'driftDrag',
   'boostSpeed',
   'boostAccel',
 ];
@@ -42,6 +43,7 @@ const RANGES: Record<ScalarKey, [number, number, number]> = {
   driftTurnMin: [0, 4, 0.05],
   driftVisualAngle: [0, 1, 0.01],
   driftGrip: [0, 30, 0.1],
+  driftDrag: [0, 1, 0.01],
   boostSpeed: [0, 30, 0.5],
   boostAccel: [5, 200, 1],
 };

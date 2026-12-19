@@ -15,7 +15,8 @@ export interface KartConfig {
   driftTurnMax: number; // rad/s girando hacia adentro
   driftTurnMin: number; // rad/s girando hacia afuera
   driftVisualAngle: number; // rad que se abre la orientación visual
-  driftGrip: number; // agarre lateral durante el Derrape
+  driftGrip: number;
+  driftDrag: number; // 1/s, arrastre extra mientras se derrapa // agarre lateral durante el Derrape
   driftLevels: [number, number, number]; // s de carga para los niveles 1..3
   boostSpeed: number; // m/s sobre maxSpeed durante el Mini-turbo
   boostTime: [number, number, number]; // s de Mini-turbo según el nivel
@@ -43,8 +44,9 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   driftVisualAngle: 0.26,
   driftGrip: 5, // spec: 3 (deslizamiento de ~46° a giro máximo); 5 da ~27°
   driftLevels: [0.7, 1.4, 2.1],
+  driftDrag: 0.05, // poquito: el crucero en Derrape baja de ~40 a ~36 m/s
   boostSpeed: 8,
-  boostTime: [0.5, 0.9, 0.8],
+  boostTime: [0.5, 0.9, 1.3],
   boostAccel: 60,
 };
 

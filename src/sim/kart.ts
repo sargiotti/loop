@@ -132,7 +132,8 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
   // Longitudinal.
   if (input.throttle) vf += cfg.accel * dt;
   if (input.brake) vf -= (vf > STOP_EPS ? cfg.brake : cfg.accel) * dt;
-  vf -= vf * cfg.drag * dt;
+  // En Derrape el piso frena un poco más (driftDrag se suma al arrastre).
+  vf -= vf * (cfg.drag + (k.drifting ? cfg.driftDrag : 0)) * dt;
 
   // Mini-turbo: empuja hacia maxSpeed + boostSpeed; al acabar, vuelve suave a maxSpeed.
   const boosting = k.boostTimeLeft > 0 && !offTrack;
