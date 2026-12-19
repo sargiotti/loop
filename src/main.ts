@@ -7,6 +7,7 @@ import { createTuningPanel } from './ui/tuning-panel';
 import { forwardSpeed } from './sim/kart';
 import { kartConfig } from './sim/kartConfig';
 import { t } from './ui/strings';
+import { raceConfig } from './sim/race';
 
 function startGame(): void {
   const track = buildTrack(testLoop);
@@ -21,12 +22,20 @@ function startGame(): void {
   const WHEEL_RADIUS = 0.2; // rueda trasera, m
   let wheelSpin = 0;
   let speedText = '';
+  let fpsText = '';
 
   const overlay = document.createElement('div');
   overlay.style.cssText =
     'position:fixed;top:8px;left:8px;padding:4px 8px;border-radius:4px;' +
     'background:rgba(0,0,0,0.5);color:#fff;font:14px monospace;pointer-events:none;white-space:pre;';
   overlay.textContent = t('title');
+  const formatRaceTime = (sec: number): string => {
+    const ms = Math.floor(sec * 1000);
+    const m = Math.floor(ms / 60000);
+    const sPart = Math.floor((ms % 60000) / 1000);
+    const mmm = ms % 1000;
+    return `${m}:${String(sPart).padStart(2, '0')}.${String(mmm).padStart(3, '0')}`;
+  };
   document.body.appendChild(overlay);
 
   let last = performance.now();
@@ -60,15 +69,18 @@ function startGame(): void {
       dt / 1000,
     );
     speedText = `${Math.round(Math.abs(vf) * 3.6)} ${t('kmh')}`;
+    const racer = state.race.racers[0];
+    const raceText = `${t('lap')} ${racer.lap}/${raceConfig.laps} · ${formatRaceTime(state.raceTime)}`;
 
     frames++;
     fpsWindow += dt;
     if (fpsWindow >= 500) {
       const fps = Math.round((frames * 1000) / fpsWindow);
-      overlay.textContent = `${t('title')} · ${fps} ${t('fps')}\n${speedText}`;
+      fpsText = `${fps} ${t('fps')}`;
       frames = 0;
       fpsWindow = 0;
     }
+    overlay.textContent = `${t('title')} · ${fpsText}\n${speedText}\n${raceText}`;
 
     requestAnimationFrame(frame);
   }

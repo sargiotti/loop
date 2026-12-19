@@ -1,0 +1,104 @@
+// Vueltas, tiempos y posiciones de los Corredores. Puro: sin three ni DOM, determinista (solo dt).
+import type { Track } from './track';
+
+export const raceConfig = { laps: 3, checkpoints: 4 }; // mutable, como kartConfig
+
+export interface Racer {
+  lap: number; // vuelta en curso, 1-based (queda en `laps` al terminar)
+  nextCheckpoint: number; // 1..checkpoints; `checkpoints` = línea de largada
+  lapStartTime: number; // s de Carrera al empezar la vuelta en curso
+  lapTimes: number[]; // s de cada vuelta completada
+  finished: boolean;
+  finishTime: number; // s de Carrera al cruzar la última línea
+  progress: number; // m: vueltas completas × length + s relativo a la línea (sirve para ordenar)
+  prevS: number; // s del paso anterior, para detectar cruces
+  behindLine: boolean; // true tras retroceder sobre la línea: queda detrás de ella hasta volver a cruzarla
+}
+
+export interface Race {
+  racers: Racer[];
+}
+
+export function createRacer(): Racer {
+  return {
+    lap: 1,
+    nextCheckpoint: 1,
+    lapStartTime: 0,
+    lapTimes: [],
+    finished: false,
+    finishTime: 0,
+    progress: 0,
+    prevS: 0,
+    behindLine: false,
+  };
+}
+
+export function createRace(count: number): Race {
+  const racers: Racer[] = [];
+  for (let i = 0; i < count; i++) racers.push(createRacer());
+  return { racers };
+}
+
+export function isRaceOver(race: Race): boolean {
+  return race.racers.every((r) => r.finished);
+}
+
+// Avanza un Corredor con su nueva posición `s` (en m, [0, length)) y el tiempo de Carrera `raceTime`.
+// La Pista se parte en `checkpoints` sectores; cada entrada hacia adelante al sector siguiente
+// pasa un checkpoint. Saltar un sector no cuenta, y retroceder no cuenta ni resta.
+export function advanceRacer(r: Racer, s: number, raceTime: number, length: number): void {
+  const prevS = r.prevS;
+  r.prevS = s;
+  if (r.finished) return;
+
+  // Desplazamiento mínimo sobre la Pista (cruzar la línea: s salta de length a 0).
+  let d = s - prevS;
+  if (d > length / 2) d -= length;
+  if (d < -length / 2) d += length;
+
+  const cps = raceConfig.checkpoints;
+  const sector = length / cps;
+  const sectorOf = (x: number) => Math.min(cps - 1, Math.floor(x / sector));
+  const from = sectorOf(prevS);
+  const to = sectorOf(s);
+
+  // Solo una entrada hacia adelante al sector siguiente (el sector 0 empieza en la línea).
+  if (d > 0 && to === (from + 1) % cps) {
+    if (to === 0) {
+      // Cruce de la línea: cierra la vuelta solo si pasó todos los checkpoints.
+      r.behindLine = false;
+      if (r.nextCheckpoint === cps) {
+        r.lapTimes.push(raceTime - r.lapStartTime);
+        r.lapStartTime = raceTime;
+        r.nextCheckpoint = 1;
+        if (r.lapTimes.length >= raceConfig.laps) {
+          r.finished = true;
+          r.finishTime = raceTime;
+          r.lap = raceConfig.laps;
+        } else {
+          r.lap = r.lapTimes.length + 1;
+        }
+      }
+    } else if (to === r.nextCheckpoint) {
+      r.nextCheckpoint += 1;
+    }
+  }
+
+  // Retroceder de la línea (sector 0 → último sector) la deja detrás: progress negativo.
+  if (d < 0 && from === 0 && to === cps - 1) r.behindLine = true;
+  const lapS = r.behindLine ? s - length : s;
+  r.progress = r.lapTimes.length * length + lapS;
+}
+
+// Orden de Carrera: terminados primero (por finishTime), después por progress descendente.
+export function computePositions(racers: Racer[]): Racer[] {
+  return [...racers].sort((a, b) => {
+    if (a.finished !== b.finished) return a.finished ? -1 : 1;
+    if (a.finished) return a.finishTime - b.finishTime;
+    return b.progress - a.progress;
+  });
+}
+
+export function stepRace(race: Race, s: number[], raceTime: number, track: Track): void {
+  race.racers.forEach((r, i) => advanceRacer(r, s[i], raceTime, track.length));
+}

@@ -8,6 +8,7 @@ const strings = {
     drift: 'Drift',
     copyConfig: 'Copy config',
     reset: 'Reset',
+    lap: 'Lap',
   },
   es: {
     title: 'Loop',
@@ -18,6 +19,7 @@ const strings = {
     drift: 'Derrape',
     copyConfig: 'Copiar config',
     reset: 'Reset',
+    lap: 'Vuelta',
   },
 };
 
