@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import testLoop from '../tracks/test-loop.json';
 import { buildTrack } from './track';
-import { createKart, stepKart } from './kart';
+import { createKart, forwardSpeed, stepKart } from './kart';
 import { cloneKartConfig, defaultKartConfig } from './kartConfig';
 
 describe('Derrape y Mini-turbo', () => {
@@ -29,5 +29,26 @@ describe('Derrape y Mini-turbo', () => {
     }
     expect(k.drifting).toBe(false);
     expect(maxV).toBeGreaterThan(cfg.maxSpeed);
+  });
+});
+
+describe('Giro con inercia', () => {
+  it('yawRate crece gradual con steer constante y se estabiliza en el giro de antes', () => {
+    const track = buildTrack({ ...testLoop, width: 2000 });
+    const cfg = cloneKartConfig(defaultKartConfig);
+    const k = createKart(track);
+    const dt = 1 / 60;
+    const gas = { throttle: 1 as const, brake: 0 as const, steer: 0, drift: false };
+    for (let i = 0; i < 600 && forwardSpeed(k) < 20; i++) stepKart(k, gas, track, cfg, dt);
+    const turn = { ...gas, throttle: 0 as const, steer: 1 };
+    stepKart(k, turn, track, cfg, dt);
+    const first = k.yawRate;
+    for (let i = 0; i < 180; i++) stepKart(k, turn, track, cfg, dt);
+    const vf = forwardSpeed(k);
+    const steady = cfg.steerRate * (1 + (cfg.steerAtMax - 1) * Math.min(1, vf / cfg.maxSpeed)) * Math.min(1, vf / 4);
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(steady * 0.3);
+    expect(k.yawRate).toBeGreaterThan(steady * 0.9);
+    expect(k.yawRate).toBeLessThan(steady * 1.1);
   });
 });

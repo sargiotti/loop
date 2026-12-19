@@ -10,6 +10,13 @@ export interface KartConfig {
   grip: number;
   offTrackMaxSpeed: number;
   wallBounce: number;
+  // Feel (H1-04).
+  steerResponse: number; // 1/s: el giro real crece hacia el pedido
+  steerRelease: number; // 1/s: el giro real se suelta
+  steerInputRate: number; // 1/s: suavizado de la dirección del teclado
+  wallAlign: number; // 0..1 por choque: cuánto gira el rumbo hacia la tangente de la pared
+  wallSpeedLoss: number; // 0..1: fracción de velocidad perdida en un choque de frente
+  offTrackDecel: number; // m/s²: frenada hacia offTrackMaxSpeed fuera de la Pista
   // Derrape y Mini-turbo (H1-03).
   driftMinSpeed: number; // m/s para entrar y sostener el Derrape
   driftMinSpeedOffTrack: number; // m/s, ídem fuera de la Pista
@@ -37,6 +44,12 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   grip: 8,
   offTrackMaxSpeed: 12,
   wallBounce: 0.3,
+  steerResponse: 8,
+  steerRelease: 10,
+  steerInputRate: 10,
+  wallAlign: 0.5,
+  wallSpeedLoss: 0.5,
+  offTrackDecel: 7,
   // Valores ajustados por el usuario jugando (H1-03). Ojo: con drag lineal, la velocidad de crucero ronda accel/drag = 40 m/s,
   // por debajo de maxSpeed.
   driftMinSpeed: 16.5,

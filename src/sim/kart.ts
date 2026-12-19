@@ -24,13 +24,18 @@ export interface KartState {
   driftSlide: number; // rad: apertura visual suavizada (signo = driftDir), se suma al heading al renderizar
   driftLocked: boolean; // tras cancelar, no re-entra hasta soltar el botón
   boostTimeLeft: number; // s de Mini-turbo restantes
+  yawRate: number; // rad/s: giro real del rumbo (se acerca al pedido con inercia)
+  steerSmooth: number; // -1..1: dirección ya suavizada (la que ven ruedas y volante)
+  impact: number; // m/s de la componente normal del último choque; decae a 0 en ~0.2 s
+  accelLong: number; // m/s²: aceleración longitudinal del último paso (para el render)
+  offTrack: boolean; // fuera de la Pista en el último paso
 }
 
 export const NO_INPUT: KartInput = { throttle: 0, brake: 0, steer: 0, drift: false };
 
 const WALL_MARGIN = 4; // m más allá del borde de la Pista
 const FULL_STEER_SPEED = 4; // m/s a partir de los que el giro es completo
-const OFF_TRACK_DECEL = 14; // m/s² de frenado suave al pasar el borde
+const IMPACT_DECAY = 35; // 1/s: el impact llega a ~0 en 0.2 s
 const STOP_EPS = 0.3; // m/s: por debajo, el freno pasa a marcha atrás
 const DRIFT_STEER_MIN = 0.3; // |steer| mínimo para entrar al Derrape
 const DRIFT_SLIDE_RATE = 10; // 1/s, suavizado de la apertura visual
@@ -49,6 +54,11 @@ export function createKart(track: Track): KartState {
     driftSlide: 0,
     driftLocked: false,
     boostTimeLeft: 0,
+    yawRate: 0,
+    steerSmooth: 0,
+    impact: 0,
+    accelLong: 0,
+    offTrack: false,
   };
 }
 
@@ -67,11 +77,15 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
   const halfWidth = track.width / 2;
   const q0 = queryTrack(track, k.x, k.z, k.trackHint);
   const offTrack = Math.abs(q0.lateral) > halfWidth;
+  k.offTrack = offTrack;
+  k.impact = k.impact < 0.01 ? 0 : k.impact * Math.exp(-IMPACT_DECAY * dt);
+  k.steerSmooth += (input.steer - k.steerSmooth) * (1 - Math.exp(-cfg.steerInputRate * dt));
 
   // Velocidad en el marco del kart (con el rumbo anterior).
   let fx = Math.sin(k.heading);
   let fz = Math.cos(k.heading);
   let vf = k.vx * fx + k.vz * fz;
+  const vf0 = vf;
 
   // Derrape: entrar, sostener, salir. La velocidad mínima mide el módulo (el kart patina de costado).
   const speed = Math.hypot(k.vx, k.vz);
@@ -95,11 +109,12 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
     k.driftLevel = 0;
   }
 
+  let yawTarget = 0;
   if (k.drifting) {
     // Siempre gira hacia driftDir; steer regula cuánto (adentro = max, afuera = min).
-    const inward = input.steer * k.driftDir; // -1..1
+    const inward = k.steerSmooth * k.driftDir; // -1..1
     const turn = cfg.driftTurnMin + (cfg.driftTurnMax - cfg.driftTurnMin) * ((inward + 1) / 2);
-    k.heading += k.driftDir * turn * Math.max(0, Math.min(1, vf / FULL_STEER_SPEED)) * dt;
+    yawTarget = k.driftDir * turn * Math.max(0, Math.min(1, vf / FULL_STEER_SPEED));
     k.driftCharge += dt * (inward >= 0 ? 1 + 0.5 * inward : 1 + 0.4 * inward);
     let lvl = 0;
     for (let i = 0; i < cfg.driftLevels.length; i++) if (k.driftCharge >= cfg.driftLevels[i]) lvl = i + 1;
@@ -110,8 +125,12 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
     const lowSpeed = Math.min(1, Math.abs(vf) / FULL_STEER_SPEED);
     const steerScale = 1 + (cfg.steerAtMax - 1) * speedRatio;
     const dir = vf >= 0 ? 1 : -1;
-    k.heading += input.steer * cfg.steerRate * steerScale * lowSpeed * dir * dt;
+    yawTarget = k.steerSmooth * cfg.steerRate * steerScale * lowSpeed * dir;
   }
+  // Inercia de giro: el giro real se acerca al pedido (más rápido al crecer que al soltar).
+  const growing = Math.abs(yawTarget) > Math.abs(k.yawRate) && yawTarget * k.yawRate >= 0;
+  k.yawRate += (yawTarget - k.yawRate) * (1 - Math.exp(-(growing ? cfg.steerResponse : cfg.steerRelease) * dt));
+  k.heading += k.yawRate * dt;
   const slideTarget = k.drifting ? k.driftDir * cfg.driftVisualAngle : 0;
   k.driftSlide += (slideTarget - k.driftSlide) * (1 - Math.exp(-DRIFT_SLIDE_RATE * dt));
   fx = Math.sin(k.heading);
@@ -144,13 +163,14 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
   if (boosting && vf < boostTarget) vf = Math.min(boostTarget, vf + cfg.boostAccel * dt);
 
   const cap = offTrack ? Math.min(cfg.maxSpeed, cfg.offTrackMaxSpeed) : boosting ? boostTarget : cfg.maxSpeed;
-  if (vf > cap) vf = Math.max(cap, vf - (offTrack ? OFF_TRACK_DECEL : BOOST_FADE) * dt);
+  if (vf > cap) vf = Math.max(cap, vf - (offTrack ? cfg.offTrackDecel : BOOST_FADE) * dt);
   if (vf < -cfg.reverseMax) vf = -cfg.reverseMax;
 
   k.vx = fx * vf + fz * vl;
   k.vz = fz * vf - fx * vl;
   k.x += k.vx * dt;
   k.z += k.vz * dt;
+  k.accelLong = dt > 0 ? (vf - vf0) / dt : 0;
 
   // Pared invisible.
   const q = queryTrack(track, k.x, k.z, q0.index);
@@ -166,9 +186,20 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
     k.z -= nz * push;
     const vn = k.vx * nx + k.vz * nz;
     if (vn * sign > 0) {
+      const spd = Math.hypot(k.vx, k.vz);
       const f = (1 + cfg.wallBounce) * vn;
       k.vx -= nx * f;
       k.vz -= nz * f;
+      k.impact = Math.max(k.impact, Math.abs(vn));
+      // Pérdida de velocidad según el ángulo: de refilón casi nada, de frente bastante.
+      const loss = 1 - cfg.wallSpeedLoss * Math.min(1, Math.abs(vn) / Math.max(spd, 0.001));
+      k.vx *= loss;
+      k.vz *= loss;
+      // El rumbo gira hacia la tangente de la pared para resbalar a lo largo.
+      const ts = fx * sm.tx + fz * sm.tz >= 0 ? 1 : -1;
+      let d = Math.atan2(ts * sm.tx, ts * sm.tz) - k.heading;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      k.heading += d * cfg.wallAlign;
     }
   }
 }

@@ -3,16 +3,35 @@ import { defaultKartConfig, kartConfig } from '../sim/kartConfig';
 import type { KartConfig } from '../sim/kartConfig';
 import { t } from './strings';
 import { cameraConfig, defaultCameraConfig } from '../render/camera';
+import { defaultMotionConfig, motionConfig } from '../render/kart-motion';
 
 const CAMERA_RANGES: Record<keyof typeof cameraConfig, [number, number, number]> = {
   back: [1.5, 10, 0.1],
+  backAtMax: [0, 5, 0.1],
   up: [0.5, 5, 0.05],
   lookHeight: [0, 3, 0.05],
-  posRate: [1, 40, 0.5],
+  posStiffness: [5, 300, 1],
+  posDamping: [1, 50, 0.5],
   headingRate: [1, 30, 0.5],
+  headingRateDrift: [0.5, 30, 0.5],
   fovMin: [40, 90, 1],
   fovMax: [40, 100, 1],
   fovBoost: [0, 20, 0.5],
+  camRoll: [0, 8, 0.1],
+  shake: [0, 4, 0.05],
+};
+
+const MOTION_RANGES: Record<keyof typeof motionConfig, [number, number, number]> = {
+  rollMaxDeg: [0, 20, 0.5],
+  pitchMaxDeg: [0, 15, 0.5],
+  stiffness: [10, 400, 1],
+  damping: [1, 60, 0.5],
+  latAccelRef: [5, 60, 0.5],
+  longAccelRef: [2, 40, 0.5],
+  driftRollBoost: [0, 3, 0.05],
+  bounceGain: [0, 0.05, 0.001],
+  bounceMax: [0, 0.5, 0.01],
+  offTrackJitter: [0, 0.1, 0.001],
 };
 
 type ScalarKey = Exclude<keyof KartConfig, 'driftLevels' | 'boostTime'>;
@@ -27,6 +46,14 @@ const DRIFT_KEYS: ScalarKey[] = [
   'boostSpeed',
   'boostAccel',
 ];
+const FEEL_KEYS: ScalarKey[] = [
+  'steerResponse',
+  'steerRelease',
+  'steerInputRate',
+  'wallAlign',
+  'wallSpeedLoss',
+  'offTrackDecel',
+];
 
 const RANGES: Record<ScalarKey, [number, number, number]> = {
   maxSpeed: [5, 80, 0.5],
@@ -39,6 +66,12 @@ const RANGES: Record<ScalarKey, [number, number, number]> = {
   grip: [0, 30, 0.1],
   offTrackMaxSpeed: [2, 40, 0.5],
   wallBounce: [0, 1.5, 0.01],
+  steerResponse: [1, 30, 0.5],
+  steerRelease: [1, 30, 0.5],
+  steerInputRate: [1, 40, 0.5],
+  wallAlign: [0, 1, 0.01],
+  wallSpeedLoss: [0, 1, 0.01],
+  offTrackDecel: [1, 30, 0.5],
   driftMinSpeed: [2, 40, 0.5],
   driftMinSpeedOffTrack: [2, 20, 0.5],
   driftTurnMax: [0.2, 5, 0.05],
@@ -54,7 +87,7 @@ const RANGES: Record<ScalarKey, [number, number, number]> = {
 export function createTuningPanel(): void {
   const gui = new GUI({ title: t('tuning') });
   for (const key of Object.keys(RANGES) as ScalarKey[]) {
-    if (DRIFT_KEYS.includes(key)) continue;
+    if (DRIFT_KEYS.includes(key) || FEEL_KEYS.includes(key)) continue;
     const [min, max, step] = RANGES[key];
     gui.add(kartConfig, key, min, max, step);
   }
@@ -67,6 +100,15 @@ export function createTuningPanel(): void {
     drift.add(kartConfig.driftLevels, i, 0.1, 6, 0.05).name(`driftLevel${i + 1}`);
     drift.add(kartConfig.boostTime, i, 0.1, 4, 0.05).name(`boostTime${i + 1}`);
   }
+  const feel = gui.addFolder(t('feel'));
+  for (const key of FEEL_KEYS) {
+    const [min, max, step] = RANGES[key];
+    feel.add(kartConfig, key, min, max, step);
+  }
+  for (const key of Object.keys(MOTION_RANGES) as (keyof typeof motionConfig)[]) {
+    const [min, max, step] = MOTION_RANGES[key];
+    feel.add(motionConfig, key, min, max, step);
+  }
   const cam = gui.addFolder(t('camera'));
   for (const key of Object.keys(CAMERA_RANGES) as (keyof typeof cameraConfig)[]) {
     const [min, max, step] = CAMERA_RANGES[key];
@@ -74,7 +116,7 @@ export function createTuningPanel(): void {
   }
   gui.add(
     {
-      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, camera: cameraConfig }, null, 2)),
+      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, camera: cameraConfig, motion: motionConfig }, null, 2)),
     },
     'copy',
   ).name(t('copyConfig'));
@@ -87,6 +129,7 @@ export function createTuningPanel(): void {
         kartConfig.driftLevels.splice(0, driftLevels.length, ...driftLevels);
         kartConfig.boostTime.splice(0, boostTime.length, ...boostTime);
         Object.assign(cameraConfig, defaultCameraConfig);
+        Object.assign(motionConfig, defaultMotionConfig);
         gui.controllersRecursive().forEach((c) => c.updateDisplay());
       },
     },
