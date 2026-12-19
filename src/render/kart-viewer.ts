@@ -1,7 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { applyKartLook, type KartLook } from './kart-look';
-import { t } from '../ui/strings';
 import { countTriangles, createKartModel, setKartPose } from './kart-model';
 
 // Visor temporal (?kart): solo el kart sobre un piso gris, cámara orbitando.
@@ -34,10 +31,6 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
   sun.shadow.normalBias = 0.02;
   scene.add(sun);
 
-  // Entorno para el look PBR (el toon no lo usa).
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-
   // Piso de asfalto gris para ver la sombra del kart.
   const floor = new THREE.Mesh(
     new THREE.CircleGeometry(6, 48),
@@ -49,22 +42,6 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
 
   const kart = await createKartModel();
   scene.add(kart);
-  const label = document.createElement('div');
-  label.style.cssText =
-    'position:fixed;top:8px;left:8px;padding:4px 8px;border-radius:4px;' +
-    'background:rgba(0,0,0,0.5);color:#fff;font:14px monospace;pointer-events:none;';
-  document.body.appendChild(label);
-  let look: KartLook = 'toon';
-  const setLook = (l: KartLook): void => {
-    look = l;
-    applyKartLook(kart, look);
-    scene.environment = look === 'pbr' ? envMap : null;
-    label.textContent = t(look === 'toon' ? 'kartLookToon' : 'kartLookPbr');
-  };
-  setLook('toon');
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'l' || e.key === 'L') setLook(look === 'toon' ? 'pbr' : 'toon');
-  });
   console.log(`kart: ${countTriangles(kart)} triangles`);
 
   window.addEventListener('resize', () => {

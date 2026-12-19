@@ -1,18 +1,10 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-// Looks del kart (A-05): A = toon con contorno, B = PBR estilizado.
-// Los materiales exportados por Sculta se reemplazan por nombre (steel, graphite, accent, light, rubber).
-export type KartLook = 'toon' | 'pbr';
-
-const OUTLINE_PUSH = 0.02; // m
-const PBR_PARAMS: Record<string, { metalness: number; roughness: number }> = {
-  steel: { metalness: 0.9, roughness: 0.3 },
-  graphite: { metalness: 0.05, roughness: 0.6 },
-  accent: { metalness: 0.05, roughness: 0.55 },
-  light: { metalness: 0.05, roughness: 0.5 },
-  rubber: { metalness: 0, roughness: 0.95 },
-};
+// Look toon del kart (A-06): materiales toon + contorno fino de casco invertido.
+// Los materiales exportados por Sculta se reemplazan por nombre.
+// El contorno crece proporcional a la distancia a la cámara: ~0,6 cm a 5 m.
+const OUTLINE_PER_METER = 0.0012;
 
 let gradient: THREE.DataTexture | undefined;
 function gradientMap(): THREE.DataTexture {
@@ -27,16 +19,11 @@ function gradientMap(): THREE.DataTexture {
 }
 
 const cache = new Map<string, THREE.Material>();
-function lookMaterial(look: KartLook, name: string, color: THREE.Color): THREE.Material {
-  const key = `${look}:${name}:${color.getHex()}`;
+function toonMaterial(name: string, color: THREE.Color): THREE.Material {
+  const key = `${name}:${color.getHex()}`;
   let m = cache.get(key);
   if (!m) {
-    if (look === 'toon') {
-      m = new THREE.MeshToonMaterial({ color, gradientMap: gradientMap() });
-    } else {
-      const p = PBR_PARAMS[name] ?? { metalness: 0, roughness: 0.7 };
-      m = new THREE.MeshStandardMaterial({ color, ...p });
-    }
+    m = new THREE.MeshToonMaterial({ color, gradientMap: gradientMap() });
     m.name = name;
     cache.set(key, m);
   }
@@ -49,8 +36,11 @@ function outlineMaterial(): THREE.MeshBasicMaterial {
     outlineMat = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
     outlineMat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>\ntransformed += normalize(normal) * ${OUTLINE_PUSH.toFixed(3)};`,
+        '#include <project_vertex>',
+        `vec4 mvPosition = modelViewMatrix * vec4( transformed, 1.0 );
+float outlineDist = length( mvPosition.xyz );
+mvPosition.xyz += normalize( normalMatrix * normal ) * ${OUTLINE_PER_METER.toFixed(4)} * outlineDist;
+gl_Position = projectionMatrix * mvPosition;`,
       );
     };
   }
@@ -71,8 +61,7 @@ function addOutline(mesh: THREE.Mesh): void {
   mesh.add(hull);
 }
 
-export function applyKartLook(kart: THREE.Object3D, look: KartLook): void {
-  const outlineWanted = look === 'toon';
+export function applyKartLook(kart: THREE.Object3D): void {
   const meshes: THREE.Mesh[] = [];
   kart.traverse((o) => {
     const mesh = o as THREE.Mesh;
@@ -80,13 +69,8 @@ export function applyKartLook(kart: THREE.Object3D, look: KartLook): void {
   });
   for (const mesh of meshes) {
     const base = (mesh.userData.baseMaterial ??= mesh.material) as THREE.MeshStandardMaterial;
-    mesh.material = lookMaterial(look, base.name, base.color);
+    mesh.material = toonMaterial(base.name, base.color);
     mesh.castShadow = true;
-    let hull = mesh.children.find((c) => c.userData.isOutline);
-    if (outlineWanted && !hull) {
-      addOutline(mesh);
-      hull = mesh.children.find((c) => c.userData.isOutline);
-    }
-    if (hull) hull.visible = outlineWanted;
+    if (!mesh.children.some((c) => c.userData.isOutline)) addOutline(mesh);
   }
 }
