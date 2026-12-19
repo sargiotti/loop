@@ -40,8 +40,17 @@ function hoistPivot(parent: THREE.Object3D | undefined): void {
 // Mallas de 3DAIStudio (art/3daistudio/): una sola malla texturizada por archivo, centrada,
 // de tamaño arbitrario. Se normalizan acá y se montan sobre el esqueleto de kart.glb.
 const BODY_LENGTH = 2.0;
-const BODY_YAW = Math.PI / 2; // kart_body v2 (multi-vista) trae el frente en +X
-const BODY_GROUND = 0.03; // borde inferior de la carrocería sobre el suelo
+const BODY_YAW = Math.PI / 2; // kart_body v3 (multi-vista, 4 vistas) trae el frente en +X
+// Ejes de la carrocería normalizada, medidos sobre la malla (punta del muñón, a lo largo y lateral).
+// Los ejes quedan a 0,15 m: se sube todo lo montado 0,05 m para que las ruedas (r 0,20) apoyen.
+const AXLE_Y = 0.15;
+const BODY_LIFT = 0.2 - AXLE_Y;
+const BODY_GROUND = 0.03 + BODY_LIFT; // borde inferior de la carrocería sobre el suelo
+const AXLES = {
+  front: { z: -0.365, tipX: 0.645 },
+  rear: { z: 0.672, tipX: 0.713 },
+};
+const STUB_IN_HUB = 0.06; // la punta del muñón queda 6 cm adentro de la cara exterior
 const WHEEL_RADIUS = 0.2; // las 4 iguales
 const WHEEL_WIDTH = 0.24; // ancho de la goma (la rueda generada viene finita: se estira en el eje)
 const STEERING_DIAMETER = 0.3;
@@ -105,10 +114,18 @@ async function buildTemplate(): Promise<THREE.Group> {
     wheel.name = `wheel_mesh_${side}`;
     replaceChildren(root.getObjectByName(`wheel_${side}`)!, wheel);
   }
-  // Las delanteras ahora tienen el mismo radio que las traseras.
-  for (const side of ['fl', 'fr']) {
-    const pivot = root.getObjectByName(`steer_${side}`);
-    if (pivot) pivot.position.y = WHEEL_RADIUS;
+  // Cada rueda centrada en su muñón: las delanteras se mueven por su pivote de giro.
+  for (const side of ['fl', 'fr', 'rl', 'rr']) {
+    const axle = side.startsWith('f') ? AXLES.front : AXLES.rear;
+    const node = root.getObjectByName(side.startsWith('f') ? `steer_${side}` : `wheel_${side}`);
+    if (!node) continue;
+    const sign = Math.sign(node.position.x) || (side.endsWith('l') ? -1 : 1);
+    node.position.set(sign * (axle.tipX + STUB_IN_HUB - WHEEL_WIDTH / 2), WHEEL_RADIUS, axle.z);
+  }
+  // Lo que va montado en la carrocería sube con ella.
+  for (const name of ['rider_anchor', 'steering_wheel']) {
+    const node = root.getObjectByName(name);
+    if (node) node.position.y += BODY_LIFT;
   }
 
   // Volante: la cara (+Z del modelo) mira al Corredor, perpendicular a la columna.
