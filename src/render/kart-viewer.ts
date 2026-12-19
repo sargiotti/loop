@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { countTriangles, createKartModel, setKartPose } from './kart-model';
 
 // Visor temporal (?kart): solo el kart sobre un piso gris, cámara orbitando.
-export function startKartViewer(parent: HTMLElement): void {
+export async function startKartViewer(parent: HTMLElement): Promise<void> {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -25,7 +25,7 @@ export function startKartViewer(parent: HTMLElement): void {
   floor.rotation.x = -Math.PI / 2;
   scene.add(floor);
 
-  const kart = createKartModel();
+  const kart = await createKartModel();
   scene.add(kart);
   console.log(`kart: ${countTriangles(kart)} triangles`);
 

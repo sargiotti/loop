@@ -49,7 +49,7 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
   sun.position.set(5, 10, 7);
   scene.add(sun);
 
-  scene.add(createTrackMesh(track));
+  void createTrackMesh().then((mesh) => scene.add(mesh));
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
