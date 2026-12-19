@@ -12,8 +12,10 @@ export interface KartConfig {
   wallBounce: number;
 }
 
+// Manejo base, ajustado por el usuario en H1-02. Cada vehículo futuro tendrá su propio
+// KartConfig derivado de esta base (stepKart ya recibe la config por parámetro).
 export const defaultKartConfig: Readonly<KartConfig> = {
-  maxSpeed: 28,
+  maxSpeed: 59.5,
   accel: 16,
   brake: 30,
   reverseMax: 8,
