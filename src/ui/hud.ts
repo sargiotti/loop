@@ -1,0 +1,131 @@
+// HUD y pantalla de resultados: DOM sobre el canvas. Solo lee el estado de la Carrera; no simula.
+import { t } from './strings';
+import { computePositions, raceConfig } from '../sim/race';
+import type { Race } from '../sim/race';
+
+const GO_SECONDS = 0.8; // el "GO!" queda en pantalla este tiempo
+const CALLOUT_SECONDS = 2.5; // aviso de vuelta
+
+export function formatTime(sec: number): string {
+  const ms = Math.floor(sec * 1000);
+  const m = Math.floor(ms / 60000);
+  const sPart = Math.floor((ms % 60000) / 1000);
+  const mmm = ms % 1000;
+  return `${m}:${String(sPart).padStart(2, '0')}.${String(mmm).padStart(3, '0')}`;
+}
+
+export interface HudView {
+  race: Race;
+  raceTime: number; // s de Carrera
+}
+
+export function createHud(root: HTMLElement, onRestart: () => void) {
+  const base =
+    'position:fixed;color:#fff;font:bold 22px monospace;text-shadow:0 1px 3px #000;pointer-events:none;';
+  const el = (css: string): HTMLDivElement => {
+    const d = document.createElement('div');
+    d.style.cssText = base + css;
+    root.appendChild(d);
+    return d;
+  };
+  const topLeft = el('top:12px;left:12px;white-space:pre;line-height:1.4;');
+  const topRight = el('top:12px;right:12px;text-align:right;');
+  const countdown = el('top:30%;left:0;right:0;text-align:center;font-size:120px;');
+  const callout = el('top:64px;left:0;right:0;text-align:center;font-size:28px;');
+
+  // Pantalla de resultados: panel centrado sobre el juego.
+  const results = document.createElement('div');
+  results.style.cssText =
+    'position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,0.55);' +
+    'font:18px monospace;color:#fff;';
+  root.appendChild(results);
+
+  let seenLaps = 0;
+  let calloutLeft = 0;
+  let resultsShown = false;
+
+  function buildResults(race: Race): void {
+    const racer = race.racers[0];
+    const pos = computePositions(race.racers).indexOf(racer) + 1;
+    const best = Math.min(...racer.lapTimes);
+    const panel = document.createElement('div');
+    panel.style.cssText =
+      'background:#111;border:2px solid #fff;border-radius:8px;padding:24px 32px;min-width:320px;pointer-events:auto;white-space:pre;';
+    const lines: string[] = [
+      `${t('results')}`,
+      '',
+      `${t('finalPosition')}: ${pos}/${race.racers.length}`,
+      `${t('totalTime')}: ${formatTime(racer.finishTime)}`,
+      '',
+    ];
+    lines.forEach((text) => panel.appendChild(lineEl(text)));
+    racer.lapTimes.forEach((lt, i) => {
+      const isBest = lt === best;
+      const text = `${t('lap')} ${i + 1}   ${formatTime(lt)}${isBest ? `  (${t('bestLap')})` : ''}`;
+      panel.appendChild(lineEl(text, isBest ? '#ffd400' : '#fff'));
+    });
+    const btn = document.createElement('button');
+    btn.textContent = `${t('again')} (R)`;
+    btn.style.cssText = 'margin-top:20px;font:bold 18px monospace;padding:8px 16px;cursor:pointer;';
+    btn.addEventListener('click', onRestart);
+    panel.appendChild(btn);
+    results.replaceChildren(panel);
+  }
+
+  function lineEl(text: string, color = '#fff'): HTMLDivElement {
+    const d = document.createElement('div');
+    d.textContent = text;
+    d.style.color = color;
+    return d;
+  }
+
+  return {
+    update(view: HudView, dt: number): void {
+      const { race, raceTime } = view;
+      const racer = race.racers[0];
+      const laps = racer.lapTimes.length;
+      const total = raceConfig.laps;
+
+      // Vueltas nuevas: aviso con su tiempo. Un Carrera nueva reinicia el conteo.
+      if (laps < seenLaps) seenLaps = 0;
+      if (laps > seenLaps && race.phase === 'racing') {
+        const last = racer.lapTimes[laps - 1];
+        const isBest = last === Math.min(...racer.lapTimes);
+        callout.textContent = `${t('lap')} ${laps}: ${formatTime(last)}${isBest ? `  ${t('bestLap')}` : ''}`;
+        calloutLeft = CALLOUT_SECONDS;
+      }
+      seenLaps = laps;
+      calloutLeft = Math.max(0, calloutLeft - dt);
+      callout.style.display = calloutLeft > 0 ? 'block' : 'none';
+
+      const bestLap = laps > 0 ? formatTime(Math.min(...racer.lapTimes)) : '--:--.---';
+      const pos = computePositions(race.racers).indexOf(racer) + 1;
+      topLeft.textContent =
+        `${t('lap')} ${Math.min(racer.lap, total)}/${total}\n` +
+        `${t('total')} ${formatTime(raceTime)}\n` +
+        `${t('bestLap')} ${bestLap}`;
+      topRight.textContent = `${t('position')} ${pos}/${race.racers.length}`;
+
+      if (race.phase === 'countdown') {
+        countdown.textContent = String(Math.ceil(race.countdownLeft));
+      } else if (race.phase === 'racing' && raceTime < GO_SECONDS) {
+        countdown.textContent = t('go');
+      } else {
+        countdown.textContent = '';
+      }
+
+      if (race.phase === 'finished') {
+        if (!resultsShown) {
+          buildResults(race);
+          results.style.display = 'flex';
+          resultsShown = true;
+          calloutLeft = 0;
+        }
+      } else if (resultsShown) {
+        results.style.display = 'none';
+        resultsShown = false;
+      }
+    },
+  };
+}
+

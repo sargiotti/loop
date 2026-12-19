@@ -1,5 +1,5 @@
 import testLoop from './tracks/test-loop.json';
-import { createFixedStepLoop, createSimState, stepSim } from './sim/loop';
+import { createFixedStepLoop, createSimState, restartSim, stepSim } from './sim/loop';
 import { buildTrack } from './sim/track';
 import { createScene } from './render/scene';
 import { createKeyboard } from './input/keyboard';
@@ -7,7 +7,7 @@ import { createTuningPanel } from './ui/tuning-panel';
 import { forwardSpeed } from './sim/kart';
 import { kartConfig } from './sim/kartConfig';
 import { t } from './ui/strings';
-import { raceConfig } from './sim/race';
+import { createHud } from './ui/hud';
 
 function startGame(): void {
   const track = buildTrack(testLoop);
@@ -15,6 +15,13 @@ function startGame(): void {
   const state = createSimState(track);
   const keyboard = createKeyboard();
   createTuningPanel();
+  const restart = (): void => {
+    if (state.race.phase === 'finished') restartSim(state);
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyR') restart();
+  });
+  const hud = createHud(document.body, restart);
   const loop = createFixedStepLoop((dt) => {
     state.input = keyboard.read();
     stepSim(state, dt);
@@ -26,16 +33,9 @@ function startGame(): void {
 
   const overlay = document.createElement('div');
   overlay.style.cssText =
-    'position:fixed;top:8px;left:8px;padding:4px 8px;border-radius:4px;' +
+    'position:fixed;bottom:8px;left:8px;padding:4px 8px;border-radius:4px;' +
     'background:rgba(0,0,0,0.5);color:#fff;font:14px monospace;pointer-events:none;white-space:pre;';
   overlay.textContent = t('title');
-  const formatRaceTime = (sec: number): string => {
-    const ms = Math.floor(sec * 1000);
-    const m = Math.floor(ms / 60000);
-    const sPart = Math.floor((ms % 60000) / 1000);
-    const mmm = ms % 1000;
-    return `${m}:${String(sPart).padStart(2, '0')}.${String(mmm).padStart(3, '0')}`;
-  };
   document.body.appendChild(overlay);
 
   let last = performance.now();
@@ -69,8 +69,7 @@ function startGame(): void {
       dt / 1000,
     );
     speedText = `${Math.round(Math.abs(vf) * 3.6)} ${t('kmh')}`;
-    const racer = state.race.racers[0];
-    const raceText = `${t('lap')} ${racer.lap}/${raceConfig.laps} · ${formatRaceTime(state.raceTime)}`;
+    hud.update(state, dt / 1000);
 
     frames++;
     fpsWindow += dt;
@@ -80,7 +79,7 @@ function startGame(): void {
       frames = 0;
       fpsWindow = 0;
     }
-    overlay.textContent = `${t('title')} · ${fpsText}\n${speedText}\n${raceText}`;
+    overlay.textContent = `${t('title')} · ${fpsText}\n${speedText}`;
 
     requestAnimationFrame(frame);
   }

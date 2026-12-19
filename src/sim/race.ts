@@ -1,7 +1,16 @@
 // Vueltas, tiempos y posiciones de los Corredores. Puro: sin three ni DOM, determinista (solo dt).
 import type { Track } from './track';
 
-export const raceConfig = { laps: 3, checkpoints: 4 }; // mutable, como kartConfig
+export const raceConfig = {
+  laps: 3,
+  checkpoints: 4,
+  countdown: 3, // s de cuenta regresiva antes de largar
+  gridBack: 8, // m detrás de la línea de la primera fila
+  gridRowGap: 6, // m entre filas de la parrilla
+  gridSide: 3, // m a cada lado del centro
+}; // mutable, como kartConfig
+
+export type RacePhase = 'countdown' | 'racing' | 'finished';
 
 export interface Racer {
   lap: number; // vuelta en curso, 1-based (queda en `laps` al terminar)
@@ -17,6 +26,8 @@ export interface Racer {
 
 export interface Race {
   racers: Racer[];
+  phase: RacePhase;
+  countdownLeft: number; // s de cuenta regresiva restantes (en 'countdown')
 }
 
 export function createRacer(): Racer {
@@ -36,7 +47,42 @@ export function createRacer(): Racer {
 export function createRace(count: number): Race {
   const racers: Racer[] = [];
   for (let i = 0; i < count; i++) racers.push(createRacer());
-  return { racers };
+  return { racers, phase: 'countdown', countdownLeft: raceConfig.countdown };
+}
+
+// Posición de un Corredor en la parrilla: filas de a 2, detrás de la línea.
+// Con un solo Corredor va centrado. `back` en m antes de la línea, `lateral` + = izquierda.
+export function gridSlot(index: number, count: number): { back: number; lateral: number } {
+  const row = Math.floor(index / 2);
+  const back = raceConfig.gridBack + row * raceConfig.gridRowGap;
+  const lateral = count === 1 ? 0 : (index % 2 === 0 ? -1 : 1) * raceConfig.gridSide;
+  return { back, lateral };
+}
+
+// Pose en la Pista de una posición de parrilla (sobre la muestra más cercana, con desplazamiento exacto).
+export function gridPose(track: Track, back: number, lateral: number): { x: number; z: number; heading: number; trackHint: number } {
+  const target = track.length - back;
+  let best = 0;
+  for (let i = 1; i < track.samples.length; i++) {
+    if (Math.abs(track.samples[i].s - target) < Math.abs(track.samples[best].s - target)) best = i;
+  }
+  const sm = track.samples[best];
+  const d = target - sm.s;
+  return {
+    x: sm.x + d * sm.tx + lateral * sm.tz, // izquierda = (tz, -tx)
+    z: sm.z + d * sm.tz - lateral * sm.tx,
+    heading: Math.atan2(sm.tx, sm.tz),
+    trackHint: best,
+  };
+}
+
+// Fija el punto de partida de cada Corredor (detrás de la línea: progress negativo, sin vuelta contada).
+export function startRace(race: Race, s: number[], length: number): void {
+  race.racers.forEach((r, i) => {
+    r.prevS = s[i];
+    r.behindLine = true;
+    r.progress = s[i] - length;
+  });
 }
 
 export function isRaceOver(race: Race): boolean {
