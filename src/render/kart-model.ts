@@ -152,7 +152,7 @@ export async function createKartModel(opts: KartOptions = {}): Promise<THREE.Gro
       mesh.material = own;
     });
   }
-  applyKartLook(kart);
+  applyKartLook(kart, opts.accent);
   setKartPose(kart, { steer: 0, wheelSpin: 0 });
   return kart;
 }

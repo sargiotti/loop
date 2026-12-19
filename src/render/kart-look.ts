@@ -19,12 +19,38 @@ function gradientMap(): THREE.DataTexture {
 }
 
 const cache = new Map<string, THREE.Material>();
-function toonMaterial(name: string, color: THREE.Color, map: THREE.Texture | null): THREE.Material {
-  const key = `${name}:${color.getHex()}:${map?.uuid ?? ''}`;
+// Color por Jugador en mallas texturizadas: los píxeles naranjas de la textura (acento de los
+// assets de 3DAIStudio) toman el color de acento, conservando la luminancia (las sombras de la
+// textura siguen ahí). Grises, negros y metales no cambian.
+function addAccentSwap(m: THREE.MeshToonMaterial, accent: THREE.Color): void {
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uAccent = { value: accent };
+    shader.fragmentShader = 'uniform vec3 uAccent;\n' + shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+{
+  vec3 c = diffuseColor.rgb;
+  float orange = smoothstep(0.12, 0.3, c.r - c.b) * smoothstep(0.04, 0.14, c.r - c.g)
+    * step(c.b, c.g);
+  vec3 w = vec3(0.299, 0.587, 0.114);
+  vec3 tinted = uAccent * (dot(c, w) / max(dot(uAccent, w), 0.02));
+  diffuseColor.rgb = mix(c, clamp(tinted, 0.0, 1.0), orange);
+}`,
+    );
+  };
+  m.customProgramCacheKey = () => 'accent-swap';
+}
+
+function toonMaterial(name: string, color: THREE.Color, map: THREE.Texture | null,
+  accent?: THREE.Color): THREE.Material {
+  const swap = map && accent ? accent.getHex() : -1;
+  const key = `${name}:${color.getHex()}:${map?.uuid ?? ''}:${swap}`;
   let m = cache.get(key);
   if (!m) {
-    m = new THREE.MeshToonMaterial({ color, map, gradientMap: gradientMap() });
-    m.name = name;
+    const toon = new THREE.MeshToonMaterial({ color, map, gradientMap: gradientMap() });
+    if (map && accent) addAccentSwap(toon, accent.clone());
+    toon.name = name;
+    m = toon;
     cache.set(key, m);
   }
   return m;
@@ -61,7 +87,8 @@ function addOutline(mesh: THREE.Mesh): void {
   mesh.add(hull);
 }
 
-export function applyKartLook(kart: THREE.Object3D): void {
+export function applyKartLook(kart: THREE.Object3D, accent?: number): void {
+  const accentColor = accent === undefined ? undefined : new THREE.Color(accent);
   const meshes: THREE.Mesh[] = [];
   kart.traverse((o) => {
     const mesh = o as THREE.Mesh;
@@ -69,7 +96,7 @@ export function applyKartLook(kart: THREE.Object3D): void {
   });
   for (const mesh of meshes) {
     const base = (mesh.userData.baseMaterial ??= mesh.material) as THREE.MeshStandardMaterial;
-    mesh.material = toonMaterial(base.name, base.color, base.map);
+    mesh.material = toonMaterial(base.name, base.color, base.map, accentColor);
     mesh.castShadow = true;
     if (!mesh.children.some((c) => c.userData.isOutline)) addOutline(mesh);
   }
