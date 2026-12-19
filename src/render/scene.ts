@@ -1,33 +1,25 @@
 import * as THREE from 'three';
 import type { Track } from '../sim/track';
 import { createTrackMesh } from './track';
+import { createKartModel, setKartPose } from './kart-model';
+import { createChaseCamera } from './camera';
+
+export interface KartFrame {
+  x: number;
+  z: number;
+  heading: number;
+  steer: number; // -1..1, + = izquierda
+  wheelSpin: number; // rad acumulados
+  speedRatio: number; // 0..1 respecto de maxSpeed
+}
 
 export interface RenderScene {
-  render(): void;
+  render(frame: KartFrame, dtSeconds: number): void;
 }
 
-// Cámara fija, alta, mirando la Pista entera (temporal hasta H1-02).
-function frameTrack(camera: THREE.PerspectiveCamera, track: Track): void {
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (const sm of track.samples) {
-    minX = Math.min(minX, sm.x);
-    maxX = Math.max(maxX, sm.x);
-    minZ = Math.min(minZ, sm.z);
-    maxZ = Math.max(maxZ, sm.z);
-  }
-  const cx = (minX + maxX) / 2;
-  const cz = (minZ + maxZ) / 2;
-  const radius = Math.max(maxX - minX, maxZ - minZ) / 2 + track.width;
+const KART_Y = 0.06; // tope del asfalto de la Pista de Sculta
 
-  const fovRad = THREE.MathUtils.degToRad(camera.fov / 2);
-  const fitAspect = Math.min(1, camera.aspect);
-  const dist = (radius / (Math.tan(fovRad) * fitAspect)) * 1.1;
-
-  camera.position.set(cx, dist, cz + dist * 0.3);
-  camera.lookAt(cx, 0, cz);
-}
-
-export function createScene(parent: HTMLElement, track: Track): RenderScene {
+export function createScene(parent: HTMLElement, _track: Track): RenderScene {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -42,7 +34,7 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
     1, // near alto: con 0.1 la profundidad no alcanza a 400 m y el asfalto parpadea
     5000,
   );
-  frameTrack(camera, track);
+  const chase = createChaseCamera(camera);
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
   const sun = new THREE.DirectionalLight(0xffffff, 1.2);
@@ -50,16 +42,26 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
   scene.add(sun);
 
   void createTrackMesh().then((mesh) => scene.add(mesh));
+  let kartModel: THREE.Group | null = null;
+  void createKartModel().then((k) => {
+    kartModel = k;
+    scene.add(k);
+  });
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
     camera.aspect = window.innerWidth / window.innerHeight;
-    frameTrack(camera, track);
     camera.updateProjectionMatrix();
   });
 
   return {
-    render(): void {
+    render(f: KartFrame, dtSeconds: number): void {
+      if (kartModel) {
+        kartModel.position.set(f.x, KART_Y, f.z);
+        kartModel.rotation.y = f.heading + Math.PI; // el modelo mira a -Z
+        setKartPose(kartModel, { steer: -f.steer, wheelSpin: f.wheelSpin });
+      }
+      chase.update(f.x, f.z, f.heading, f.speedRatio, dtSeconds);
       renderer.render(scene, camera);
     },
   };

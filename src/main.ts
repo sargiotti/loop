@@ -2,18 +2,30 @@ import testLoop from './tracks/test-loop.json';
 import { createFixedStepLoop, createSimState, stepSim } from './sim/loop';
 import { buildTrack } from './sim/track';
 import { createScene } from './render/scene';
+import { createKeyboard } from './input/keyboard';
+import { createTuningPanel } from './ui/tuning-panel';
+import { forwardSpeed } from './sim/kart';
+import { kartConfig } from './sim/kartConfig';
 import { t } from './ui/strings';
 
 function startGame(): void {
   const track = buildTrack(testLoop);
   const scene = createScene(document.body, track);
   const state = createSimState(track);
-  const loop = createFixedStepLoop((dt) => stepSim(state, dt));
+  const keyboard = createKeyboard();
+  createTuningPanel();
+  const loop = createFixedStepLoop((dt) => {
+    state.input = keyboard.read();
+    stepSim(state, dt);
+  });
+  const WHEEL_RADIUS = 0.2; // rueda trasera, m
+  let wheelSpin = 0;
+  let speedText = '';
 
   const overlay = document.createElement('div');
   overlay.style.cssText =
     'position:fixed;top:8px;left:8px;padding:4px 8px;border-radius:4px;' +
-    'background:rgba(0,0,0,0.5);color:#fff;font:14px monospace;pointer-events:none;';
+    'background:rgba(0,0,0,0.5);color:#fff;font:14px monospace;pointer-events:none;white-space:pre;';
   overlay.textContent = t('title');
   document.body.appendChild(overlay);
 
@@ -26,13 +38,30 @@ function startGame(): void {
     last = now;
 
     loop.advance(dt);
-    scene.render();
+    const a = loop.alpha();
+    const { kart, prevKart } = state;
+    let dh = kart.heading - prevKart.heading;
+    dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+    const vf = forwardSpeed(kart);
+    wheelSpin += (vf / WHEEL_RADIUS) * (dt / 1000);
+    scene.render(
+      {
+        x: prevKart.x + (kart.x - prevKart.x) * a,
+        z: prevKart.z + (kart.z - prevKart.z) * a,
+        heading: prevKart.heading + dh * a,
+        steer: state.input.steer,
+        wheelSpin,
+        speedRatio: Math.min(1, Math.abs(vf) / kartConfig.maxSpeed),
+      },
+      dt / 1000,
+    );
+    speedText = `${Math.round(Math.abs(vf) * 3.6)} ${t('kmh')}`;
 
     frames++;
     fpsWindow += dt;
     if (fpsWindow >= 500) {
       const fps = Math.round((frames * 1000) / fpsWindow);
-      overlay.textContent = `${t('title')} · ${fps} ${t('fps')}`;
+      overlay.textContent = `${t('title')} · ${fps} ${t('fps')}\n${speedText}`;
       frames = 0;
       fpsWindow = 0;
     }

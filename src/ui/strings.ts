@@ -2,10 +2,18 @@ const strings = {
   en: {
     title: 'Loop',
     fps: 'fps',
+    kmh: 'km/h',
+    tuning: 'Handling',
+    copyConfig: 'Copy config',
+    reset: 'Reset',
   },
   es: {
     title: 'Loop',
     fps: 'fps',
+    kmh: 'km/h',
+    tuning: 'Manejo',
+    copyConfig: 'Copiar config',
+    reset: 'Reset',
   },
 };
 
