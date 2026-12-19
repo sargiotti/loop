@@ -5,6 +5,7 @@ import { createKartModel, setKartPose } from './kart-model';
 import { createChaseCamera } from './camera';
 import { createDriftFx } from './drift-fx';
 import { createKartMotion } from './kart-motion';
+import { createInkPass } from './ink-pass';
 
 export interface KartFrame {
   x: number;
@@ -50,6 +51,7 @@ export function createScene(parent: HTMLElement, _track: Track): RenderScene {
     5000,
   );
   const chase = createChaseCamera(camera);
+  const ink = createInkPass(renderer, scene, camera);
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
   const sun = new THREE.DirectionalLight(0xffffff, 1.2);
@@ -96,7 +98,7 @@ export function createScene(parent: HTMLElement, _track: Track): RenderScene {
         fx?.update(f.drifting, f.driftLevel, f.boosting, dtSeconds);
       }
       chase.update(f, dtSeconds);
-      renderer.render(scene, camera);
+      ink.render();
     },
   };
 }

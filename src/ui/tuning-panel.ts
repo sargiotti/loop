@@ -3,6 +3,7 @@ import { defaultKartConfig, kartConfig } from '../sim/kartConfig';
 import type { KartConfig } from '../sim/kartConfig';
 import { t } from './strings';
 import { cameraConfig, defaultCameraConfig } from '../render/camera';
+import { defaultInkConfig, inkConfig } from '../render/ink-pass';
 import { defaultMotionConfig, motionConfig } from '../render/kart-motion';
 
 const CAMERA_RANGES: Record<keyof typeof cameraConfig, [number, number, number]> = {
@@ -114,9 +115,16 @@ export function createTuningPanel(): void {
     const [min, max, step] = CAMERA_RANGES[key];
     cam.add(cameraConfig, key, min, max, step);
   }
+  const inkFolder = gui.addFolder(t('ink'));
+  inkFolder.add(inkConfig, 'enabled');
+  inkFolder.add(inkConfig, 'thickness', 1, 3, 0.1);
+  inkFolder.add(inkConfig, 'intensity', 0, 1, 0.01);
+  inkFolder.add(inkConfig, 'depthThreshold', 0.002, 0.2, 0.002);
+  inkFolder.add(inkConfig, 'normalThreshold', 0.05, 1.5, 0.01);
+  inkFolder.add(inkConfig, 'fadeDistance', 10, 300, 1);
   gui.add(
     {
-      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, camera: cameraConfig, motion: motionConfig }, null, 2)),
+      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, camera: cameraConfig, ink: inkConfig, motion: motionConfig }, null, 2)),
     },
     'copy',
   ).name(t('copyConfig'));
@@ -130,6 +138,7 @@ export function createTuningPanel(): void {
         kartConfig.boostTime.splice(0, boostTime.length, ...boostTime);
         Object.assign(cameraConfig, defaultCameraConfig);
         Object.assign(motionConfig, defaultMotionConfig);
+        Object.assign(inkConfig, defaultInkConfig);
         gui.controllersRecursive().forEach((c) => c.updateDisplay());
       },
     },

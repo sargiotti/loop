@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createInkPass } from './ink-pass';
 import { countTriangles, createKartModel, setKartPose } from './kart-model';
 
 // Visor temporal (?kart): solo el kart sobre un piso gris, cámara orbitando.
@@ -42,6 +43,7 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
   floor.receiveShadow = true;
   scene.add(floor);
 
+  const ink = createInkPass(renderer, scene, camera);
   const kart = await createKartModel();
   scene.add(kart);
   console.log(`kart: ${countTriangles(kart)} triangles`);
@@ -58,7 +60,7 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
     camera.position.set(Math.sin(a) * 3.6, 1.6, Math.cos(a) * 3.6);
     camera.lookAt(0, 0.45, 0);
     setKartPose(kart, { steer: Math.sin(t * 1.2), wheelSpin: t * 6 });
-    renderer.render(scene, camera);
+    ink.render();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
