@@ -3,7 +3,7 @@
 Cada hito termina cuando el usuario prueba el deploy y valida el criterio. Las rebanadas (`docs/specs/`) se listan bajo su hito a medida que se escriben.
 
 ## H0 Base: hay una URL pública con una escena 3D
-- [ ] H0-01 base: Vite + TS + Three.js, estructura de carpetas, deploy en GitHub Pages
+- [x] H0-01 base: Vite + TS + Three.js, estructura de carpetas, deploy en GitHub Pages
 
 ## H1 POC manejo: manejar y derrapar ya se siente bien
 1 kart, 1 Pista gris (definida como datos), Derrape y Mini-turbo, cámara, teclado.
