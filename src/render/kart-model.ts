@@ -50,7 +50,7 @@ const AXLES = {
   front: { z: -0.365, tipX: 0.645 },
   rear: { z: 0.672, tipX: 0.713 },
 };
-const STUB_IN_HUB = 0.06; // la punta del muñón queda 6 cm adentro de la cara exterior
+const STUB_IN_HUB = 0.09; // la punta del muñón queda 9 cm adentro de la cara exterior
 const WHEEL_RADIUS = 0.2; // las 4 iguales
 const WHEEL_WIDTH = 0.24; // ancho de la goma (la rueda generada viene finita: se estira en el eje)
 const STEERING_DIAMETER = 0.3;
