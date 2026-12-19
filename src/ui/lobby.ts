@@ -1,0 +1,209 @@
+// Pantallas de inicio, entrada por link y Sala. DOM simple; todo texto del usuario va con textContent.
+import { t } from './strings';
+import { KART_ACCENTS } from '../render/kart-model';
+import {
+  createRoom,
+  generateRoomCode,
+  inviteLink,
+  isValidRoomCode,
+  sanitizeName,
+} from '../net/room';
+import type { Room } from '../net/room';
+
+const CONNECT_TIMEOUT_MS = 20000;
+const NAME_KEY = 'loop.name';
+
+export interface LobbyHandlers {
+  onPractice(): void;
+  // El Anfitrión arrancó: nombres de los Jugadores (índice = slot).
+  onStartRace(names: string[], room: Room): void;
+}
+
+const css = {
+  screen:
+    'position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;' +
+    'gap:14px;background:#14161c;color:#fff;font:16px system-ui,sans-serif;z-index:20;',
+  title: 'font:bold 56px system-ui,sans-serif;letter-spacing:4px;margin:0 0 8px;',
+  input:
+    'padding:10px 12px;font:18px system-ui;border-radius:6px;border:2px solid #444;background:#222;color:#fff;width:240px;',
+  button:
+    'padding:10px 22px;font:bold 18px system-ui;border-radius:6px;border:0;background:#e63946;color:#fff;cursor:pointer;',
+  buttonAlt:
+    'padding:10px 22px;font:bold 18px system-ui;border-radius:6px;border:2px solid #666;background:transparent;color:#fff;cursor:pointer;',
+  code: 'font:bold 64px monospace;letter-spacing:10px;',
+  list: 'list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;min-width:260px;',
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  style: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.style.cssText = style;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
+  const screen = el('div', css.screen);
+  root.appendChild(screen);
+  const params = new URLSearchParams(location.search);
+  const roomParam = (params.get('room') ?? '').toUpperCase();
+  let room: Room | null = null;
+  let timeoutId = 0;
+
+  const clear = (): void => {
+    window.clearTimeout(timeoutId);
+    screen.replaceChildren();
+  };
+  const leaveRoom = (): void => {
+    room?.leave();
+    room = null;
+  };
+  const goHome = (): void => {
+    leaveRoom();
+    history.replaceState(null, '', location.pathname);
+    renderStart();
+  };
+  const message = (text: string): void => {
+    clear();
+    screen.append(el('p', 'font:bold 24px system-ui;margin:0;', text));
+    const back = el('button', css.button, t('backToStart'));
+    back.onclick = goHome;
+    screen.append(back);
+  };
+  const nameInput = (): HTMLInputElement => {
+    const i = el('input', css.input);
+    i.maxLength = 16;
+    i.placeholder = t('nameLabel');
+    i.value = localStorage.getItem(NAME_KEY) ?? '';
+    return i;
+  };
+  const readName = (i: HTMLInputElement): string => {
+    const n = sanitizeName(i.value);
+    localStorage.setItem(NAME_KEY, n);
+    return n;
+  };
+
+  const enterRoom = async (code: string, name: string, host: boolean): Promise<void> => {
+    clear();
+    screen.append(el('p', 'font:bold 24px system-ui;margin:0;', t('connecting')));
+    let transport;
+    try {
+      transport = await (await import('../net/trystero-transport')).createTrysteroTransport(code);
+    } catch {
+      message(t('cantReach'));
+      return;
+    }
+    room = createRoom(transport, { code, name, host });
+    const r = room;
+    let started = false;
+    r.onChange(() => {
+      if (r !== room) return;
+      if (r.status === 'full') return message(t('roomFull'));
+      if (r.status === 'closed') return message(t('hostLeft'));
+      if (r.state?.phase === 'racing' && !r.isHost) {
+        renderRoom(r);
+        return;
+      }
+      if (!started) renderRoom(r);
+    });
+    if (host) {
+      renderRoom(r);
+    } else {
+      timeoutId = window.setTimeout(() => {
+        if (r.status === 'connecting') {
+          leaveRoom();
+          message(t('cantReach'));
+        }
+      }, CONNECT_TIMEOUT_MS);
+    }
+    const startRace = (): void => {
+      if (!r.state || started) return;
+      started = true;
+      r.startRace();
+      const names = [...r.state.players]
+        .filter((p) => p.slot >= 0)
+        .sort((a, b) => a.slot - b.slot)
+        .map((p) => p.name);
+      screen.remove();
+      handlers.onStartRace(names, r);
+    };
+    startHook = startRace;
+  };
+  let startHook: () => void = () => {};
+
+  const renderRoom = (r: Room): void => {
+    const st = r.state;
+    if (!st) return;
+    window.clearTimeout(timeoutId);
+    screen.replaceChildren();
+    screen.append(el('div', 'opacity:0.7;', t('roomCode')));
+    screen.append(el('div', css.code, st.code));
+    const copy = el('button', css.buttonAlt, t('copyInvite'));
+    copy.onclick = () => {
+      void navigator.clipboard?.writeText(inviteLink(location.href, st.code));
+      copy.textContent = t('copied');
+      window.setTimeout(() => (copy.textContent = t('copyInvite')), 1500);
+    };
+    screen.append(copy);
+    screen.append(el('div', 'opacity:0.7;margin-top:8px;', t('players')));
+    const list = el('ul', css.list);
+    for (const p of st.players) {
+      const li = el('li', 'display:flex;align-items:center;gap:10px;font:bold 20px system-ui;');
+      const hex = p.slot >= 0 ? KART_ACCENTS[p.slot % KART_ACCENTS.length] : 0x888888;
+      li.append(
+        el(
+          'span',
+          `width:18px;height:18px;border-radius:50%;background:#${hex.toString(16).padStart(6, '0')};display:inline-block;`,
+        ),
+      );
+      let label = p.name;
+      if (p.id === st.hostId) label += ` (${t('host')})`;
+      if (p.slot < 0) label += ` (${t('spectator')})`;
+      li.append(el('span', '', label));
+      list.append(li);
+    }
+    screen.append(list);
+    if (r.isHost) {
+      const go = el('button', css.button, t('startRace'));
+      go.onclick = () => startHook();
+      screen.append(go);
+    } else {
+      const wait = st.phase === 'racing' ? t('raceInProgress') : t('waitingHost');
+      screen.append(el('p', 'opacity:0.7;margin:0;', wait));
+    }
+    const leave = el('button', css.buttonAlt, t('backToStart'));
+    leave.onclick = goHome;
+    screen.append(leave);
+  };
+
+  const renderStart = (): void => {
+    clear();
+    screen.append(el('h1', css.title, t('title')));
+    const name = nameInput();
+    screen.append(name);
+    if (isValidRoomCode(roomParam) && location.search.includes('room=')) {
+      screen.append(el('div', 'opacity:0.7;', `${t('joinTitle')} · ${roomParam}`));
+      const join = el('button', css.button, t('join'));
+      join.onclick = () => void enterRoom(roomParam, readName(name), false);
+      screen.append(join);
+      const alt = el('button', css.buttonAlt, t('backToStart'));
+      alt.onclick = goHome;
+      screen.append(alt);
+      return;
+    }
+    const create = el('button', css.button, t('createRoom'));
+    create.onclick = () => void enterRoom(generateRoomCode(), readName(name), true);
+    const practice = el('button', css.buttonAlt, t('practice'));
+    practice.onclick = () => {
+      readName(name);
+      screen.remove();
+      handlers.onPractice();
+    };
+    screen.append(create, practice);
+  };
+
+  renderStart();
+}

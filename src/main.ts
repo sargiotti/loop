@@ -8,15 +8,21 @@ import { forwardSpeed } from './sim/kart';
 import { buildKartFrame } from './render/kart-frame';
 import { t } from './ui/strings';
 import { createHud } from './ui/hud';
+import { showLobby } from './ui/lobby';
 
-function startGame(): void {
+// `lobbyNames`: Jugadores de la Sala (el Anfitrión corre solo, los demás quietos, hasta H3-03).
+function startGame(lobbyNames?: string[]): void {
   const track = buildTrack(testLoop);
   const scene = createScene(document.body, track);
   // ?karts=N (1-8): agrega karts quietos en la parrilla para probar choques y posiciones.
   const n = Number(new URLSearchParams(location.search).get('karts'));
-  const count = Number.isInteger(n) && n >= 1 && n <= 8 ? n : 1;
+  const count = lobbyNames
+    ? lobbyNames.length
+    : Number.isInteger(n) && n >= 1 && n <= 8
+      ? n
+      : 1;
   const state = createSimState(track, count);
-  const names = Array.from({ length: count }, (_, i) => `P${i + 1}`);
+  const names = lobbyNames ?? Array.from({ length: count }, (_, i) => `P${i + 1}`);
   const keyboard = createKeyboard();
   createTuningPanel();
   const restart = (): void => {
@@ -78,6 +84,11 @@ function startGame(): void {
 
 if (new URLSearchParams(location.search).has('kart')) {
   void import('./render/kart-viewer').then((m) => m.startKartViewer(document.body));
-} else {
+} else if (new URLSearchParams(location.search).has('karts')) {
   startGame();
+} else {
+  showLobby(document.body, {
+    onPractice: () => startGame(),
+    onStartRace: (names) => startGame(names),
+  });
 }
