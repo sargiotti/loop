@@ -75,18 +75,20 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
 
   // Derrape: entrar, sostener, salir. La velocidad mínima mide el módulo (el kart patina de costado).
   const speed = Math.hypot(k.vx, k.vz);
+  // Fuera de la Pista también se derrapa, con un mínimo más bajo (ahí el tope de velocidad es menor).
+  const driftMin = offTrack ? cfg.driftMinSpeedOffTrack : cfg.driftMinSpeed;
   if (k.drifting) {
     if (!input.drift) {
       const lvl = k.driftLevel;
       if (lvl >= 1) k.boostTimeLeft = Math.max(k.boostTimeLeft, cfg.boostTime[lvl - 1]);
       endDrift(k);
-    } else if (offTrack || speed < cfg.driftMinSpeed) {
+    } else if (speed < driftMin) {
       endDrift(k);
       k.driftLocked = true; // cancelado: sin Mini-turbo
     }
   } else if (!input.drift) {
     k.driftLocked = false;
-  } else if (!k.driftLocked && Math.abs(input.steer) > DRIFT_STEER_MIN && vf > 0 && speed > cfg.driftMinSpeed && !offTrack) {
+  } else if (!k.driftLocked && Math.abs(input.steer) > DRIFT_STEER_MIN && vf > 0 && speed > driftMin) {
     k.drifting = true;
     k.driftDir = input.steer > 0 ? 1 : -1;
     k.driftCharge = 0;

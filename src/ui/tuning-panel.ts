@@ -18,6 +18,7 @@ const CAMERA_RANGES: Record<keyof typeof cameraConfig, [number, number, number]>
 type ScalarKey = Exclude<keyof KartConfig, 'driftLevels' | 'boostTime'>;
 const DRIFT_KEYS: ScalarKey[] = [
   'driftMinSpeed',
+  'driftMinSpeedOffTrack',
   'driftTurnMax',
   'driftTurnMin',
   'driftVisualAngle',
@@ -39,6 +40,7 @@ const RANGES: Record<ScalarKey, [number, number, number]> = {
   offTrackMaxSpeed: [2, 40, 0.5],
   wallBounce: [0, 1.5, 0.01],
   driftMinSpeed: [2, 40, 0.5],
+  driftMinSpeedOffTrack: [2, 20, 0.5],
   driftTurnMax: [0.2, 5, 0.05],
   driftTurnMin: [0, 4, 0.05],
   driftVisualAngle: [0, 1, 0.01],

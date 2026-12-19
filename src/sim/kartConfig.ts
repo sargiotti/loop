@@ -12,6 +12,7 @@ export interface KartConfig {
   wallBounce: number;
   // Derrape y Mini-turbo (H1-03).
   driftMinSpeed: number; // m/s para entrar y sostener el Derrape
+  driftMinSpeedOffTrack: number; // m/s, ídem fuera de la Pista
   driftTurnMax: number; // rad/s girando hacia adentro
   driftTurnMin: number; // rad/s girando hacia afuera
   driftVisualAngle: number; // rad que se abre la orientación visual
@@ -39,12 +40,13 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   // Valores ajustados por el usuario jugando (H1-03). Ojo: con drag lineal, la velocidad de crucero ronda accel/drag = 40 m/s,
   // por debajo de maxSpeed.
   driftMinSpeed: 16.5,
+  driftMinSpeedOffTrack: 8, // debajo de offTrackMaxSpeed (12)
   driftTurnMax: 1.6,
   driftTurnMin: 0.6,
   driftVisualAngle: 0.26,
   driftGrip: 5, // spec: 3 (deslizamiento de ~46° a giro máximo); 5 da ~27°
   driftLevels: [0.7, 1.4, 2.1],
-  driftDrag: 0.05, // poquito: el crucero en Derrape baja de ~40 a ~36 m/s
+  driftDrag: 0.2, // el crucero en Derrape baja de ~40 a ~27 m/s
   boostSpeed: 8,
   boostTime: [0.5, 0.9, 1.3],
   boostAccel: 60,
