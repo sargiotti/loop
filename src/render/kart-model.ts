@@ -32,13 +32,86 @@ function hoistPivot(parent: THREE.Object3D | undefined): void {
   child.position.set(0, 0, 0);
 }
 
-export async function createKartModel(opts: KartOptions = {}): Promise<THREE.Group> {
-  template ??= loadModel('kart.glb').then((root) => {
-    for (const name of ['steer_fl', 'steer_fr', 'rider_anchor']) {
-      hoistPivot(root.getObjectByName(name));
-    }
-    return root;
+// Mallas de 3DAIStudio (art/3daistudio/): una sola malla texturizada por archivo, centrada,
+// de tamaño arbitrario. Se normalizan acá y se montan sobre el esqueleto de kart.glb.
+const BODY_LENGTH = 2.0;
+const BODY_YAW = Math.PI; // el modelo trae el frente en +Z
+const BODY_GROUND = 0.03; // borde inferior de la carrocería sobre el suelo
+const WHEEL_RADIUS = 0.2; // las 4 iguales
+const STEERING_DIAMETER = 0.3;
+
+function firstMesh(root: THREE.Object3D): THREE.Mesh {
+  let found: THREE.Mesh | undefined;
+  root.traverse((o) => {
+    if (!found && (o as THREE.Mesh).isMesh) found = o as THREE.Mesh;
   });
+  if (!found) throw new Error('modelo sin malla');
+  return found;
+}
+
+// Copia la geometría con la rotación horneada, centrada y escalada para que `axis` mida `size`.
+function normalized(root: THREE.Object3D, rot: THREE.Euler, axis: 'x' | 'y' | 'z',
+  size: number): THREE.Mesh {
+  const src = firstMesh(root);
+  const g = src.geometry.clone();
+  g.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(rot));
+  g.computeBoundingBox();
+  const box = g.boundingBox!;
+  const center = box.getCenter(new THREE.Vector3());
+  const dims = box.getSize(new THREE.Vector3());
+  const s = size / dims[axis];
+  g.translate(-center.x, -center.y, -center.z);
+  g.scale(s, s, s);
+  g.computeBoundingBox();
+  const mesh = new THREE.Mesh(g, src.material);
+  return mesh;
+}
+
+function replaceChildren(parent: THREE.Object3D, child: THREE.Object3D): void {
+  parent.clear();
+  parent.add(child);
+}
+
+async function buildTemplate(): Promise<THREE.Group> {
+  const [root, bodySrc, wheelSrc, steerSrc] = await Promise.all([
+    loadModel('kart.glb'), loadModel('kart_body.glb'), loadModel('kart_wheel.glb'),
+    loadModel('kart_steering_wheel.glb'),
+  ]);
+  for (const name of ['steer_fl', 'steer_fr', 'rider_anchor']) {
+    hoistPivot(root.getObjectByName(name));
+  }
+
+  // Carrocería: largo en Z, frente en -Z, apoyada sobre el suelo.
+  const body = normalized(bodySrc, new THREE.Euler(0, BODY_YAW, 0), 'z', BODY_LENGTH);
+  body.geometry.translate(0, BODY_GROUND - body.geometry.boundingBox!.min.y, 0);
+  body.name = 'body_mesh';
+  replaceChildren(root.getObjectByName('kart_body')!, body);
+
+  // Ruedas: el eje viene en Z; la cara exterior (+Z del modelo) mira hacia afuera.
+  for (const side of ['fl', 'fr', 'rl', 'rr']) {
+    const left = side.endsWith('l');
+    const wheel = normalized(wheelSrc, new THREE.Euler(0, left ? -Math.PI / 2 : Math.PI / 2, 0),
+      'y', WHEEL_RADIUS * 2);
+    wheel.name = `wheel_mesh_${side}`;
+    replaceChildren(root.getObjectByName(`wheel_${side}`)!, wheel);
+  }
+  // Las delanteras ahora tienen el mismo radio que las traseras.
+  for (const side of ['fl', 'fr']) {
+    const pivot = root.getObjectByName(`steer_${side}`);
+    if (pivot) pivot.position.y = WHEEL_RADIUS;
+  }
+
+  // Volante: la cara (+Z del modelo) mira al Corredor, perpendicular a la columna.
+  const steer = normalized(steerSrc, new THREE.Euler(-THREE.MathUtils.degToRad(72), 0, 0), 'x',
+    STEERING_DIAMETER);
+  const sw = root.getObjectByName('steering_wheel') as THREE.Mesh;
+  sw.geometry = steer.geometry;
+  sw.material = steer.material;
+  return root;
+}
+
+export async function createKartModel(opts: KartOptions = {}): Promise<THREE.Group> {
+  template ??= buildTemplate();
   const kart = (await template).clone(true);
   kart.name = 'kart';
   if (opts.accent !== undefined) {

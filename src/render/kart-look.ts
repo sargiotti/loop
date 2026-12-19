@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // Look toon del kart (A-06): materiales toon + contorno fino de casco invertido.
-// Los materiales exportados por Sculta se reemplazan por nombre.
+// Los materiales exportados se reemplazan por toon, conservando color y textura.
 // El contorno crece proporcional a la distancia a la cámara: ~0,6 cm a 5 m.
 const OUTLINE_PER_METER = 0.0012;
 
@@ -19,11 +19,11 @@ function gradientMap(): THREE.DataTexture {
 }
 
 const cache = new Map<string, THREE.Material>();
-function toonMaterial(name: string, color: THREE.Color): THREE.Material {
-  const key = `${name}:${color.getHex()}`;
+function toonMaterial(name: string, color: THREE.Color, map: THREE.Texture | null): THREE.Material {
+  const key = `${name}:${color.getHex()}:${map?.uuid ?? ''}`;
   let m = cache.get(key);
   if (!m) {
-    m = new THREE.MeshToonMaterial({ color, gradientMap: gradientMap() });
+    m = new THREE.MeshToonMaterial({ color, map, gradientMap: gradientMap() });
     m.name = name;
     cache.set(key, m);
   }
@@ -69,7 +69,7 @@ export function applyKartLook(kart: THREE.Object3D): void {
   });
   for (const mesh of meshes) {
     const base = (mesh.userData.baseMaterial ??= mesh.material) as THREE.MeshStandardMaterial;
-    mesh.material = toonMaterial(base.name, base.color);
+    mesh.material = toonMaterial(base.name, base.color, base.map);
     mesh.castShadow = true;
     if (!mesh.children.some((c) => c.userData.isOutline)) addOutline(mesh);
   }

@@ -3,7 +3,9 @@ import { countTriangles, createKartModel, setKartPose } from './kart-model';
 
 // Visor temporal (?kart): solo el kart sobre un piso gris, cámara orbitando.
 export async function startKartViewer(parent: HTMLElement): Promise<void> {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  // ?kart&cam=<grados>: cámara fija en ese ángulo (para capturas).
+  const cam = new URLSearchParams(location.search).get('cam');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: cam !== null });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -51,8 +53,8 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
   });
 
   function frame(now: number): void {
-    const t = now / 1000;
-    const a = t * 0.3;
+    const t = cam === null ? now / 1000 : 0;
+    const a = cam === null ? t * 0.3 : THREE.MathUtils.degToRad(Number(cam));
     camera.position.set(Math.sin(a) * 3.6, 1.6, Math.cos(a) * 3.6);
     camera.lookAt(0, 0.45, 0);
     setKartPose(kart, { steer: Math.sin(t * 1.2), wheelSpin: t * 6 });
