@@ -45,7 +45,7 @@ const strings = {
     raceInProgress: 'Race in progress. You will join when it ends.',
     items: 'Items',
     nitro: 'Nitro',
-    bolt: 'Bolt',
+    bolt: 'Nut',
     oil: 'Oil',
   },
   es: {
@@ -94,7 +94,7 @@ const strings = {
     raceInProgress: 'Carrera en curso. Entrás cuando termine.',
     items: 'Ítems',
     nitro: 'Nitro',
-    bolt: 'Perno',
+    bolt: 'Tuerca',
     oil: 'Aceite',
   },
 };
