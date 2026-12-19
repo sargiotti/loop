@@ -7,7 +7,7 @@ Cada hito termina cuando el usuario prueba el deploy y valida el criterio. Las r
 
 ## H1 POC manejo: manejar y derrapar ya se siente bien
 1 kart, 1 Pista gris (definida como datos), Derrape y Mini-turbo, cámara, teclado.
-- [ ] H1-01 Pista gris como datos (implementador)
+- [x] H1-01 Pista gris como datos (implementador)
 - [ ] H1-02 manejo arcade, cámara y panel de ajuste (implementador-pro + revisor)
 - [ ] H1-03 Derrape y Mini-turbo (implementador-pro + revisor)
 

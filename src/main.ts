@@ -1,9 +1,12 @@
+import testLoop from './tracks/test-loop.json';
 import { createFixedStepLoop, createSimState, stepSim } from './sim/loop';
+import { buildTrack } from './sim/track';
 import { createScene } from './render/scene';
 import { t } from './ui/strings';
 
-const scene = createScene(document.body);
-const state = createSimState();
+const track = buildTrack(testLoop);
+const scene = createScene(document.body, track);
+const state = createSimState(track);
 const loop = createFixedStepLoop((dt) => stepSim(state, dt));
 
 const overlay = document.createElement('div');
@@ -22,7 +25,7 @@ function frame(now: number): void {
   last = now;
 
   loop.advance(dt);
-  scene.render(state.angle);
+  scene.render();
 
   frames++;
   fpsWindow += dt;

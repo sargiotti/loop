@@ -1,10 +1,33 @@
 import * as THREE from 'three';
+import type { Track } from '../sim/track';
+import { createTrackMesh } from './track';
 
 export interface RenderScene {
-  render(kartAngle: number): void;
+  render(): void;
 }
 
-export function createScene(parent: HTMLElement): RenderScene {
+// Cámara fija, alta, mirando la Pista entera (temporal hasta H1-02).
+function frameTrack(camera: THREE.PerspectiveCamera, track: Track): void {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const sm of track.samples) {
+    minX = Math.min(minX, sm.x);
+    maxX = Math.max(maxX, sm.x);
+    minZ = Math.min(minZ, sm.z);
+    maxZ = Math.max(maxZ, sm.z);
+  }
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  const radius = Math.max(maxX - minX, maxZ - minZ) / 2 + track.width;
+
+  const fovRad = THREE.MathUtils.degToRad(camera.fov / 2);
+  const fitAspect = Math.min(1, camera.aspect);
+  const dist = (radius / (Math.tan(fovRad) * fitAspect)) * 1.1;
+
+  camera.position.set(cx, dist, cz + dist * 0.3);
+  camera.lookAt(cx, 0, cz);
+}
+
+export function createScene(parent: HTMLElement, track: Track): RenderScene {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -17,39 +40,26 @@ export function createScene(parent: HTMLElement): RenderScene {
     60,
     window.innerWidth / window.innerHeight,
     0.1,
-    200,
+    5000,
   );
-  camera.position.set(0, 6, 10);
-  camera.lookAt(0, 0, 0);
+  frameTrack(camera, track);
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
   const sun = new THREE.DirectionalLight(0xffffff, 1.2);
   sun.position.set(5, 10, 7);
   scene.add(sun);
 
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(40, 40),
-    new THREE.MeshStandardMaterial({ color: 0x808080 }),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  scene.add(floor);
-
-  const kart = new THREE.Mesh(
-    new THREE.BoxGeometry(1.2, 0.6, 2),
-    new THREE.MeshStandardMaterial({ color: 0xe04040 }),
-  );
-  kart.position.y = 0.3;
-  scene.add(kart);
+  scene.add(createTrackMesh(track));
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
     camera.aspect = window.innerWidth / window.innerHeight;
+    frameTrack(camera, track);
     camera.updateProjectionMatrix();
   });
 
   return {
-    render(kartAngle: number): void {
-      kart.rotation.y = kartAngle;
+    render(): void {
       renderer.render(scene, camera);
     },
   };
