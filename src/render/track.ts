@@ -22,7 +22,13 @@ export function createTrackMesh(track: Track): THREE.Group {
 
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(GROUND_SIZE, GROUND_SIZE),
-    new THREE.MeshStandardMaterial({ color: COLOR_GRASS }),
+    new THREE.MeshStandardMaterial({
+      color: COLOR_GRASS,
+      // Empuja el pasto hacia atrás en profundidad: sin esto, de lejos se mezcla con el asfalto.
+      polygonOffset: true,
+      polygonOffsetFactor: 4,
+      polygonOffsetUnits: 4,
+    }),
   );
   ground.rotation.x = -Math.PI / 2;
   group.add(ground);

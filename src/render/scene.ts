@@ -39,7 +39,7 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
   const camera = new THREE.PerspectiveCamera(
     60,
     window.innerWidth / window.innerHeight,
-    0.1,
+    1, // near alto: con 0.1 la profundidad no alcanza a 400 m y el asfalto parpadea
     5000,
   );
   frameTrack(camera, track);
