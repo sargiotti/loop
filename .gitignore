@@ -1,2 +1,11 @@
 node_modules
 dist
+.env
+
+# Local only: docs, arte y config de agentes (no se suben)
+docs/
+art/
+tools/
+.claude/
+CLAUDE.md
+CONTEXT.md
