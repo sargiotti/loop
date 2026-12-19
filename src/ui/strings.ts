@@ -19,6 +19,7 @@ const strings = {
     finalPosition: 'Final position',
     totalTime: 'Total time',
     again: 'Race again',
+    dnf: 'DNF',
   },
   es: {
     title: 'Loop',
@@ -40,6 +41,7 @@ const strings = {
     finalPosition: 'Posición final',
     totalTime: 'Tiempo total',
     again: 'Volver a correr',
+    dnf: 'DNF',
   },
 };
 

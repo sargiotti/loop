@@ -17,6 +17,8 @@ export function formatTime(sec: number): string {
 export interface HudView {
   race: Race;
   raceTime: number; // s de Carrera
+  names: string[]; // nombre de cada Corredor (mismo índice que race.racers)
+  focus: number; // índice del Corredor de este jugador
 }
 
 export function createHud(root: HTMLElement, onRestart: () => void) {
@@ -44,9 +46,10 @@ export function createHud(root: HTMLElement, onRestart: () => void) {
   let calloutLeft = 0;
   let resultsShown = false;
 
-  function buildResults(race: Race): void {
-    const racer = race.racers[0];
-    const pos = computePositions(race.racers).indexOf(racer) + 1;
+  function buildResults(race: Race, names: string[], focus: number): void {
+    const racer = race.racers[focus];
+    const order = computePositions(race.racers);
+    const pos = order.indexOf(racer) + 1;
     const best = Math.min(...racer.lapTimes);
     const panel = document.createElement('div');
     panel.style.cssText =
@@ -55,10 +58,17 @@ export function createHud(root: HTMLElement, onRestart: () => void) {
       `${t('results')}`,
       '',
       `${t('finalPosition')}: ${pos}/${race.racers.length}`,
-      `${t('totalTime')}: ${formatTime(racer.finishTime)}`,
+      `${t('totalTime')}: ${racer.finished ? formatTime(racer.finishTime) : t('dnf')}`,
       '',
     ];
     lines.forEach((text) => panel.appendChild(lineEl(text)));
+    order.forEach((r, i) => {
+      const idx = race.racers.indexOf(r);
+      const time = r.finished ? formatTime(r.finishTime) : t('dnf');
+      const text = `${i + 1}. ${(names[idx] ?? `P${idx + 1}`).padEnd(6)} ${time}`;
+      panel.appendChild(lineEl(text, idx === focus ? '#ffd400' : '#fff'));
+    });
+    panel.appendChild(lineEl(''));
     racer.lapTimes.forEach((lt, i) => {
       const isBest = lt === best;
       const text = `${t('lap')} ${i + 1}   ${formatTime(lt)}${isBest ? `  (${t('bestLap')})` : ''}`;
@@ -81,8 +91,8 @@ export function createHud(root: HTMLElement, onRestart: () => void) {
 
   return {
     update(view: HudView, dt: number): void {
-      const { race, raceTime } = view;
-      const racer = race.racers[0];
+      const { race, raceTime, names, focus } = view;
+      const racer = race.racers[focus];
       const laps = racer.lapTimes.length;
       const total = raceConfig.laps;
 
@@ -116,7 +126,7 @@ export function createHud(root: HTMLElement, onRestart: () => void) {
 
       if (race.phase === 'finished') {
         if (!resultsShown) {
-          buildResults(race);
+          buildResults(race, names, focus);
           results.style.display = 'flex';
           resultsShown = true;
           calloutLeft = 0;

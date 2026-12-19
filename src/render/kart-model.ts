@@ -6,6 +6,11 @@ import { applyKartLook } from './kart-look';
 // 1 u = 1 m, Y arriba, frente en -Z, pivote en el suelo bajo el centro del eje de ruedas.
 // Nodos: kart_body, steer_fl/fr (con wheel_fl/fr), wheel_rl/rr, steering_wheel, rider_anchor (con rider).
 
+// Color de casco de cada Corredor (índice = slot), 8 fijos.
+export const KART_ACCENTS: readonly number[] = [
+  0xe63946, 0x2a7de1, 0xf4c20d, 0x2ecc71, 0xff7f11, 0x9b59b6, 0x1abc9c, 0xff69b4,
+];
+
 export interface KartOptions {
   accent?: number;
 }

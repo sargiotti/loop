@@ -8,6 +8,7 @@ export const raceConfig = {
   gridBack: 8, // m detrás de la línea de la primera fila
   gridRowGap: 6, // m entre filas de la parrilla
   gridSide: 3, // m a cada lado del centro
+  finishTimeout: 30, // s tras llegar el primero: la Carrera termina aunque falten Corredores
 }; // mutable, como kartConfig
 
 export type RacePhase = 'countdown' | 'racing' | 'finished';

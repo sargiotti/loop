@@ -67,6 +67,7 @@ const RANGES: Record<ScalarKey, [number, number, number]> = {
   grip: [0, 30, 0.1],
   offTrackMaxSpeed: [2, 40, 0.5],
   wallBounce: [0, 1.5, 0.01],
+  kartBounce: [0, 1, 0.01],
   steerResponse: [1, 30, 0.5],
   steerRelease: [1, 30, 0.5],
   steerInputRate: [1, 40, 0.5],

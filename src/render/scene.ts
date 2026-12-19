@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Track } from '../sim/track';
 import { createTrackMesh } from './track';
-import { createKartModel, setKartPose } from './kart-model';
+import { createKartModel, KART_ACCENTS, setKartPose } from './kart-model';
 import { createChaseCamera } from './camera';
 import { createDriftFx } from './drift-fx';
 import { createKartMotion } from './kart-motion';
@@ -28,7 +28,8 @@ export interface KartFrame {
 }
 
 export interface RenderScene {
-  render(frame: KartFrame, dtSeconds: number): void;
+  // `frames[i]` = kart i, armado desde fuera (sim local o snapshots); `focus` = kart que sigue la cámara.
+  render(frames: KartFrame[], focus: number, dtSeconds: number): void;
 }
 
 const KART_Y = 0.06; // tope del asfalto de la Pista de Sculta
@@ -59,21 +60,30 @@ export function createScene(parent: HTMLElement, _track: Track): RenderScene {
   scene.add(sun);
 
   void createTrackMesh().then((mesh) => scene.add(mesh));
-  // root: posición y rumbo; tilt: roll/pitch/rebote (peso visual); dentro va el modelo sin tocar.
-  const kartRoot = new THREE.Group();
-  const kartTilt = new THREE.Group();
-  kartRoot.add(kartTilt);
-  scene.add(kartRoot);
-  const motion = createKartMotion();
-  let kartModel: THREE.Group | null = null;
-  let fx: ReturnType<typeof createDriftFx> | null = null;
-  void createKartModel().then((k) => {
-    kartModel = k;
-    kartTilt.add(k);
-    fx = createDriftFx(scene, k);
-  });
-  let wasDrifting = false;
-  let hopT = HOP_TIME; // >= HOP_TIME: sin salto
+  // Un slot por kart. root: posición y rumbo; tilt: roll/pitch/rebote (peso visual); dentro va el modelo.
+  interface KartSlot {
+    root: THREE.Group;
+    tilt: THREE.Group;
+    motion: ReturnType<typeof createKartMotion>;
+    model: THREE.Group | null;
+    fx: ReturnType<typeof createDriftFx> | null;
+    wasDrifting: boolean;
+    hopT: number; // >= HOP_TIME: sin salto
+  }
+  const slots: KartSlot[] = [];
+  function addSlot(i: number): void {
+    const root = new THREE.Group();
+    const tilt = new THREE.Group();
+    root.add(tilt);
+    scene.add(root);
+    const slot: KartSlot = { root, tilt, motion: createKartMotion(), model: null, fx: null, wasDrifting: false, hopT: HOP_TIME };
+    slots.push(slot);
+    void createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length] }).then((k) => {
+      slot.model = k;
+      tilt.add(k);
+      slot.fx = createDriftFx(scene, k);
+    });
+  }
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -82,22 +92,28 @@ export function createScene(parent: HTMLElement, _track: Track): RenderScene {
   });
 
   return {
-    render(f: KartFrame, dtSeconds: number): void {
-      if (f.drifting && !wasDrifting) hopT = 0;
-      wasDrifting = f.drifting;
-      hopT += dtSeconds;
-      const hop = hopT < HOP_TIME ? HOP_HEIGHT * Math.sin((Math.PI * hopT) / HOP_TIME) : 0;
-      if (kartModel) {
-        const m = motion.update(f, dtSeconds);
-        kartRoot.position.set(f.x, KART_Y + hop, f.z);
-        kartRoot.rotation.y = f.heading + f.driftSlide + Math.PI; // el modelo mira a -Z
-        kartTilt.rotation.set(m.pitch, 0, m.roll);
-        kartTilt.position.y = m.bounce;
-        setKartPose(kartModel, { steer: -f.steer, wheelSpin: f.wheelSpin });
-        kartRoot.updateMatrixWorld(true);
-        fx?.update(f.drifting, f.driftLevel, f.boosting, dtSeconds);
-      }
-      chase.update(f, dtSeconds);
+    render(frames: KartFrame[], focus: number, dtSeconds: number): void {
+      while (slots.length < frames.length) addSlot(slots.length);
+      slots.forEach((slot, i) => {
+        const f = frames[i];
+        slot.root.visible = !!f;
+        if (!f) return;
+        if (f.drifting && !slot.wasDrifting) slot.hopT = 0;
+        slot.wasDrifting = f.drifting;
+        slot.hopT += dtSeconds;
+        const hop = slot.hopT < HOP_TIME ? HOP_HEIGHT * Math.sin((Math.PI * slot.hopT) / HOP_TIME) : 0;
+        if (!slot.model) return;
+        const m = slot.motion.update(f, dtSeconds);
+        slot.root.position.set(f.x, KART_Y + hop, f.z);
+        slot.root.rotation.y = f.heading + f.driftSlide + Math.PI; // el modelo mira a -Z
+        slot.tilt.rotation.set(m.pitch, 0, m.roll);
+        slot.tilt.position.y = m.bounce;
+        setKartPose(slot.model, { steer: -f.steer, wheelSpin: f.wheelSpin });
+        slot.root.updateMatrixWorld(true);
+        slot.fx?.update(f.drifting, f.driftLevel, f.boosting, dtSeconds);
+      });
+      const fo = frames[focus];
+      if (fo) chase.update(fo, dtSeconds);
       ink.render();
     },
   };

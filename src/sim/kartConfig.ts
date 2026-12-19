@@ -10,6 +10,7 @@ export interface KartConfig {
   grip: number;
   offTrackMaxSpeed: number;
   wallBounce: number;
+  kartBounce: number; // 0..1: rebote entre karts (componente normal de la velocidad relativa)
   // Feel (H1-04).
   steerResponse: number; // 1/s: el giro real crece hacia el pedido
   steerRelease: number; // 1/s: el giro real se suelta
@@ -44,6 +45,7 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   grip: 8,
   offTrackMaxSpeed: 12,
   wallBounce: 0.3,
+  kartBounce: 0.3,
   steerResponse: 8,
   steerRelease: 10,
   steerInputRate: 10,

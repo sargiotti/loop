@@ -5,14 +5,18 @@ import { createScene } from './render/scene';
 import { createKeyboard } from './input/keyboard';
 import { createTuningPanel } from './ui/tuning-panel';
 import { forwardSpeed } from './sim/kart';
-import { kartConfig } from './sim/kartConfig';
+import { buildKartFrame } from './render/kart-frame';
 import { t } from './ui/strings';
 import { createHud } from './ui/hud';
 
 function startGame(): void {
   const track = buildTrack(testLoop);
   const scene = createScene(document.body, track);
-  const state = createSimState(track);
+  // ?karts=N (1-8): agrega karts quietos en la parrilla para probar choques y posiciones.
+  const n = Number(new URLSearchParams(location.search).get('karts'));
+  const count = Number.isInteger(n) && n >= 1 && n <= 8 ? n : 1;
+  const state = createSimState(track, count);
+  const names = Array.from({ length: count }, (_, i) => `P${i + 1}`);
   const keyboard = createKeyboard();
   createTuningPanel();
   const restart = (): void => {
@@ -23,11 +27,11 @@ function startGame(): void {
   });
   const hud = createHud(document.body, restart);
   const loop = createFixedStepLoop((dt) => {
-    state.input = keyboard.read();
+    state.inputs[0] = keyboard.read();
     stepSim(state, dt);
   });
   const WHEEL_RADIUS = 0.2; // rueda trasera, m
-  let wheelSpin = 0;
+  const wheelSpins: number[] = new Array(count).fill(0);
   let speedText = '';
   let fpsText = '';
 
@@ -48,35 +52,13 @@ function startGame(): void {
 
     loop.advance(dt);
     const a = loop.alpha();
-    const { kart, prevKart } = state;
-    let dh = kart.heading - prevKart.heading;
-    dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-    const vf = forwardSpeed(kart);
-    wheelSpin += (vf / WHEEL_RADIUS) * (dt / 1000);
-    scene.render(
-      {
-        x: prevKart.x + (kart.x - prevKart.x) * a,
-        z: prevKart.z + (kart.z - prevKart.z) * a,
-        heading: prevKart.heading + dh * a,
-        steer: prevKart.steerSmooth + (kart.steerSmooth - prevKart.steerSmooth) * a,
-        wheelSpin,
-        speedRatio: Math.min(1, Math.abs(vf) / kartConfig.maxSpeed),
-        drifting: kart.drifting,
-        driftLevel: kart.driftLevel,
-        driftSlide: prevKart.driftSlide + (kart.driftSlide - prevKart.driftSlide) * a,
-        boosting: kart.boostTimeLeft > 0,
-        vx: prevKart.vx + (kart.vx - prevKart.vx) * a,
-        vz: prevKart.vz + (kart.vz - prevKart.vz) * a,
-        speed: vf,
-        yawRate: prevKart.yawRate + (kart.yawRate - prevKart.yawRate) * a,
-        accelLong: kart.accelLong,
-        impact: kart.impact,
-        offTrack: kart.offTrack,
-      },
-      dt / 1000,
-    );
-    speedText = `${Math.round(Math.abs(vf) * 3.6)} ${t('kmh')}`;
-    hud.update(state, dt / 1000);
+    const kartFrames = state.karts.map((kart, i) => {
+      wheelSpins[i] += (forwardSpeed(kart) / WHEEL_RADIUS) * (dt / 1000);
+      return buildKartFrame(kart, state.prevKarts[i], a, wheelSpins[i]);
+    });
+    scene.render(kartFrames, 0, dt / 1000);
+    speedText = `${Math.round(Math.abs(kartFrames[0].speed) * 3.6)} ${t('kmh')}`;
+    hud.update({ race: state.race, raceTime: state.raceTime, names, focus: 0 }, dt / 1000);
 
     frames++;
     fpsWindow += dt;

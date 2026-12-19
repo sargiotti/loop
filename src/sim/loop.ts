@@ -3,61 +3,119 @@ import type { Track } from './track';
 import { createKart, NO_INPUT, stepKart } from './kart';
 import type { KartInput, KartState } from './kart';
 import { kartConfig } from './kartConfig';
-import { createRace, gridPose, gridSlot, isRaceOver, startRace, stepRace } from './race';
+import { createRace, gridPose, gridSlot, isRaceOver, raceConfig, startRace, stepRace } from './race';
 import type { Race } from './race';
 import { queryTrack } from './track';
 
 export const STEP_SECONDS = 1 / 60;
 const STOP_SPEED = 0.05; // m/s: por debajo, el kart terminado queda quieto
+export const KART_RADIUS = 0.9; // m: círculo de choque entre karts
 
 export interface SimState {
   track: Track;
-  kart: KartState;
-  prevKart: KartState; // estado del paso anterior, para interpolar al renderizar
-  input: KartInput;
-  race: Race; // Corredores de la Carrera; racers[0] es el Kart
+  karts: KartState[]; // uno por Corredor, mismo índice que race.racers
+  prevKarts: KartState[]; // estado del paso anterior, para interpolar al renderizar
+  inputs: KartInput[]; // un control por Corredor (el Anfitrión los llena con lo que llega por red)
+  race: Race;
   raceTime: number; // s de Carrera (se detiene al terminar)
 }
 
-// Kart en la parrilla (una fila, centrado), con la Carrera lista para la cuenta regresiva.
-export function createSimState(track: Track): SimState {
-  const { back, lateral } = gridSlot(0, 1);
-  const pose = gridPose(track, back, lateral);
-  const kart: KartState = { ...createKart(track), x: pose.x, z: pose.z, heading: pose.heading, trackHint: pose.trackHint };
-  const race = createRace(1);
-  startRace(race, [queryTrack(track, kart.x, kart.z, kart.trackHint).s], track.length);
-  return { track, kart, prevKart: { ...kart }, input: { ...NO_INPUT }, race, raceTime: 0 };
+// `count` karts en la parrilla, con la Carrera lista para la cuenta regresiva.
+export function createSimState(track: Track, count = 1): SimState {
+  const karts: KartState[] = [];
+  const race = createRace(count);
+  const s: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const { back, lateral } = gridSlot(i, count);
+    const pose = gridPose(track, back, lateral);
+    const kart: KartState = { ...createKart(track), x: pose.x, z: pose.z, heading: pose.heading, trackHint: pose.trackHint };
+    karts.push(kart);
+    s.push(queryTrack(track, kart.x, kart.z, kart.trackHint).s);
+  }
+  startRace(race, s, track.length);
+  return {
+    track,
+    karts,
+    prevKarts: karts.map((k) => ({ ...k })),
+    inputs: karts.map(() => ({ ...NO_INPUT })),
+    race,
+    raceTime: 0,
+  };
 }
 
-// Carrera nueva desde la parrilla, en el mismo estado (sin recargar).
+// Carrera nueva desde la parrilla, con la misma cantidad de karts (sin recargar).
 export function restartSim(state: SimState): void {
-  Object.assign(state, createSimState(state.track));
+  Object.assign(state, createSimState(state.track, state.karts.length));
+}
+
+// Choques entre karts: círculos iguales; se separan a mitad y rebota la componente normal.
+// Pares en orden fijo (i < j): determinista.
+export function collideKarts(karts: KartState[], bounce: number): void {
+  const minDist = KART_RADIUS * 2;
+  for (let i = 0; i < karts.length; i++) {
+    for (let j = i + 1; j < karts.length; j++) {
+      const a = karts[i];
+      const b = karts[j];
+      let dx = a.x - b.x;
+      let dz = a.z - b.z;
+      let d = Math.hypot(dx, dz);
+      if (d >= minDist) continue;
+      if (d < 1e-6) {
+        dx = 1;
+        dz = 0;
+        d = 1e-6;
+      }
+      const nx = dx / d;
+      const nz = dz / d;
+      const push = (minDist - d) / 2;
+      a.x += nx * push;
+      a.z += nz * push;
+      b.x -= nx * push;
+      b.z -= nz * push;
+      const vrel = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz; // < 0: se acercan
+      if (vrel < 0) {
+        const j2 = (-(1 + bounce) * vrel) / 2; // masas iguales
+        a.vx += nx * j2;
+        a.vz += nz * j2;
+        b.vx -= nx * j2;
+        b.vz -= nz * j2;
+        const imp = -vrel;
+        a.impact = Math.max(a.impact, imp);
+        b.impact = Math.max(b.impact, imp);
+      }
+    }
+  }
 }
 
 export function stepSim(state: SimState, dt: number): void {
-  Object.assign(state.prevKart, state.kart);
-  const { kart, track, race } = state;
+  const { karts, track, race } = state;
+  karts.forEach((k, i) => Object.assign(state.prevKarts[i], k));
   if (race.phase === 'countdown') {
-    // El kart no se mueve ni corre el reloj; el input se ignora.
+    // Los karts no se mueven ni corre el reloj; el input se ignora.
     race.countdownLeft -= dt;
     if (race.countdownLeft <= 0) {
       race.countdownLeft = 0;
       race.phase = 'racing';
     }
-  } else if (race.phase === 'racing') {
-    stepKart(kart, state.input, track, kartConfig, dt);
-    state.raceTime += dt;
   } else {
-    // Terminado: el input se ignora y el kart frena solo.
-    stepKart(kart, NO_INPUT, track, kartConfig, dt);
-    if (Math.hypot(kart.vx, kart.vz) < STOP_SPEED) {
-      kart.vx = 0;
-      kart.vz = 0;
-    }
+    if (race.phase === 'racing') state.raceTime += dt;
+    karts.forEach((kart, i) => {
+      // Terminados (o Carrera cerrada): el input se ignora y el kart frena solo.
+      const free = race.phase === 'racing' && !race.racers[i].finished;
+      stepKart(kart, free ? state.inputs[i] : NO_INPUT, track, kartConfig, dt);
+      if (!free && Math.hypot(kart.vx, kart.vz) < STOP_SPEED) {
+        kart.vx = 0;
+        kart.vz = 0;
+      }
+    });
+    collideKarts(karts, kartConfig.kartBounce);
   }
-  const s = queryTrack(track, kart.x, kart.z, kart.trackHint).s;
-  stepRace(race, [s], state.raceTime, track);
-  if (race.phase === 'racing' && isRaceOver(race)) race.phase = 'finished';
+  stepRace(race, karts.map((k) => queryTrack(track, k.x, k.z, k.trackHint).s), state.raceTime, track);
+  if (race.phase === 'racing') {
+    const finishTimes = race.racers.filter((r) => r.finished).map((r) => r.finishTime);
+    const timedOut = finishTimes.length > 0 && state.raceTime - Math.min(...finishTimes) >= raceConfig.finishTimeout;
+    if (isRaceOver(race) || timedOut) race.phase = 'finished';
+  }
 }
 
 // Acumulador: el render llama a advance(ms) con el tiempo del frame y
