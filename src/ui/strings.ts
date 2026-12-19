@@ -2,10 +2,14 @@ const strings = {
   en: {
     title: 'Loop',
     fps: 'fps',
+    kartLookToon: 'Look A: toon (L to switch)',
+    kartLookPbr: 'Look B: PBR (L to switch)',
   },
   es: {
     title: 'Loop',
     fps: 'fps',
+    kartLookToon: 'Look A: toon (L para cambiar)',
+    kartLookPbr: 'Look B: PBR (L para cambiar)',
   },
 };
 

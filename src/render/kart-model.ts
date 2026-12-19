@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadModel } from './models';
+import { applyKartLook } from './kart-look';
 
 // Kart estándar (A-04): public/models/kart.glb, modelado en Sculta (art/models/kart.sculta).
 // 1 u = 1 m, Y arriba, frente en -Z, pivote en el suelo bajo el centro del eje de ruedas.
@@ -51,6 +52,7 @@ export async function createKartModel(opts: KartOptions = {}): Promise<THREE.Gro
       mesh.material = own;
     });
   }
+  applyKartLook(kart, 'toon');
   setKartPose(kart, { steer: 0, wheelSpin: 0 });
   return kart;
 }
