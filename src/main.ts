@@ -1,46 +1,46 @@
 import testLoop from './tracks/test-loop.json';
 import { createFixedStepLoop, createSimState, restartSim, stepSim } from './sim/loop';
+import type { SimState } from './sim/loop';
 import { buildTrack } from './sim/track';
+import { computePositions } from './sim/race';
 import { createScene } from './render/scene';
+import type { KartFrame } from './render/scene';
 import { createKeyboard } from './input/keyboard';
 import { createTuningPanel } from './ui/tuning-panel';
-import { forwardSpeed } from './sim/kart';
 import { buildKartFrame } from './render/kart-frame';
 import { t } from './ui/strings';
 import { createHud } from './ui/hud';
+import type { HudView } from './ui/hud';
 import { showLobby } from './ui/lobby';
+import type { LobbyHandlers } from './ui/lobby';
+import { createHostSession } from './net/host-session';
+import { createClientSession, kartStateFromSnap } from './net/client-session';
 
-// `lobbyNames`: Jugadores de la Sala (el Anfitrión corre solo, los demás quietos, hasta H3-03).
-function startGame(lobbyNames?: string[]): void {
-  const track = buildTrack(testLoop);
+const track = buildTrack(testLoop);
+const WHEEL_RADIUS = 0.2; // rueda trasera, m
+
+// Lo que el motor necesita de cada modo (práctica, Anfitrión, Invitado/Espectador).
+interface Source {
+  advance(frameMs: number): void;
+  frames(): KartFrame[] | null; // null: todavía no hay nada que dibujar
+  hud(): HudView;
+  focus(): number;
+  extraText(): string;
+  restart?(): void;
+  dispose(): void;
+}
+
+function simFrames(sim: SimState, a: number): KartFrame[] {
+  return sim.karts.map((kart, i) => buildKartFrame(kart, sim.prevKarts[i], a, 0));
+}
+
+// Motor único: escena, HUD, teclado y bucle de frames. Se crea al primer uso y se reutiliza entre Carreras.
+let engine: ReturnType<typeof createEngine> | null = null;
+function createEngine() {
   const scene = createScene(document.body, track);
-  // ?karts=N (1-8): agrega karts quietos en la parrilla para probar choques y posiciones.
-  const n = Number(new URLSearchParams(location.search).get('karts'));
-  const count = lobbyNames
-    ? lobbyNames.length
-    : Number.isInteger(n) && n >= 1 && n <= 8
-      ? n
-      : 1;
-  const state = createSimState(track, count);
-  const names = lobbyNames ?? Array.from({ length: count }, (_, i) => `P${i + 1}`);
   const keyboard = createKeyboard();
   createTuningPanel();
-  const restart = (): void => {
-    if (state.race.phase === 'finished') restartSim(state);
-  };
-  window.addEventListener('keydown', (e) => {
-    if (e.code === 'KeyR') restart();
-  });
-  const hud = createHud(document.body, restart);
-  const loop = createFixedStepLoop((dt) => {
-    state.inputs[0] = keyboard.read();
-    stepSim(state, dt);
-  });
-  const WHEEL_RADIUS = 0.2; // rueda trasera, m
-  const wheelSpins: number[] = new Array(count).fill(0);
-  let speedText = '';
-  let fpsText = '';
-
+  const hud = createHud(document.body);
   const overlay = document.createElement('div');
   overlay.style.cssText =
     'position:fixed;bottom:8px;left:8px;padding:4px 8px;border-radius:4px;' +
@@ -48,47 +48,160 @@ function startGame(lobbyNames?: string[]): void {
   overlay.textContent = t('title');
   document.body.appendChild(overlay);
 
-  let last = performance.now();
+  let source: Source | null = null;
+  let wheelSpins: number[] = [];
+  let last = 0;
   let frames = 0;
   let fpsWindow = 0;
+  let fpsText = '';
+  let raf = 0;
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyR') source?.restart?.();
+  });
 
   function frame(now: number): void {
+    if (!source) return;
     const dt = now - last;
     last = now;
-
-    loop.advance(dt);
-    const a = loop.alpha();
-    const kartFrames = state.karts.map((kart, i) => {
-      wheelSpins[i] += (forwardSpeed(kart) / WHEEL_RADIUS) * (dt / 1000);
-      return buildKartFrame(kart, state.prevKarts[i], a, wheelSpins[i]);
-    });
-    scene.render(kartFrames, 0, dt / 1000);
-    speedText = `${Math.round(Math.abs(kartFrames[0].speed) * 3.6)} ${t('kmh')}`;
-    hud.update({ race: state.race, raceTime: state.raceTime, names, focus: 0 }, dt / 1000);
-
+    source.advance(dt);
+    const fr = source.frames();
+    if (fr) {
+      fr.forEach((f, i) => {
+        wheelSpins[i] = (wheelSpins[i] ?? 0) + (f.speed / WHEEL_RADIUS) * (dt / 1000);
+        f.wheelSpin = wheelSpins[i];
+      });
+      const focus = source.focus();
+      scene.render(fr, focus, dt / 1000);
+      hud.update(source.hud(), dt / 1000);
+      const speedText = `${Math.round(Math.abs(fr[focus].speed) * 3.6)} ${t('kmh')}`;
+      overlay.textContent = `${t('title')} · ${fpsText}${source.extraText()}\n${speedText}`;
+    }
     frames++;
     fpsWindow += dt;
     if (fpsWindow >= 500) {
-      const fps = Math.round((frames * 1000) / fpsWindow);
-      fpsText = `${fps} ${t('fps')}`;
+      fpsText = `${Math.round((frames * 1000) / fpsWindow)} ${t('fps')}`;
       frames = 0;
       fpsWindow = 0;
     }
-    overlay.textContent = `${t('title')} · ${fpsText}\n${speedText}`;
-
-    requestAnimationFrame(frame);
+    raf = requestAnimationFrame(frame);
   }
 
-  requestAnimationFrame(frame);
+  return {
+    keyboard,
+    hud,
+    run(s: Source): void {
+      this.stop();
+      source = s;
+      wheelSpins = [];
+      last = performance.now();
+      raf = requestAnimationFrame(frame);
+    },
+    stop(): void {
+      cancelAnimationFrame(raf);
+      source?.dispose();
+      source = null;
+    },
+  };
 }
 
-if (new URLSearchParams(location.search).has('kart')) {
+// Práctica: un solo navegador, sin red. `?karts=N` agrega karts quietos.
+function startPractice(): void {
+  const e = (engine ??= createEngine());
+  const n = Number(new URLSearchParams(location.search).get('karts'));
+  const count = Number.isInteger(n) && n >= 1 && n <= 8 ? n : 1;
+  const state = createSimState(track, count);
+  const names = Array.from({ length: count }, (_, i) => `P${i + 1}`);
+  const restart = (): void => {
+    if (state.race.phase === 'finished') restartSim(state);
+  };
+  e.hud.configure({ onRestart: restart });
+  const loop = createFixedStepLoop((dt) => {
+    state.inputs[0] = e.keyboard.read();
+    stepSim(state, dt);
+  });
+  e.run({
+    advance: (ms) => loop.advance(ms),
+    frames: () => simFrames(state, loop.alpha()),
+    hud: () => ({ race: state.race, raceTime: state.raceTime, names, focus: 0 }),
+    focus: () => 0,
+    extraText: () => '',
+    restart,
+    dispose: () => {},
+  });
+}
+
+const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start }) => {
+  const e = (engine ??= createEngine());
+  if (room.isHost) {
+    const players = [...(room.state?.players ?? [])]
+      .filter((p) => p.slot >= 0)
+      .sort((a, b) => a.slot - b.slot)
+      .map((p) => ({ id: p.id, name: p.name }));
+    const session = createHostSession(transport, { track, slots: players, localInput: () => e.keyboard.read() });
+    const names = players.map((p) => p.name);
+    const restart = (): void => {
+      if (session.sim.race.phase === 'finished') session.restart();
+    };
+    const back = (): void => room.endRace();
+    e.hud.configure({ onRestart: restart, onBack: back });
+    session.begin();
+    e.run({
+      advance: (ms) => session.advance(ms),
+      frames: () => simFrames(session.sim, session.alpha()),
+      hud: () => ({ race: session.sim.race, raceTime: session.sim.raceTime, names, focus: session.selfIndex }),
+      focus: () => session.selfIndex,
+      extraText: () => '',
+      restart,
+      dispose: () => session.dispose(),
+    });
+    return;
+  }
+  // Invitado o Espectador
+  const hostId = room.state?.hostId ?? '';
+  const session = createClientSession(transport, { hostId, slots: start?.slots ?? [] });
+  const names = session.slots.map((s) => s.name);
+  e.hud.configure({ waitingHost: true });
+  const inputLoop = createFixedStepLoop(() => session.sendInput(e.keyboard.read()));
+  const leader = (): number => {
+    const v = session.view();
+    if (!v) return 0;
+    return v.race.racers.indexOf(computePositions(v.race.racers)[0]);
+  };
+  const focus = (): number => (session.selfIndex >= 0 ? session.selfIndex : leader());
+  e.run({
+    advance: (ms) => inputLoop.advance(ms),
+    frames: () => {
+      const v = session.view();
+      if (!v) return null;
+      return v.karts.map((k, i) => {
+        const ks = kartStateFromSnap(k, v.accelLong[i]);
+        return buildKartFrame(ks, ks, 1, 0);
+      });
+    },
+    hud: () => {
+      const v = session.view()!;
+      return { race: v.race, raceTime: v.raceTime, names, focus: focus() };
+    },
+    focus,
+    extraText: () =>
+      (session.selfIndex < 0 ? ` · ${t('spectating')}` : '') +
+      (session.pingMs !== null ? ` · ${session.pingMs} ${t('ping')}` : ''),
+    dispose: () => session.dispose(),
+  });
+};
+
+const params = new URLSearchParams(location.search);
+if (params.has('kart')) {
   void import('./render/kart-viewer').then((m) => m.startKartViewer(document.body));
-} else if (new URLSearchParams(location.search).has('karts')) {
-  startGame();
+} else if (params.has('nettest')) {
+  void import('./net/nettest').then((m) => m.runNetTest(params));
+} else if (params.has('karts')) {
+  startPractice();
 } else {
   showLobby(document.body, {
-    onPractice: () => startGame(),
-    onStartRace: (names) => startGame(names),
+    onPractice: startPractice,
+    onStartRace,
+    onLeaveRace: () => engine?.stop(),
   });
 }

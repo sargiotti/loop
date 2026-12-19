@@ -21,7 +21,14 @@ export interface HudView {
   focus: number; // índice del Corredor de este jugador
 }
 
-export function createHud(root: HTMLElement, onRestart: () => void) {
+export interface HudActions {
+  onRestart?: () => void; // sin esto, el botón de Volver a correr no aparece
+  onBack?: () => void; // Volver a la sala (Anfitrión)
+  waitingHost?: boolean; // Invitado: mensaje en lugar de botones
+}
+
+export function createHud(root: HTMLElement, onRestart?: () => void) {
+  let actions: HudActions = { onRestart };
   const base =
     'position:fixed;color:#fff;font:bold 22px monospace;text-shadow:0 1px 3px #000;pointer-events:none;';
   const el = (css: string): HTMLDivElement => {
@@ -65,7 +72,7 @@ export function createHud(root: HTMLElement, onRestart: () => void) {
     order.forEach((r, i) => {
       const idx = race.racers.indexOf(r);
       const time = r.finished ? formatTime(r.finishTime) : t('dnf');
-      const text = `${i + 1}. ${(names[idx] ?? `P${idx + 1}`).padEnd(6)} ${time}`;
+      const text = `${i + 1}. ${(names[idx] ?? `P${idx + 1}`).padEnd(16)} ${time}`;
       panel.appendChild(lineEl(text, idx === focus ? '#ffd400' : '#fff'));
     });
     panel.appendChild(lineEl(''));
@@ -74,11 +81,19 @@ export function createHud(root: HTMLElement, onRestart: () => void) {
       const text = `${t('lap')} ${i + 1}   ${formatTime(lt)}${isBest ? `  (${t('bestLap')})` : ''}`;
       panel.appendChild(lineEl(text, isBest ? '#ffd400' : '#fff'));
     });
-    const btn = document.createElement('button');
-    btn.textContent = `${t('again')} (R)`;
-    btn.style.cssText = 'margin-top:20px;font:bold 18px monospace;padding:8px 16px;cursor:pointer;';
-    btn.addEventListener('click', onRestart);
-    panel.appendChild(btn);
+    const addButton = (label: string, cb: () => void): void => {
+      const btn = document.createElement('button');
+      btn.textContent = label;
+      btn.style.cssText = 'margin:20px 8px 0 0;font:bold 18px monospace;padding:8px 16px;cursor:pointer;';
+      btn.addEventListener('click', cb);
+      panel.appendChild(btn);
+    };
+    if (actions.waitingHost) {
+      panel.appendChild(lineEl(''));
+      panel.appendChild(lineEl(t('waitingHostResults'), '#aaa'));
+    }
+    if (actions.onRestart) addButton(`${t('again')} (R)`, actions.onRestart);
+    if (actions.onBack) addButton(t('backToRoom'), actions.onBack);
     results.replaceChildren(panel);
   }
 
@@ -90,6 +105,14 @@ export function createHud(root: HTMLElement, onRestart: () => void) {
   }
 
   return {
+    // Cambia lo que ofrece la pantalla de resultados (práctica, Anfitrión o Invitado) y la reinicia.
+    configure(a: HudActions): void {
+      actions = a;
+      resultsShown = false;
+      results.style.display = 'none';
+      seenLaps = 0;
+      calloutLeft = 0;
+    },
     update(view: HudView, dt: number): void {
       const { race, raceTime, names, focus } = view;
       const racer = race.racers[focus];

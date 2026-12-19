@@ -1,0 +1,188 @@
+// Sesión del Invitado o Espectador (sin DOM): manda sus controles al Anfitrión y dibuja lo que este
+// difunde, interpolando con retraso. No simula. ADR 0002.
+import { createRace } from '../sim/race';
+import type { Race } from '../sim/race';
+import type { KartInput, KartState } from '../sim/kart';
+import type { PeerId, Transport } from './transport';
+import { decodeSnap, encodeInput, KINDS, raceFromSnap } from './protocol';
+import type { KartSnap, SlotInfo, Snap } from './protocol';
+
+export const INTERP_DELAY_MS = 100;
+export const MAX_EXTRAPOLATE_MS = 150;
+const INPUT_REFRESH_MS = 100;
+const PING_EVERY_MS = 2000;
+const MAX_SNAPS = 60;
+
+const lerp = (a: number, b: number, u: number): number => a + (b - a) * u;
+// Rumbo por el camino corto.
+export function lerpAngle(a: number, b: number, u: number): number {
+  const d = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  return a + d * u;
+}
+
+export function interpolateKart(a: KartSnap, b: KartSnap, u: number): KartSnap {
+  return {
+    x: lerp(a.x, b.x, u),
+    z: lerp(a.z, b.z, u),
+    heading: lerpAngle(a.heading, b.heading, u),
+    vx: lerp(a.vx, b.vx, u),
+    vz: lerp(a.vz, b.vz, u),
+    steerSmooth: lerp(a.steerSmooth, b.steerSmooth, u),
+    driftSlide: lerp(a.driftSlide, b.driftSlide, u),
+    yawRate: lerp(a.yawRate, b.yawRate, u),
+    impact: lerp(a.impact, b.impact, u),
+    drifting: b.drifting,
+    driftLevel: b.driftLevel,
+    boosting: b.boosting,
+    offTrack: b.offTrack,
+  };
+}
+
+// Extrapola desde el último snap con su velocidad (como mucho `ms`, ver MAX_EXTRAPOLATE_MS).
+export function extrapolateKart(k: KartSnap, ms: number): KartSnap {
+  const s = ms / 1000;
+  return { ...k, x: k.x + k.vx * s, z: k.z + k.vz * s, heading: k.heading + k.yawRate * s };
+}
+
+export interface ClientView {
+  karts: KartSnap[];
+  accelLong: number[]; // m/s² longitudinal por kart (de la diferencia entre snaps)
+  race: Race;
+  raceTime: number;
+}
+
+// KartState mínimo para `buildKartFrame`.
+export function kartStateFromSnap(k: KartSnap, accelLong: number): KartState {
+  return {
+    x: k.x, z: k.z, heading: k.heading, vx: k.vx, vz: k.vz, trackHint: 0,
+    drifting: k.drifting, driftDir: 0, driftCharge: 0, driftLevel: k.driftLevel, driftSlide: k.driftSlide,
+    driftLocked: false, boostTimeLeft: k.boosting ? 1 : 0, yawRate: k.yawRate, steerSmooth: k.steerSmooth,
+    impact: k.impact, accelLong, offTrack: k.offTrack,
+  };
+}
+
+export interface ClientSession {
+  readonly slots: SlotInfo[];
+  readonly selfIndex: number; // -1 = Espectador
+  readonly pingMs: number | null;
+  readonly snapCount: number;
+  sendInput(input: KartInput): void; // llamar cada paso de simulación; solo envía si cambia o pasan 100 ms
+  view(): ClientView | null; // según el reloj estimado del Anfitrión
+  viewAt(hostTime: number): ClientView | null;
+  dispose(): void;
+}
+
+export function createClientSession(
+  transport: Transport,
+  opts: { hostId: PeerId; slots: SlotInfo[]; now?: () => number },
+): ClientSession {
+  const now = opts.now ?? ((): number => performance.now());
+  const selfIndex = opts.slots.findIndex((s) => s.id === transport.selfId);
+  let snaps: Snap[] = [];
+  let offset: number | null = null; // llegada local - t del Anfitrión (suavizado)
+  let epoch: number | null = null;
+  let lastHostTime = -Infinity;
+  let seq = 0;
+  let lastSent: KartInput | null = null;
+  let lastSentAt = -Infinity;
+  let pingMs: number | null = null;
+  let closed = false;
+  const race = createRace(opts.slots.length);
+
+  transport.on(KINDS.snap, (data, from) => {
+    if (closed || from !== opts.hostId) return;
+    const s = decodeSnap(data);
+    if (!s || s.karts.length !== opts.slots.length) return;
+    if (epoch !== null && s.epoch < epoch) return; // snap viejo de antes de un restart
+    if (epoch === null || s.epoch > epoch) {
+      reset();
+      epoch = s.epoch;
+    }
+    const last = snaps[snaps.length - 1];
+    if (last && s.t <= last.t) return; // desordenado
+    snaps.push(s);
+    if (snaps.length > MAX_SNAPS) snaps.shift();
+    const o = now() - s.t;
+    // Si el reloj se desvía más de ~200 ms (Anfitrión atascado), se re-sincroniza de golpe.
+    offset = offset === null || Math.abs(o - offset) > 200 ? o : offset + (o - offset) * 0.1;
+  });
+  function reset(): void {
+    snaps = [];
+    offset = null;
+    lastHostTime = -Infinity;
+  }
+  transport.on(KINDS.restart, (data, from) => {
+    if (closed || from !== opts.hostId) return;
+    const e = (data as { epoch?: unknown } | null)?.epoch;
+    if (typeof e !== 'number' || !Number.isSafeInteger(e)) return;
+    if (epoch === null || e > epoch) {
+      reset();
+      epoch = e;
+    }
+  });
+  transport.on(KINDS.pong, (data, from) => {
+    if (from !== opts.hostId) return;
+    const t0 = (data as { t?: unknown } | null)?.t;
+    if (typeof t0 === 'number') pingMs = Math.round(now() - t0);
+  });
+  const pingTimer = setInterval(() => {
+    if (!closed) transport.send(KINDS.ping, { t: now() }, opts.hostId);
+  }, PING_EVERY_MS);
+
+  const sameInput = (a: KartInput, b: KartInput): boolean =>
+    a.throttle === b.throttle && a.brake === b.brake && a.steer === b.steer && a.drift === b.drift;
+
+  const sample = (hostTime: number): ClientView | null => {
+    if (snaps.length === 0) return null;
+    let i = snaps.length - 1;
+    while (i > 0 && snaps[i].t > hostTime) i--;
+    const a = snaps[i];
+    const b = snaps[i + 1];
+    let karts: KartSnap[];
+    let accel: number[];
+    let raceTime = a.raceTime;
+    const fwd = (k: KartSnap): number => k.vx * Math.sin(k.heading) + k.vz * Math.cos(k.heading);
+    if (b) {
+      const u = Math.max(0, Math.min(1, (hostTime - a.t) / (b.t - a.t)));
+      karts = a.karts.map((k, j) => interpolateKart(k, b.karts[j], u));
+      accel = a.karts.map((k, j) => (fwd(b.karts[j]) - fwd(k)) / ((b.t - a.t) / 1000));
+      raceTime = lerp(a.raceTime, b.raceTime, u);
+    } else {
+      // Sin snap posterior: extrapola hasta 150 ms y congela.
+      const ms = Math.max(0, Math.min(MAX_EXTRAPOLATE_MS, hostTime - a.t));
+      karts = a.karts.map((k) => extrapolateKart(k, ms));
+      accel = a.karts.map(() => 0);
+    }
+    const hud = raceFromSnap(a, race);
+    return { karts, accelLong: accel, race: hud, raceTime };
+  };
+
+  return {
+    slots: opts.slots,
+    selfIndex,
+    get pingMs() {
+      return pingMs;
+    },
+    get snapCount() {
+      return snaps.length;
+    },
+    sendInput(input) {
+      if (closed || selfIndex < 0) return;
+      const t = now();
+      if (lastSent && sameInput(lastSent, input) && t - lastSentAt < INPUT_REFRESH_MS) return;
+      lastSent = { ...input };
+      lastSentAt = t;
+      transport.send(KINDS.input, encodeInput(seq++, input), opts.hostId);
+    },
+    viewAt: sample,
+    view() {
+      if (offset === null) return null;
+      lastHostTime = Math.max(lastHostTime, now() - offset - INTERP_DELAY_MS); // monótono
+      return sample(lastHostTime);
+    },
+    dispose() {
+      closed = true;
+      clearInterval(pingTimer);
+    },
+  };
+}

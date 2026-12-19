@@ -9,14 +9,20 @@ import {
   sanitizeName,
 } from '../net/room';
 import type { Room } from '../net/room';
+import type { Transport } from '../net/transport';
+import { decodeStart, KINDS } from '../net/protocol';
+import type { StartMsg } from '../net/protocol';
 
 const CONNECT_TIMEOUT_MS = 20000;
 const NAME_KEY = 'loop.name';
 
 export interface LobbyHandlers {
   onPractice(): void;
-  // El Anfitrión arrancó: nombres de los Jugadores (índice = slot).
-  onStartRace(names: string[], room: Room): void;
+  // La Carrera arranca. Anfitrión: `start` = null (la sesión lo arma del roster y lo difunde).
+  // Invitado o Espectador: `start` es el mensaje del Anfitrión.
+  onStartRace(info: { room: Room; transport: Transport; start: StartMsg | null }): void;
+  // Hay que cerrar la Carrera (el Anfitrión volvió a la Sala o se fue): la Sala reaparece sola.
+  onLeaveRace(): void;
 }
 
 const css = {
@@ -53,8 +59,10 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
   let room: Room | null = null;
   let timeoutId = 0;
 
+  let inGame = false;
   const clear = (): void => {
     window.clearTimeout(timeoutId);
+    screen.style.display = 'flex';
     screen.replaceChildren();
   };
   const leaveRoom = (): void => {
@@ -98,16 +106,48 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
     }
     room = createRoom(transport, { code, name, host });
     const r = room;
-    let started = false;
+    const tr = transport;
+    const leaveGame = (): void => {
+      if (!inGame) return;
+      inGame = false;
+      handlers.onLeaveRace();
+    };
+    // Invitado o Espectador: `start` puede llegar antes que el roster, entonces se guarda.
+    let pending: { msg: StartMsg; from: string } | null = null;
+    const enter = (msg: StartMsg): void => {
+      inGame = true;
+      screen.style.display = 'none';
+      handlers.onStartRace({ room: r, transport: tr, start: msg });
+    };
+    tr.on(KINDS.start, (data, from) => {
+      const msg = decodeStart(data);
+      if (!msg || r.isHost || inGame) return;
+      if (r.state) {
+        if (from === r.state.hostId) enter(msg);
+      } else {
+        pending = { msg, from };
+      }
+    });
     r.onChange(() => {
       if (r !== room) return;
       if (r.status === 'full') return message(t('roomFull'));
-      if (r.status === 'closed') return message(t('hostLeft'));
-      if (r.state?.phase === 'racing' && !r.isHost) {
-        renderRoom(r);
+      if (r.status === 'closed') {
+        leaveGame();
+        return message(t('hostLeft'));
+      }
+      if (pending && r.state) {
+        const p = pending;
+        pending = null;
+        if (p.from === r.state.hostId && !inGame) return enter(p.msg);
+      }
+      if (inGame) {
+        if (r.state?.phase === 'lobby') {
+          leaveGame();
+          renderRoom(r);
+        }
         return;
       }
-      if (!started) renderRoom(r);
+      renderRoom(r);
     });
     if (host) {
       renderRoom(r);
@@ -119,18 +159,13 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
         }
       }, CONNECT_TIMEOUT_MS);
     }
-    const startRace = (): void => {
-      if (!r.state || started) return;
-      started = true;
+    startHook = (): void => {
+      if (!r.state || inGame) return;
+      inGame = true;
       r.startRace();
-      const names = [...r.state.players]
-        .filter((p) => p.slot >= 0)
-        .sort((a, b) => a.slot - b.slot)
-        .map((p) => p.name);
-      screen.remove();
-      handlers.onStartRace(names, r);
+      screen.style.display = 'none';
+      handlers.onStartRace({ room: r, transport: tr, start: null });
     };
-    startHook = startRace;
   };
   let startHook: () => void = () => {};
 

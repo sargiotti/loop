@@ -1,0 +1,97 @@
+// Sesión del Anfitrión (sin DOM): simula la Carrera con N karts, toma los controles de los Jugadores
+// por red y difunde snapshots a 20 Hz. ADR 0002.
+import { createFixedStepLoop, createSimState, restartSim, stepSim, STEP_SECONDS } from '../sim/loop';
+import type { SimState } from '../sim/loop';
+import { NO_INPUT } from '../sim/kart';
+import type { KartInput } from '../sim/kart';
+import type { Track } from '../sim/track';
+import type { PeerId, Transport } from './transport';
+import { decodeInput, encodeSnap, KINDS, SNAP_HZ } from './protocol';
+import type { SlotInfo, StartMsg } from './protocol';
+
+const STEPS_PER_SNAP = Math.round(1 / STEP_SECONDS / SNAP_HZ); // 3
+
+export interface HostSession {
+  readonly sim: SimState;
+  readonly slots: SlotInfo[];
+  readonly selfIndex: number;
+  advance(frameMs: number): void; // avanza la simulación en pasos fijos
+  alpha(): number;
+  begin(): void; // difunde `start` a todos
+  restart(): void; // Carrera nueva (solo Anfitrión): difunde `restart`
+  dispose(): void;
+}
+
+export function createHostSession(
+  transport: Transport,
+  opts: { track: Track; slots: SlotInfo[]; localInput: () => KartInput; seed?: number },
+): HostSession {
+  const { slots, localInput } = opts;
+  const sim = createSimState(opts.track, slots.length);
+  const selfIndex = slots.findIndex((s) => s.id === transport.selfId);
+  const indexOf = new Map<PeerId, number>(slots.map((s, i) => [s.id, i]));
+  const lastSeq = new Map<PeerId, number>();
+  const gone = new Set<PeerId>();
+  const startMsg: StartMsg = { slots, seed: opts.seed ?? 1 };
+  let epoch = 0; // sube en cada restart
+  let steps = 0; // pasos desde la parrilla
+  let closed = false;
+
+  transport.on(KINDS.input, (data, from) => {
+    if (closed) return;
+    const i = indexOf.get(from);
+    const msg = decodeInput(data);
+    if (i === undefined || i === selfIndex || !msg || gone.has(from)) return;
+    if (msg.seq <= (lastSeq.get(from) ?? -1)) return; // viejo o repetido
+    lastSeq.set(from, msg.seq);
+    sim.inputs[i] = { throttle: msg.throttle, brake: msg.brake, steer: msg.steer, drift: msg.drift };
+  });
+  transport.on(KINDS.ping, (data, from) => {
+    const t0 = (data as { t?: unknown } | null)?.t;
+    if (!closed && typeof t0 === 'number' && Number.isFinite(t0)) transport.send(KINDS.pong, { t: t0 }, from);
+  });
+  transport.onPeerJoin((id) => {
+    gone.delete(id);
+    lastSeq.delete(id);
+    // Solo a Espectadores que llegan con la Carrera en marcha (los Jugadores ya recibieron `start`).
+    if (!closed && !indexOf.has(id)) transport.send(KINDS.start, startMsg, id);
+  });
+  transport.onPeerLeave((id) => {
+    const i = indexOf.get(id);
+    if (closed || i === undefined) return;
+    gone.add(id);
+    lastSeq.delete(id);
+    sim.inputs[i] = { ...NO_INPUT }; // el Bot de reemplazo llega en H5
+  });
+
+  const loop = createFixedStepLoop((dt) => {
+    if (selfIndex >= 0) sim.inputs[selfIndex] = localInput();
+    stepSim(sim, dt);
+    steps++;
+    if (steps % STEPS_PER_SNAP === 0) {
+      transport.send(KINDS.snap, encodeSnap(sim, steps * STEP_SECONDS * 1000, epoch));
+    }
+  });
+
+  return {
+    sim,
+    slots,
+    selfIndex,
+    advance: (ms) => {
+      if (!closed) loop.advance(ms);
+    },
+    alpha: () => loop.alpha(),
+    begin() {
+      transport.send(KINDS.start, startMsg);
+    },
+    restart() {
+      restartSim(sim);
+      steps = 0;
+      epoch++;
+      transport.send(KINDS.restart, { epoch });
+    },
+    dispose() {
+      closed = true;
+    },
+  };
+}
