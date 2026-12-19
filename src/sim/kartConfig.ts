@@ -25,26 +25,26 @@ export interface KartConfig {
 // Manejo base, ajustado por el usuario en H1-02. Cada vehículo futuro tendrá su propio
 // KartConfig derivado de esta base (stepKart ya recibe la config por parámetro).
 export const defaultKartConfig: Readonly<KartConfig> = {
-  maxSpeed: 59.5,
+  maxSpeed: 48.5,
   accel: 16,
   brake: 30,
   reverseMax: 8,
   drag: 0.4,
-  steerRate: 2.2,
-  steerAtMax: 0.5,
+  steerRate: 0.95,
+  steerAtMax: 0.12,
   grip: 8,
   offTrackMaxSpeed: 12,
   wallBounce: 0.3,
-  // maxSpeed 59.5 es el tope del Mini-turbo; la velocidad de crucero real ronda 40 m/s (accel/drag),
-  // así que driftMinSpeed 18 (~65 km/h) exige ir rápido sin bloquear las curvas cerradas.
-  driftMinSpeed: 18,
+  // Valores ajustados por el usuario jugando (H1-03). Ojo: con drag lineal, la velocidad de crucero ronda accel/drag = 40 m/s,
+  // por debajo de maxSpeed.
+  driftMinSpeed: 16.5,
   driftTurnMax: 1.6,
   driftTurnMin: 0.6,
-  driftVisualAngle: 0.35,
+  driftVisualAngle: 0.26,
   driftGrip: 5, // spec: 3 (deslizamiento de ~46° a giro máximo); 5 da ~27°
-  driftLevels: [0.7, 1.4, 2.3],
+  driftLevels: [0.7, 1.4, 2.1],
   boostSpeed: 8,
-  boostTime: [0.5, 0.9, 1.4],
+  boostTime: [0.5, 0.9, 0.8],
   boostAccel: 60,
 };
 
