@@ -9,6 +9,7 @@ export const cameraConfig = {
   headingRate: 7, // 1/s, suavizado exponencial de orientación
   fovMin: 60,
   fovMax: 68,
+  fovBoost: 6, // ° extra durante el Mini-turbo
 };
 export const defaultCameraConfig = Object.freeze({ ...cameraConfig });
 
@@ -16,11 +17,12 @@ export const defaultCameraConfig = Object.freeze({ ...cameraConfig });
 export function createChaseCamera(camera: THREE.PerspectiveCamera) {
   let heading = 0;
   let initialized = false;
+  let boostBlend = 0;
   const pos = new THREE.Vector3();
   const target = new THREE.Vector3();
 
   return {
-    update(x: number, z: number, kartHeading: number, speedRatio: number, dt: number): void {
+    update(x: number, z: number, kartHeading: number, speedRatio: number, boosting: boolean, dt: number): void {
       const c = cameraConfig;
       if (!initialized) {
         heading = kartHeading;
@@ -36,7 +38,8 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera) {
 
       camera.position.copy(pos);
       camera.lookAt(x, c.lookHeight, z);
-      const fov = c.fovMin + (c.fovMax - c.fovMin) * Math.min(1, Math.max(0, speedRatio));
+      boostBlend += ((boosting ? 1 : 0) - boostBlend) * (1 - Math.exp(-8 * dt));
+      const fov = c.fovMin + (c.fovMax - c.fovMin) * Math.min(1, Math.max(0, speedRatio)) + c.fovBoost * boostBlend;
       if (Math.abs(camera.fov - fov) > 0.01) {
         camera.fov = fov;
         camera.updateProjectionMatrix();

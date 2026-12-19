@@ -52,6 +52,10 @@ function startGame(): void {
         steer: state.input.steer,
         wheelSpin,
         speedRatio: Math.min(1, Math.abs(vf) / kartConfig.maxSpeed),
+        drifting: kart.drifting,
+        driftLevel: kart.driftLevel,
+        driftSlide: prevKart.driftSlide + (kart.driftSlide - prevKart.driftSlide) * a,
+        boosting: kart.boostTimeLeft > 0,
       },
       dt / 1000,
     );

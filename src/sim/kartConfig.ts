@@ -10,6 +10,16 @@ export interface KartConfig {
   grip: number;
   offTrackMaxSpeed: number;
   wallBounce: number;
+  // Derrape y Mini-turbo (H1-03).
+  driftMinSpeed: number; // m/s para entrar y sostener el Derrape
+  driftTurnMax: number; // rad/s girando hacia adentro
+  driftTurnMin: number; // rad/s girando hacia afuera
+  driftVisualAngle: number; // rad que se abre la orientación visual
+  driftGrip: number; // agarre lateral durante el Derrape
+  driftLevels: [number, number, number]; // s de carga para los niveles 1..3
+  boostSpeed: number; // m/s sobre maxSpeed durante el Mini-turbo
+  boostTime: [number, number, number]; // s de Mini-turbo según el nivel
+  boostAccel: number; // m/s² para alcanzar la velocidad del Mini-turbo
 }
 
 // Manejo base, ajustado por el usuario en H1-02. Cada vehículo futuro tendrá su propio
@@ -25,6 +35,22 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   grip: 8,
   offTrackMaxSpeed: 12,
   wallBounce: 0.3,
+  // maxSpeed 59.5 es el tope del Mini-turbo; la velocidad de crucero real ronda 40 m/s (accel/drag),
+  // así que driftMinSpeed 18 (~65 km/h) exige ir rápido sin bloquear las curvas cerradas.
+  driftMinSpeed: 18,
+  driftTurnMax: 2.4,
+  driftTurnMin: 0.8,
+  driftVisualAngle: 0.35,
+  driftGrip: 5, // spec: 3 (deslizamiento de ~46° a giro máximo); 5 da ~27°
+  driftLevels: [0.7, 1.4, 2.3],
+  boostSpeed: 8,
+  boostTime: [0.5, 0.9, 1.4],
+  boostAccel: 60,
 };
 
-export const kartConfig: KartConfig = { ...defaultKartConfig };
+// Copia con arreglos propios: el panel edita kartConfig sin tocar la base.
+export function cloneKartConfig(c: Readonly<KartConfig>): KartConfig {
+  return { ...c, driftLevels: [...c.driftLevels], boostTime: [...c.boostTime] };
+}
+
+export const kartConfig: KartConfig = cloneKartConfig(defaultKartConfig);

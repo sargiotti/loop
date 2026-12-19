@@ -12,9 +12,21 @@ const CAMERA_RANGES: Record<keyof typeof cameraConfig, [number, number, number]>
   headingRate: [1, 30, 0.5],
   fovMin: [40, 90, 1],
   fovMax: [40, 100, 1],
+  fovBoost: [0, 20, 0.5],
 };
 
-const RANGES: Record<keyof KartConfig, [number, number, number]> = {
+type ScalarKey = Exclude<keyof KartConfig, 'driftLevels' | 'boostTime'>;
+const DRIFT_KEYS: ScalarKey[] = [
+  'driftMinSpeed',
+  'driftTurnMax',
+  'driftTurnMin',
+  'driftVisualAngle',
+  'driftGrip',
+  'boostSpeed',
+  'boostAccel',
+];
+
+const RANGES: Record<ScalarKey, [number, number, number]> = {
   maxSpeed: [5, 80, 0.5],
   accel: [1, 60, 0.5],
   brake: [1, 80, 0.5],
@@ -25,14 +37,31 @@ const RANGES: Record<keyof KartConfig, [number, number, number]> = {
   grip: [0, 30, 0.1],
   offTrackMaxSpeed: [2, 40, 0.5],
   wallBounce: [0, 1.5, 0.01],
+  driftMinSpeed: [2, 40, 0.5],
+  driftTurnMax: [0.2, 5, 0.05],
+  driftTurnMin: [0, 4, 0.05],
+  driftVisualAngle: [0, 1, 0.01],
+  driftGrip: [0, 30, 0.1],
+  boostSpeed: [0, 30, 0.5],
+  boostAccel: [5, 200, 1],
 };
 
 // Panel de ajuste en vivo; se muestra/oculta con la tecla `.
 export function createTuningPanel(): void {
   const gui = new GUI({ title: t('tuning') });
-  for (const key of Object.keys(RANGES) as (keyof KartConfig)[]) {
+  for (const key of Object.keys(RANGES) as ScalarKey[]) {
+    if (DRIFT_KEYS.includes(key)) continue;
     const [min, max, step] = RANGES[key];
     gui.add(kartConfig, key, min, max, step);
+  }
+  const drift = gui.addFolder(t('drift'));
+  for (const key of DRIFT_KEYS) {
+    const [min, max, step] = RANGES[key];
+    drift.add(kartConfig, key, min, max, step);
+  }
+  for (const i of [0, 1, 2] as const) {
+    drift.add(kartConfig.driftLevels, i, 0.1, 6, 0.05).name(`driftLevel${i + 1}`);
+    drift.add(kartConfig.boostTime, i, 0.1, 4, 0.05).name(`boostTime${i + 1}`);
   }
   const cam = gui.addFolder(t('camera'));
   for (const key of Object.keys(CAMERA_RANGES) as (keyof typeof cameraConfig)[]) {
@@ -48,7 +77,11 @@ export function createTuningPanel(): void {
   gui.add(
     {
       reset: () => {
-        Object.assign(kartConfig, defaultKartConfig);
+        // Los sliders de niveles y tiempos están atados a estos arreglos: copiar en el lugar.
+        const { driftLevels, boostTime, ...scalars } = defaultKartConfig;
+        Object.assign(kartConfig, scalars);
+        kartConfig.driftLevels.splice(0, driftLevels.length, ...driftLevels);
+        kartConfig.boostTime.splice(0, boostTime.length, ...boostTime);
         Object.assign(cameraConfig, defaultCameraConfig);
         gui.controllersRecursive().forEach((c) => c.updateDisplay());
       },

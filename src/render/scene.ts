@@ -3,6 +3,7 @@ import type { Track } from '../sim/track';
 import { createTrackMesh } from './track';
 import { createKartModel, setKartPose } from './kart-model';
 import { createChaseCamera } from './camera';
+import { createDriftFx } from './drift-fx';
 
 export interface KartFrame {
   x: number;
@@ -11,6 +12,10 @@ export interface KartFrame {
   steer: number; // -1..1, + = izquierda
   wheelSpin: number; // rad acumulados
   speedRatio: number; // 0..1 respecto de maxSpeed
+  drifting: boolean;
+  driftLevel: number; // 0..3
+  driftSlide: number; // rad, apertura visual del Derrape (+ = izquierda)
+  boosting: boolean;
 }
 
 export interface RenderScene {
@@ -18,6 +23,8 @@ export interface RenderScene {
 }
 
 const KART_Y = 0.06; // tope del asfalto de la Pista de Sculta
+const HOP_HEIGHT = 0.25; // m, salto visual al entrar al Derrape
+const HOP_TIME = 0.22; // s
 
 export function createScene(parent: HTMLElement, _track: Track): RenderScene {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -43,10 +50,14 @@ export function createScene(parent: HTMLElement, _track: Track): RenderScene {
 
   void createTrackMesh().then((mesh) => scene.add(mesh));
   let kartModel: THREE.Group | null = null;
+  let fx: ReturnType<typeof createDriftFx> | null = null;
   void createKartModel().then((k) => {
     kartModel = k;
     scene.add(k);
+    fx = createDriftFx(scene, k);
   });
+  let wasDrifting = false;
+  let hopT = HOP_TIME; // >= HOP_TIME: sin salto
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -56,12 +67,17 @@ export function createScene(parent: HTMLElement, _track: Track): RenderScene {
 
   return {
     render(f: KartFrame, dtSeconds: number): void {
+      if (f.drifting && !wasDrifting) hopT = 0;
+      wasDrifting = f.drifting;
+      hopT += dtSeconds;
+      const hop = hopT < HOP_TIME ? HOP_HEIGHT * Math.sin((Math.PI * hopT) / HOP_TIME) : 0;
       if (kartModel) {
-        kartModel.position.set(f.x, KART_Y, f.z);
-        kartModel.rotation.y = f.heading + Math.PI; // el modelo mira a -Z
+        kartModel.position.set(f.x, KART_Y + hop, f.z);
+        kartModel.rotation.y = f.heading + f.driftSlide + Math.PI; // el modelo mira a -Z
         setKartPose(kartModel, { steer: -f.steer, wheelSpin: f.wheelSpin });
+        fx?.update(f.drifting, f.driftLevel, f.boosting, dtSeconds);
       }
-      chase.update(f.x, f.z, f.heading, f.speedRatio, dtSeconds);
+      chase.update(f.x, f.z, f.heading, f.speedRatio, f.boosting, dtSeconds);
       renderer.render(scene, camera);
     },
   };

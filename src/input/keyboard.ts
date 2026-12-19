@@ -2,7 +2,7 @@ import type { KartInput } from '../sim/kart';
 
 export function createKeyboard() {
   const down = new Set<string>();
-  const GAME_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+  const GAME_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
   window.addEventListener('keydown', (e) => {
     // No robar teclas mientras se escribe en un campo del panel de ajuste.
     if (e.target instanceof HTMLInputElement) return;
