@@ -1,12 +1,11 @@
 # Estado
 
-**Hito actual:** H0 Base
-**Spec activa:** ninguna (H0-01 completada; H1 pendiente de spec)
-**Próxima acción:** el usuario prueba H0 en local (`npm install && npm run dev`) y en https://sargiotti.github.io/loop/ una vez activado Pages. Después, el orquestador escribe la spec de H1.
+**Hito actual:** H1 POC manejo (H0 validado: deploy en https://sargiotti.github.io/loop/)
+**Spec activa:** `docs/specs/H1-01-pista-gris.md`
+**Próxima acción:** implementar H1-01 (implementador); después H1-02 y H1-03 (implementador-pro + revisor).
 
 ## Pendientes del usuario
-- Activar GitHub Pages en el repo: Settings → Pages → Source: GitHub Actions.
-- Probar H0 local y online (ver criterios en `docs/specs/H0-01-base.md`).
+- Al terminar H1-02 y H1-03: probar el manejo, ajustarlo en el panel (`` ` ``) y mandar "Copiar config" con feedback.
 
 ## Bloqueos
 Ninguno.
