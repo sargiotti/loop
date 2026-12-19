@@ -40,9 +40,10 @@ function hoistPivot(parent: THREE.Object3D | undefined): void {
 // Mallas de 3DAIStudio (art/3daistudio/): una sola malla texturizada por archivo, centrada,
 // de tamaño arbitrario. Se normalizan acá y se montan sobre el esqueleto de kart.glb.
 const BODY_LENGTH = 2.0;
-const BODY_YAW = Math.PI; // el modelo trae el frente en +Z
+const BODY_YAW = Math.PI / 2; // kart_body v2 (multi-vista) trae el frente en +X
 const BODY_GROUND = 0.03; // borde inferior de la carrocería sobre el suelo
 const WHEEL_RADIUS = 0.2; // las 4 iguales
+const WHEEL_WIDTH = 0.24; // ancho de la goma (la rueda generada viene finita: se estira en el eje)
 const STEERING_DIAMETER = 0.3;
 
 function firstMesh(root: THREE.Object3D): THREE.Mesh {
@@ -97,6 +98,10 @@ async function buildTemplate(): Promise<THREE.Group> {
     const left = side.endsWith('l');
     const wheel = normalized(wheelSrc, new THREE.Euler(0, left ? -Math.PI / 2 : Math.PI / 2, 0),
       'y', WHEEL_RADIUS * 2);
+    const g = wheel.geometry;
+    const width = g.boundingBox!.max.x - g.boundingBox!.min.x;
+    g.scale(WHEEL_WIDTH / width, 1, 1);
+    g.computeBoundingBox();
     wheel.name = `wheel_mesh_${side}`;
     replaceChildren(root.getObjectByName(`wheel_${side}`)!, wheel);
   }
