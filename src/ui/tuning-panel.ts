@@ -2,6 +2,17 @@ import GUI from 'lil-gui';
 import { defaultKartConfig, kartConfig } from '../sim/kartConfig';
 import type { KartConfig } from '../sim/kartConfig';
 import { t } from './strings';
+import { cameraConfig, defaultCameraConfig } from '../render/camera';
+
+const CAMERA_RANGES: Record<keyof typeof cameraConfig, [number, number, number]> = {
+  back: [1.5, 10, 0.1],
+  up: [0.5, 5, 0.05],
+  lookHeight: [0, 3, 0.05],
+  posRate: [1, 40, 0.5],
+  headingRate: [1, 30, 0.5],
+  fovMin: [40, 90, 1],
+  fovMax: [40, 100, 1],
+};
 
 const RANGES: Record<keyof KartConfig, [number, number, number]> = {
   maxSpeed: [5, 80, 0.5],
@@ -23,9 +34,14 @@ export function createTuningPanel(): void {
     const [min, max, step] = RANGES[key];
     gui.add(kartConfig, key, min, max, step);
   }
+  const cam = gui.addFolder(t('camera'));
+  for (const key of Object.keys(CAMERA_RANGES) as (keyof typeof cameraConfig)[]) {
+    const [min, max, step] = CAMERA_RANGES[key];
+    cam.add(cameraConfig, key, min, max, step);
+  }
   gui.add(
     {
-      copy: () => void navigator.clipboard.writeText(JSON.stringify(kartConfig, null, 2)),
+      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, camera: cameraConfig }, null, 2)),
     },
     'copy',
   ).name(t('copyConfig'));
@@ -33,6 +49,7 @@ export function createTuningPanel(): void {
     {
       reset: () => {
         Object.assign(kartConfig, defaultKartConfig);
+        Object.assign(cameraConfig, defaultCameraConfig);
         gui.controllersRecursive().forEach((c) => c.updateDisplay());
       },
     },
