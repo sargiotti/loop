@@ -38,8 +38,8 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   // maxSpeed 59.5 es el tope del Mini-turbo; la velocidad de crucero real ronda 40 m/s (accel/drag),
   // así que driftMinSpeed 18 (~65 km/h) exige ir rápido sin bloquear las curvas cerradas.
   driftMinSpeed: 18,
-  driftTurnMax: 2.4,
-  driftTurnMin: 0.8,
+  driftTurnMax: 1.6,
+  driftTurnMin: 0.6,
   driftVisualAngle: 0.35,
   driftGrip: 5, // spec: 3 (deslizamiento de ~46° a giro máximo); 5 da ~27°
   driftLevels: [0.7, 1.4, 2.3],
