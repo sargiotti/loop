@@ -1,5 +1,6 @@
 // HUD y pantalla de resultados: DOM sobre el canvas. Solo lee el estado de la Carrera; no simula.
 import { t } from './strings';
+import { touchEnabled } from '../input/touch';
 import { computePositions, raceConfig } from '../sim/race';
 import type { Race } from '../sim/race';
 import { standingOrder } from '../sim/tournament';
@@ -37,33 +38,35 @@ export interface HudActions {
 
 export function createHud(root: HTMLElement, onRestart?: () => void) {
   let actions: HudActions = { onRestart };
+  const compact = touchEnabled(); // celular: HUD más chico
+  const px = (n: number, c: number): string => `${compact ? c : n}px`;
   const base =
-    'position:fixed;color:#fff;font:bold 22px monospace;text-shadow:0 1px 3px #000;pointer-events:none;';
+    `position:fixed;color:#fff;font:bold ${px(22, 15)} monospace;text-shadow:0 1px 3px #000;pointer-events:none;`;
   const el = (css: string): HTMLDivElement => {
     const d = document.createElement('div');
     d.style.cssText = base + css;
     root.appendChild(d);
     return d;
   };
-  const topLeft = el('top:12px;left:12px;white-space:pre;line-height:1.4;');
-  const topRight = el('top:12px;right:12px;text-align:right;');
-  const countdown = el('top:30%;left:0;right:0;text-align:center;font-size:120px;');
+  const topLeft = el('top:8px;left:12px;white-space:pre;line-height:1.4;');
+  const topRight = el('top:8px;right:12px;text-align:right;');
+  const countdown = el(`top:${compact ? 22 : 30}%;left:0;right:0;text-align:center;font-size:${px(120, 72)};`);
   const slot = el(
-    'top:12px;left:50%;transform:translateX(-50%);width:120px;height:44px;line-height:44px;text-align:center;' +
-      'border:3px solid #fff;border-radius:8px;background:rgba(0,0,0,0.45);font-size:20px;',
+    `top:8px;left:50%;transform:translateX(-50%);width:${px(120, 96)};height:${px(44, 32)};line-height:${px(44, 32)};text-align:center;` +
+      `border:3px solid #fff;border-radius:8px;background:rgba(0,0,0,0.45);font-size:${px(20, 14)};${compact ? 'display:none;' : ''}`,
   );
-  const raceLabel = el('top:calc(30% + 130px);left:0;right:0;text-align:center;font-size:32px;');
-  const spinMsg = el('top:36%;left:0;right:0;text-align:center;font-size:56px;color:#ff3b30;display:none;');
+  const raceLabel = el(`top:calc(${compact ? 22 : 30}% + ${px(130, 80)});left:0;right:0;text-align:center;font-size:${px(32, 20)};`);
+  const spinMsg = el(`top:36%;left:0;right:0;text-align:center;font-size:${px(56, 34)};color:#ff3b30;display:none;`);
   spinMsg.textContent = t('spunOut');
-  const notice = el('top:104px;left:0;right:0;text-align:center;font-size:24px;color:#ffd400;display:none;');
+  const notice = el(`top:${px(104, 64)};left:0;right:0;text-align:center;font-size:${px(24, 16)};color:#ffd400;display:none;`);
   let noticeLeft = 0;
-  const callout = el('top:64px;left:0;right:0;text-align:center;font-size:28px;');
+  const callout = el(`top:${px(64, 36)};left:0;right:0;text-align:center;font-size:${px(28, 18)};`);
 
   // Pantalla de resultados: panel centrado sobre el juego.
   const results = document.createElement('div');
   results.style.cssText =
     'position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,0.55);' +
-    'font:18px monospace;color:#fff;';
+    `font:${px(18, 14)} monospace;color:#fff;overflow:auto;z-index:15;`;
   root.appendChild(results);
 
   let seenLaps = 0;
@@ -78,7 +81,7 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
     const best = Math.min(...racer.lapTimes);
     const panel = document.createElement('div');
     panel.style.cssText =
-      'background:#111;border:2px solid #fff;border-radius:8px;padding:24px 32px;min-width:320px;pointer-events:auto;white-space:pre;';
+      `background:#111;border:2px solid #fff;border-radius:8px;padding:${compact ? '10px 18px' : '24px 32px'};min-width:${compact ? 260 : 320}px;max-height:94vh;overflow:auto;pointer-events:auto;white-space:pre;`;
     const final = !!tour?.done;
     const lines: string[] = [
       tour ? `${final ? t('finalStandings') : t('results')} · ${t('race')} ${tour.race}/${tour.total}` : `${t('results')}`,
@@ -118,7 +121,7 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
     const addButton = (label: string, cb: () => void): void => {
       const btn = document.createElement('button');
       btn.textContent = label;
-      btn.style.cssText = 'margin:20px 8px 0 0;font:bold 18px monospace;padding:8px 16px;cursor:pointer;';
+      btn.style.cssText = `margin:${compact ? 10 : 20}px 8px 0 0;font:bold ${px(18, 15)} monospace;padding:${compact ? '14px 22px' : '8px 16px'};min-height:${compact ? 52 : 0}px;cursor:pointer;`;
       btn.addEventListener('click', cb);
       panel.appendChild(btn);
     };

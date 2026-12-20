@@ -8,10 +8,12 @@ import type { TournamentView } from './net/protocol';
 import { computePositions } from './sim/race';
 import { createScene } from './render/scene';
 import type { KartFrame } from './render/scene';
-import { createKeyboard } from './input/keyboard';
+import { createInput } from './input';
+import { touchEnabled } from './input/touch';
 import { createTuningPanel } from './ui/tuning-panel';
 import { buildKartFrame } from './render/kart-frame';
 import { botLabel, botName, t } from './ui/strings';
+import { ITEM_KINDS } from './sim/items';
 import { botConfig } from './sim/bot';
 import { createHud } from './ui/hud';
 import type { HudView } from './ui/hud';
@@ -55,13 +57,15 @@ let engine: ReturnType<typeof createEngine> | null = null;
 function createEngine(firstTrack: string) {
   let sceneTrack = firstTrack;
   const scene = createScene(document.body, firstTrack, getTrack(firstTrack));
-  const keyboard = createKeyboard();
-  createTuningPanel();
+  const input = createInput(document.body);
+  if (!touchEnabled()) createTuningPanel(); // en celular no se monta
+  let rollClock = 0;
   const hud = createHud(document.body);
   const overlay = document.createElement('div');
   overlay.style.cssText =
     'position:fixed;bottom:8px;left:8px;padding:4px 8px;border-radius:4px;' +
     'background:rgba(0,0,0,0.5);color:#fff;font:14px monospace;pointer-events:none;white-space:pre;';
+  if (touchEnabled()) overlay.style.cssText += 'bottom:2px;left:50%;transform:translateX(-50%);font-size:11px;padding:1px 6px;text-align:center;';
   overlay.textContent = t('title');
   document.body.appendChild(overlay);
 
@@ -95,7 +99,14 @@ function createEngine(firstTrack: string) {
       });
       const focus = source.focus();
       scene.render(fr, focus, dt / 1000, source.boxes(), source.objects());
-      hud.update(source.hud(), dt / 1000);
+      const view = source.hud();
+      hud.update(view, dt / 1000);
+      input.touch.setGameActive(view.race.phase !== 'finished');
+      rollClock += dt / 1000;
+      const it = view.item;
+      const rolling = !!it && it.roll > 0;
+      const itemText = rolling ? t(ITEM_KINDS[Math.floor(rollClock * 12) % ITEM_KINDS.length]) : it?.item ? t(it.item) : '';
+      input.touch.setItem(itemText, !!it?.item && !rolling);
       const speedText = `${Math.round(Math.abs(fr[focus].speed) * 3.6)} ${t('kmh')}`;
       overlay.textContent = `${t('title')} · ${fpsText}${source.extraText()}\n${speedText}`;
     }
@@ -110,11 +121,12 @@ function createEngine(firstTrack: string) {
   }
 
   return {
-    keyboard,
+    input,
     hud,
     run(s: Source): void {
       this.stop();
       source = s;
+      input.touch.requestFullscreen();
       wheelSpins = [];
       last = performance.now();
       raf = requestAnimationFrame(frame);
@@ -157,7 +169,7 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
   };
   e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: tour ? () => location.reload() : undefined });
   const loop = createFixedStepLoop((dt) => {
-    state.inputs[0] = e.keyboard.read();
+    state.inputs[0] = e.input.read();
     stepSim(state, dt);
     if (tour && !tour.gained && state.race.phase === 'finished') finishRace(tour, finishOrderOf(state.race));
   });
@@ -185,7 +197,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
       .map((p) => ({ id: p.id, name: p.name }));
     const botSlots = Array.from({ length: Math.max(0, Math.min(bots.count, 8 - players.length)) }, (_, i) => ({ id: `bot:${i}`, name: botName(i) }));
     botConfig.difficulty = bots.difficulty;
-    const session = createHostSession(transport, { track: getTrack(firstId), trackId: firstId, slots: players, bots: botSlots, localInput: () => e.keyboard.read(), mode });
+    const session = createHostSession(transport, { track: getTrack(firstId), trackId: firstId, slots: players, bots: botSlots, localInput: () => e.input.read(), mode });
     const names: string[] = [];
     const refreshNames = (): void => {
       session.slots.forEach((s, i) => (names[i] = s.bot ? botLabel(s.name) : s.name));
@@ -236,7 +248,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     e.hud.notify(t('botTakesOver').replace('{name}', session.slots[i].name));
   });
   e.hud.configure({ waitingHost: true });
-  const inputLoop = createFixedStepLoop(() => session.sendInput(e.keyboard.read()));
+  const inputLoop = createFixedStepLoop(() => session.sendInput(e.input.read()));
   const leader = (): number => {
     const v = session.view();
     if (!v) return 0;

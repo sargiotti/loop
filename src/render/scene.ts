@@ -11,6 +11,7 @@ import { createItemsRender } from './items';
 import { createScenery, dressRoad } from './scenery';
 import type { Scenery } from './scenery';
 import type { ItemObject } from '../sim/items';
+import { quality } from './quality';
 
 export interface KartFrame {
   x: number;
@@ -67,7 +68,7 @@ function disposeTree(root: THREE.Object3D): void {
 export function createScene(parent: HTMLElement, trackId: string, initialTrack: Track): RenderScene {
   let track = initialTrack;
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.maxPixelRatio));
   renderer.setSize(window.innerWidth, window.innerHeight);
   parent.appendChild(renderer.domElement);
 
@@ -139,6 +140,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     fx: ReturnType<typeof createDriftFx> | null;
     wasDrifting: boolean;
     hopT: number; // >= HOP_TIME: sin salto
+    shadow: boolean; // el modelo proyecta sombra
     pitch: number; // inclinación del suelo suavizada
     roll: number;
   }
@@ -148,7 +150,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     const tilt = new THREE.Group();
     root.add(tilt);
     scene.add(root);
-    const slot: KartSlot = { root, tilt, motion: createKartMotion(), model: null, fx: null, wasDrifting: false, hopT: HOP_TIME, pitch: 0, roll: 0 };
+    const slot: KartSlot = { root, tilt, motion: createKartMotion(), model: null, fx: null, wasDrifting: false, hopT: HOP_TIME, shadow: true, pitch: 0, roll: 0 };
     slots.push(slot);
     void createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length] }).then((k) => {
       slot.model = k;
@@ -184,6 +186,14 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
         slot.hopT += dtSeconds;
         const hop = slot.hopT < HOP_TIME ? HOP_HEIGHT * Math.sin((Math.PI * slot.hopT) / HOP_TIME) : 0;
         if (!slot.model) return;
+        // Móvil: solo el kart propio proyecta sombra.
+        const wantShadow = !quality.ownShadowsOnly || i === focus;
+        if (slot.shadow !== wantShadow) {
+          slot.shadow = wantShadow;
+          slot.model.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) o.castShadow = wantShadow;
+          });
+        }
         const m = slot.motion.update(f, dtSeconds);
         // La inclinación del suelo se suaviza (rápido al pisar, más lento en el aire).
         const k = 1 - Math.exp(-(f.airborne ? 5 : 14) * dtSeconds);

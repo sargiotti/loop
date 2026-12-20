@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { quality } from './quality';
 
 // Parámetros ajustables en vivo (panel, carpeta Ink).
 export const defaultInkConfig = {
@@ -91,14 +92,17 @@ export function createInkPass(
 ): InkPass {
   const size = new THREE.Vector2();
   renderer.getDrawingBufferSize(size);
+  const scaled = (v: number): number => Math.max(1, Math.round(v * quality.inkScale));
 
-  const colorTarget = new THREE.WebGLRenderTarget(size.x, size.y, {
+  const colorTarget = new THREE.WebGLRenderTarget(scaled(size.x), scaled(size.y), {
     type: THREE.HalfFloatType,
-    samples: 4,
+    samples: quality.inkScale < 1 ? 2 : 4,
+    magFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearFilter,
   });
-  const depthTexture = new THREE.DepthTexture(size.x, size.y);
+  const depthTexture = new THREE.DepthTexture(scaled(size.x), scaled(size.y));
   depthTexture.type = THREE.UnsignedIntType;
-  const normalTarget = new THREE.WebGLRenderTarget(size.x, size.y, { depthTexture });
+  const normalTarget = new THREE.WebGLRenderTarget(scaled(size.x), scaled(size.y), { depthTexture });
 
   const normalMaterial = new THREE.MeshNormalMaterial();
   const quadMaterial = new THREE.ShaderMaterial({
@@ -131,9 +135,9 @@ export function createInkPass(
 
   function resize(): void {
     renderer.getDrawingBufferSize(size);
-    if (size.x === colorTarget.width && size.y === colorTarget.height) return;
-    colorTarget.setSize(size.x, size.y);
-    normalTarget.setSize(size.x, size.y);
+    if (scaled(size.x) === colorTarget.width && scaled(size.y) === colorTarget.height) return;
+    colorTarget.setSize(scaled(size.x), scaled(size.y));
+    normalTarget.setSize(scaled(size.x), scaled(size.y));
   }
 
   return {

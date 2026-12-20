@@ -1,0 +1,261 @@
+// Controles táctiles: palanca de dirección (mitad izquierda) y botones (mitad derecha). Multitouch por pointerId.
+import type { KartInput } from '../sim/kart';
+import { t } from '../ui/strings';
+
+// ---- lógica pura (probada sin DOM) -------------------------------------------------------------------------
+
+export const STICK_DEADZONE = 0.1;
+
+// Arrastre horizontal `dx` (px) con la palanca de radio `radius` -> -1..1 con zona muerta; + = hacia la derecha.
+export function stickValue(dx: number, radius: number, dead = STICK_DEADZONE): number {
+  const n = Math.max(-1, Math.min(1, dx / radius));
+  const a = Math.abs(n);
+  if (a < dead) return 0;
+  return (Math.sign(n) * (a - dead)) / (1 - dead);
+}
+
+export type PadButton = 'accel' | 'brake' | 'drift' | 'item';
+export interface Circle { cx: number; cy: number; r: number }
+export type PadLayout = Record<PadButton, Circle>;
+
+export const padScale = (h: number): number => Math.max(0.95, Math.min(h / 412, 1.5));
+
+// Posiciones de los botones (px) para una pantalla w x h. Acelerar y Derrape se solapan un poco a propósito.
+export function padLayout(w: number, h: number): PadLayout {
+  const s = padScale(h);
+  const m = 22 * s;
+  const ra = 58 * s;
+  const cx = w - m - ra;
+  const cy = h - m - ra;
+  return {
+    accel: { cx, cy, r: ra },
+    drift: { cx: cx - 96 * s, cy: cy - 30 * s, r: 44 * s },
+    brake: { cx: cx - 172 * s, cy: cy + 8 * s, r: 37 * s },
+    item: { cx: cx - 10 * s, cy: cy - 128 * s, r: 38 * s },
+  };
+}
+
+// Botones bajo un punto. Acelerar y Derrape admiten un margen extra: en la franja donde se tocan se mantienen los dos.
+export function buttonsAt(layout: PadLayout, x: number, y: number, s: number): Set<PadButton> {
+  const out = new Set<PadButton>();
+  (Object.keys(layout) as PadButton[]).forEach((b) => {
+    const c = layout[b];
+    const extra = (b === 'accel' || b === 'drift' ? 12 : 4) * s;
+    if (Math.hypot(x - c.cx, y - c.cy) <= c.r + extra) out.add(b);
+  });
+  return out;
+}
+
+const STICKY: PadButton[] = ['accel', 'drift'];
+
+// Un dedo que empezó sobre Acelerar o Derrape los conserva aunque se deslice al otro (o a cualquier lado).
+export function pressedButtons(
+  fingers: Iterable<{ sticky: Set<PadButton>; hits: Set<PadButton> }>,
+): Set<PadButton> {
+  const out = new Set<PadButton>();
+  for (const f of fingers) {
+    f.sticky.forEach((b) => out.add(b));
+    f.hits.forEach((b) => out.add(b));
+  }
+  return out;
+}
+
+export const stickyOf = (hits: Set<PadButton>): Set<PadButton> => new Set(STICKY.filter((b) => hits.has(b)));
+
+// ---- activación --------------------------------------------------------------------------------------------
+
+const AUTO_KEY = 'loop.autoAccel';
+const hasDom = typeof window !== 'undefined';
+let active = hasDom && (new URLSearchParams(location.search).has('touch') || (window.matchMedia?.('(pointer: coarse)').matches ?? false));
+const activeListeners: (() => void)[] = [];
+if (hasDom) window.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (active || e.pointerType !== 'touch') return;
+    active = true;
+    activeListeners.forEach((f) => f());
+  },
+  true,
+);
+
+export const touchEnabled = (): boolean => active;
+export const getAutoAccel = (): boolean => (localStorage.getItem(AUTO_KEY) ?? '1') === '1';
+export const setAutoAccel = (v: boolean): void => localStorage.setItem(AUTO_KEY, v ? '1' : '0');
+
+// ---- DOM ---------------------------------------------------------------------------------------------------
+
+const BTN_LABEL: Record<PadButton, () => string> = {
+  accel: () => t('padAccel'),
+  brake: () => t('padBrake'),
+  drift: () => t('padDrift'),
+  item: () => '',
+};
+
+export function createTouch(parent: HTMLElement) {
+  const root = document.createElement('div');
+  root.style.cssText = 'position:fixed;inset:0;z-index:10;pointer-events:none;display:none;touch-action:none;user-select:none;-webkit-user-select:none;font:bold 16px monospace;color:#fff;text-shadow:0 1px 3px #000;';
+  parent.appendChild(root);
+
+  const stickZone = document.createElement('div');
+  stickZone.style.cssText = 'position:absolute;left:0;top:25%;width:50%;bottom:0;pointer-events:auto;touch-action:none;';
+  const btnZone = document.createElement('div');
+  btnZone.style.cssText = 'position:absolute;right:0;top:25%;width:50%;bottom:0;pointer-events:auto;touch-action:none;';
+  const stickBase = document.createElement('div');
+  const stickKnob = document.createElement('div');
+  const ring = 'position:fixed;border-radius:50%;pointer-events:none;display:none;';
+  stickBase.style.cssText = ring + 'border:3px solid rgba(255,255,255,0.7);background:rgba(0,0,0,0.3);';
+  stickKnob.style.cssText = ring + 'background:rgba(255,255,255,0.55);border:3px solid #fff;';
+  root.append(stickZone, btnZone, stickBase, stickKnob);
+
+  const btnEl = {} as Record<PadButton, HTMLDivElement>;
+  (Object.keys(BTN_LABEL) as PadButton[]).forEach((b) => {
+    const d = document.createElement('div');
+    d.style.cssText =
+      'position:fixed;box-sizing:border-box;border:3px solid #fff;border-radius:50%;background:rgba(0,0,0,0.45);pointer-events:none;' +
+      'display:flex;align-items:center;justify-content:center;text-align:center;opacity:0.8;';
+    d.textContent = BTN_LABEL[b]();
+    root.appendChild(d);
+    btnEl[b] = d;
+  });
+
+  let layout = padLayout(window.innerWidth, window.innerHeight);
+  let s = padScale(window.innerHeight);
+  const place = (): void => {
+    layout = padLayout(window.innerWidth, window.innerHeight);
+    s = padScale(window.innerHeight);
+    (Object.keys(layout) as PadButton[]).forEach((b) => {
+      const c = layout[b];
+      const d = btnEl[b];
+      d.style.left = `${c.cx - c.r}px`;
+      d.style.top = `${c.cy - c.r}px`;
+      d.style.width = d.style.height = `${c.r * 2}px`;
+      d.style.fontSize = `${(b === 'accel' ? 20 : 13) * s}px`;
+    });
+  };
+  place();
+
+  // Dirección: palanca flotante.
+  const STICK_R = 60;
+  const stick = { id: -1, x0: 0, y0: 0, value: 0 };
+  const knobSize = 48;
+  const showStick = (x0: number, y0: number, x: number): void => {
+    const r = STICK_R * s;
+    Object.assign(stickBase.style, { display: 'block', left: `${x0 - r}px`, top: `${y0 - r}px`, width: `${r * 2}px`, height: `${r * 2}px` });
+    const k = (knobSize * s) / 2;
+    const kx = x0 + Math.max(-r, Math.min(r, x - x0));
+    Object.assign(stickKnob.style, { display: 'block', left: `${kx - k}px`, top: `${y0 - k}px`, width: `${k * 2}px`, height: `${k * 2}px` });
+  };
+  stickZone.addEventListener('pointerdown', (e) => {
+    if (stick.id !== -1) return;
+    stickZone.setPointerCapture(e.pointerId);
+    stick.id = e.pointerId;
+    stick.x0 = e.clientX;
+    stick.value = 0;
+    stick.y0 = e.clientY;
+    showStick(e.clientX, e.clientY, e.clientX);
+  });
+  stickZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== stick.id) return;
+    stick.value = stickValue(e.clientX - stick.x0, STICK_R * s);
+    showStick(stick.x0, stick.y0, e.clientX);
+  });
+  const endStick = (e: PointerEvent): void => {
+    if (e.pointerId !== stick.id) return;
+    stick.id = -1;
+    stick.value = 0;
+    stickBase.style.display = stickKnob.style.display = 'none';
+  };
+  stickZone.addEventListener('pointerup', endStick);
+  stickZone.addEventListener('pointercancel', endStick);
+
+  // Botones: cada dedo recuerda qué botones tocó al empezar.
+  const fingers = new Map<number, { sticky: Set<PadButton>; hits: Set<PadButton> }>();
+  let pressed = new Set<PadButton>();
+  const refresh = (): void => {
+    pressed = pressedButtons(fingers.values());
+    (Object.keys(btnEl) as PadButton[]).forEach((b) => {
+      const on = pressed.has(b);
+      btnEl[b].style.borderColor = on ? '#ffd400' : '#fff';
+      btnEl[b].style.background = on ? 'rgba(255,212,0,0.35)' : 'rgba(0,0,0,0.45)';
+    });
+  };
+  btnZone.addEventListener('pointerdown', (e) => {
+    btnZone.setPointerCapture(e.pointerId);
+    const hits = buttonsAt(layout, e.clientX, e.clientY, s);
+    fingers.set(e.pointerId, { sticky: stickyOf(hits), hits });
+    refresh();
+  });
+  btnZone.addEventListener('pointermove', (e) => {
+    const f = fingers.get(e.pointerId);
+    if (!f) return;
+    f.hits = buttonsAt(layout, e.clientX, e.clientY, s);
+    refresh();
+  });
+  const endBtn = (e: PointerEvent): void => {
+    if (fingers.delete(e.pointerId)) refresh();
+  };
+  btnZone.addEventListener('pointerup', endBtn);
+  btnZone.addEventListener('pointercancel', endBtn);
+  window.addEventListener('blur', () => {
+    fingers.clear();
+    stick.id = -1;
+    stick.value = 0;
+    refresh();
+  });
+
+  // Cartel de vertical.
+  const rotate = document.createElement('div');
+  rotate.style.cssText =
+    'position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;' +
+    'background:#14161c;color:#fff;font:bold 28px system-ui,sans-serif;touch-action:none;';
+  rotate.textContent = `\u21BB  ${t('rotate')}`;
+  parent.appendChild(rotate);
+
+  let gameOn = false;
+  const sync = (): void => {
+    const portrait = window.innerHeight > window.innerWidth;
+    rotate.style.display = active && portrait ? 'flex' : 'none';
+    root.style.display = active && gameOn && !portrait ? 'block' : 'none';
+    place();
+  };
+  window.addEventListener('resize', sync);
+  activeListeners.push(sync);
+  sync();
+
+  const itemEl = btnEl.item;
+  let lastItemText = '';
+  return {
+    // Entrada del kart (mismo formato que el teclado).
+    read(): KartInput {
+      const brake = pressed.has('brake');
+      const auto = getAutoAccel();
+      return {
+        throttle: auto ? (brake ? 0 : 1) : pressed.has('accel') ? 1 : 0,
+        brake: brake ? 1 : 0,
+        steer: -stick.value, // arrastrar a la izquierda = +1 (igual que el teclado)
+        drift: pressed.has('drift'),
+        item: pressed.has('item'),
+      };
+    },
+    // El pad solo se muestra durante la Carrera (no en los resultados).
+    setGameActive(on: boolean): void {
+      if (gameOn === on) return;
+      gameOn = on;
+      sync();
+    },
+    // Texto del Ítem actual en el botón (vacío: sin Ítem).
+    setItem(text: string, has: boolean): void {
+      if (text !== lastItemText) {
+        lastItemText = text;
+        itemEl.textContent = text;
+      }
+      itemEl.style.fontSize = `${11 * s}px`;
+      itemEl.style.opacity = has ? '1' : '0.6';
+    },
+    requestFullscreen(): void {
+      if (!active) return;
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+      void (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape')?.catch(() => {});
+    },
+  };
+}

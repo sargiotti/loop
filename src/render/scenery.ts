@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { quality } from './quality';
 import { branchSampleAt, WALL_MARGIN } from '../sim/track';
 import type { Branch, Track, TrackSample } from '../sim/track';
 import naveData from '../tracks/nave-quemada.json';
@@ -115,7 +116,7 @@ class Layer {
   private opts: { outline: boolean; max: number; shadow?: boolean };
   constructor(piece: Piece, opts: { outline: boolean; max: number; shadow?: boolean }) {
     this.piece = piece;
-    this.opts = opts;
+    this.opts = { ...opts, max: opts.max * quality.sceneryScale, shadow: opts.shadow !== false && !quality.ownShadowsOnly };
   }
   get count(): number {
     return this.items.length;
@@ -554,7 +555,7 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), beamMat, beams.length);
     const m = new THREE.Matrix4();
     beams.forEach((b, i) => im.setMatrixAt(i, m.compose(new THREE.Vector3(b.x, b.y, b.z), new THREE.Quaternion(), new THREE.Vector3(b.sx, b.sy, b.sz))));
-    im.castShadow = true;
+    im.castShadow = !quality.ownShadowsOnly;
     group.add(im);
   }
   const foundry = DATA.landmarks.find((l) => l.kind === 'foundry');

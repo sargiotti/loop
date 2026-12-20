@@ -1,5 +1,6 @@
 // Pantallas de inicio, entrada por link y Sala. DOM simple; todo texto del usuario va con textContent.
 import { t, MAX_BOTS } from './strings';
+import { getAutoAccel, setAutoAccel, touchEnabled } from '../input/touch';
 import { BOT_DIFFICULTIES } from '../sim/bot';
 import type { BotDifficulty } from '../sim/bot';
 import { KART_ACCENTS } from '../render/kart-model';
@@ -35,18 +36,20 @@ export interface LobbyHandlers {
   onLeaveRace(): void;
 }
 
+const touch = touchEnabled(); // celular: controles grandes y pantalla que se desplaza
+const tapH = touch ? 'min-height:52px;' : '';
 const css = {
   screen:
-    'position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;' +
-    'gap:14px;background:#14161c;color:#fff;font:16px system-ui,sans-serif;z-index:20;',
-  title: 'font:bold 56px system-ui,sans-serif;letter-spacing:4px;margin:0 0 8px;',
+    'position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;overflow:auto;touch-action:pan-y;' +
+    `gap:${touch ? 8 : 14}px;padding:${touch ? 8 : 0}px 0;background:#14161c;color:#fff;font:16px system-ui,sans-serif;z-index:20;`,
+  title: `font:bold ${touch ? 36 : 56}px system-ui,sans-serif;letter-spacing:4px;margin:0 0 ${touch ? 0 : 8}px;`,
   input:
-    'padding:10px 12px;font:18px system-ui;border-radius:6px;border:2px solid #444;background:#222;color:#fff;width:240px;',
+    `padding:10px 12px;${tapH}box-sizing:border-box;font:18px system-ui;border-radius:6px;border:2px solid #444;background:#222;color:#fff;width:240px;`,
   button:
-    'padding:10px 22px;font:bold 18px system-ui;border-radius:6px;border:0;background:#e63946;color:#fff;cursor:pointer;',
+    `padding:10px 22px;${tapH}font:bold 18px system-ui;border-radius:6px;border:0;background:#e63946;color:#fff;cursor:pointer;`,
   buttonAlt:
-    'padding:10px 22px;font:bold 18px system-ui;border-radius:6px;border:2px solid #666;background:transparent;color:#fff;cursor:pointer;',
-  code: 'font:bold 64px monospace;letter-spacing:10px;',
+    `padding:10px 22px;${tapH}font:bold 18px system-ui;border-radius:6px;border:2px solid #666;background:transparent;color:#fff;cursor:pointer;`,
+  code: `font:bold ${touch ? 44 : 64}px monospace;letter-spacing:10px;`,
   list: 'list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;min-width:260px;',
 };
 
@@ -80,6 +83,17 @@ function botPicker(choice: BotChoice, max: number): HTMLElement {
   diff.onchange = () => (choice.difficulty = diff.value as BotDifficulty);
   row.append(el('span', 'opacity:0.7;', t('bots')), count, el('span', 'opacity:0.7;', t('difficulty')), diff);
   return row;
+}
+
+// Casilla de aceleración automática (solo en celular).
+function autoAccelRow(): HTMLElement {
+  const label = el('label', 'display:flex;align-items:center;gap:10px;min-height:44px;');
+  const box = el('input', 'width:24px;height:24px;');
+  box.type = 'checkbox';
+  box.checked = getAutoAccel();
+  box.onchange = () => setAutoAccel(box.checked);
+  label.append(box, el('span', 'opacity:0.7;', t('autoAccelerate')));
+  return label;
 }
 
 // Selector de modo (Carrera única / Torneo); escribe en `choice.mode`.
@@ -146,6 +160,8 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
     i.maxLength = 16;
     i.placeholder = t('nameLabel');
     i.value = localStorage.getItem(NAME_KEY) ?? '';
+    // El teclado virtual no debe tapar el campo.
+    i.onfocus = () => window.setTimeout(() => i.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
     return i;
   };
   const readName = (i: HTMLInputElement): string => {
@@ -302,6 +318,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
       handlers.onPractice({ ...bots }, practiceMode.mode, practiceTrack.track);
     };
     screen.append(create, practice, botPicker(bots, MAX_BOTS), modePicker(practiceMode), trackPicker(practiceTrack));
+    if (touchEnabled()) screen.append(autoAccelRow());
   };
 
   renderStart();
