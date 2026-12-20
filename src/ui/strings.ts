@@ -48,6 +48,20 @@ const strings = {
     bolt: 'Nut',
     oil: 'Oil',
     spunOut: 'Spun out!',
+    bots: 'Bots',
+    difficulty: 'Difficulty',
+    easy: 'Easy',
+    normal: 'Normal',
+    hard: 'Hard',
+    botTag: 'Bot',
+    lookAhead: 'Look ahead',
+    botName0: 'Rivet',
+    botName1: 'Scrapper',
+    botName2: 'Gasket',
+    botName3: 'Sprocket',
+    botName4: 'Clutch',
+    botName5: 'Welder',
+    botName6: 'Gizmo',
   },
   es: {
     title: 'Loop',
@@ -98,6 +112,20 @@ const strings = {
     bolt: 'Tuerca',
     oil: 'Aceite',
     spunOut: '¡Trompo!',
+    bots: 'Bots',
+    difficulty: 'Dificultad',
+    easy: 'Fácil',
+    normal: 'Normal',
+    hard: 'Difícil',
+    botTag: 'Bot',
+    lookAhead: 'Mira adelante',
+    botName0: 'Remache',
+    botName1: 'Chatarra',
+    botName2: 'Junta',
+    botName3: 'Piñón',
+    botName4: 'Embrague',
+    botName5: 'Soldador',
+    botName6: 'Cachivache',
   },
 };
 
@@ -108,4 +136,14 @@ const currentLang: Lang = 'en';
 
 export function t(key: StringKey): string {
   return strings[currentLang][key];
+}
+
+export const MAX_BOTS = 7;
+
+// Nombre fijo del Bot i (0-based) y su etiqueta para el HUD y los resultados.
+export function botName(i: number): string {
+  return t(`botName${i % MAX_BOTS}` as StringKey);
+}
+export function botLabel(name: string): string {
+  return `${name} (${t('botTag')})`;
 }

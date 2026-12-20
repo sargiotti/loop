@@ -1,5 +1,7 @@
 // Pantallas de inicio, entrada por link y Sala. DOM simple; todo texto del usuario va con textContent.
-import { t } from './strings';
+import { t, MAX_BOTS } from './strings';
+import { BOT_DIFFICULTIES } from '../sim/bot';
+import type { BotDifficulty } from '../sim/bot';
 import { KART_ACCENTS } from '../render/kart-model';
 import {
   createRoom,
@@ -16,11 +18,17 @@ import type { StartMsg } from '../net/protocol';
 const CONNECT_TIMEOUT_MS = 20000;
 const NAME_KEY = 'loop.name';
 
+export interface BotChoice {
+  count: number;
+  difficulty: BotDifficulty;
+}
+
 export interface LobbyHandlers {
-  onPractice(): void;
+  onPractice(bots: BotChoice): void;
   // La Carrera arranca. Anfitrión: `start` = null (la sesión lo arma del roster y lo difunde).
   // Invitado o Espectador: `start` es el mensaje del Anfitrión.
-  onStartRace(info: { room: Room; transport: Transport; start: StartMsg | null }): void;
+  // Anfitrión: `bots` = los que eligió en la Sala (los Invitados no lo usan).
+  onStartRace(info: { room: Room; transport: Transport; start: StartMsg | null; bots: BotChoice }): void;
   // Hay que cerrar la Carrera (el Anfitrión volvió a la Sala o se fue): la Sala reaparece sola.
   onLeaveRace(): void;
 }
@@ -51,6 +59,27 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return e;
 }
 
+// Selectores de Bots (cantidad 0..max) y dificultad; escriben en `choice`.
+function botPicker(choice: BotChoice, max: number): HTMLElement {
+  const row = el('div', 'display:flex;align-items:center;gap:10px;');
+  const select = (style: string): HTMLSelectElement => {
+    const e = el('select', style);
+    return e;
+  };
+  const style = 'padding:6px 8px;font:16px system-ui;border-radius:6px;border:2px solid #444;background:#222;color:#fff;';
+  const count = select(style);
+  for (let i = 0; i <= max; i++) count.append(new Option(String(i), String(i)));
+  choice.count = Math.min(choice.count, max);
+  count.value = String(choice.count);
+  count.onchange = () => (choice.count = Number(count.value));
+  const diff = select(style);
+  for (const d of BOT_DIFFICULTIES) diff.append(new Option(t(d), d));
+  diff.value = choice.difficulty;
+  diff.onchange = () => (choice.difficulty = diff.value as BotDifficulty);
+  row.append(el('span', 'opacity:0.7;', t('bots')), count, el('span', 'opacity:0.7;', t('difficulty')), diff);
+  return row;
+}
+
 export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
   const screen = el('div', css.screen);
   root.appendChild(screen);
@@ -58,6 +87,8 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
   const roomParam = (params.get('room') ?? '').toUpperCase();
   let room: Room | null = null;
   let timeoutId = 0;
+  const bots: BotChoice = { count: 3, difficulty: 'normal' }; // práctica
+  const roomBots: BotChoice = { count: 0, difficulty: 'normal' }; // Sala (Anfitrión)
 
   let inGame = false;
   const clear = (): void => {
@@ -117,7 +148,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
     const enter = (msg: StartMsg): void => {
       inGame = true;
       screen.style.display = 'none';
-      handlers.onStartRace({ room: r, transport: tr, start: msg });
+      handlers.onStartRace({ room: r, transport: tr, start: msg, bots: roomBots });
     };
     tr.on(KINDS.start, (data, from) => {
       const msg = decodeStart(data);
@@ -164,7 +195,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
       inGame = true;
       r.startRace();
       screen.style.display = 'none';
-      handlers.onStartRace({ room: r, transport: tr, start: null });
+      handlers.onStartRace({ room: r, transport: tr, start: null, bots: roomBots });
     };
   };
   let startHook: () => void = () => {};
@@ -202,6 +233,8 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
     }
     screen.append(list);
     if (r.isHost) {
+      const racers = st.players.filter((p) => p.slot >= 0).length;
+      screen.append(botPicker(roomBots, Math.min(MAX_BOTS, 8 - racers)));
       const go = el('button', css.button, t('startRace'));
       go.onclick = () => startHook();
       screen.append(go);
@@ -235,9 +268,9 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
     practice.onclick = () => {
       readName(name);
       screen.remove();
-      handlers.onPractice();
+      handlers.onPractice({ ...bots });
     };
-    screen.append(create, practice);
+    screen.append(create, practice, botPicker(bots, MAX_BOTS));
   };
 
   renderStart();

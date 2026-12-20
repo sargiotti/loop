@@ -24,13 +24,15 @@ export interface HostSession {
 
 export function createHostSession(
   transport: Transport,
-  opts: { track: Track; slots: SlotInfo[]; localInput: () => KartInput; seed?: number },
+  opts: { track: Track; slots: SlotInfo[]; bots?: SlotInfo[]; localInput: () => KartInput; seed?: number },
 ): HostSession {
-  const { slots, localInput } = opts;
+  // Los Bots ocupan los slots que siguen a los Jugadores; su IA corre solo acá.
+  const slots = [...opts.slots, ...(opts.bots ?? []).map((b) => ({ ...b, bot: true }))];
+  const { localInput } = opts;
   const seed = opts.seed ?? 1;
-  const sim = createSimState(opts.track, slots.length, seed);
+  const sim = createSimState(opts.track, slots.length, seed, slots.map((s) => !!s.bot));
   const selfIndex = slots.findIndex((s) => s.id === transport.selfId);
-  const indexOf = new Map<PeerId, number>(slots.map((s, i) => [s.id, i]));
+  const indexOf = new Map<PeerId, number>(slots.flatMap((s, i): [PeerId, number][] => (s.bot ? [] : [[s.id, i]])));
   const lastSeq = new Map<PeerId, number>();
   const gone = new Set<PeerId>();
   const startMsg: StartMsg = { slots, seed };

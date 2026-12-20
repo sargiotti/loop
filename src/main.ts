@@ -9,11 +9,12 @@ import type { KartFrame } from './render/scene';
 import { createKeyboard } from './input/keyboard';
 import { createTuningPanel } from './ui/tuning-panel';
 import { buildKartFrame } from './render/kart-frame';
-import { t } from './ui/strings';
+import { botLabel, botName, t } from './ui/strings';
+import { botConfig } from './sim/bot';
 import { createHud } from './ui/hud';
 import type { HudView } from './ui/hud';
 import { showLobby } from './ui/lobby';
-import type { LobbyHandlers } from './ui/lobby';
+import type { BotChoice, LobbyHandlers } from './ui/lobby';
 import { createHostSession } from './net/host-session';
 import { createClientSession, kartStateFromSnap } from './net/client-session';
 
@@ -112,13 +113,15 @@ function createEngine() {
   };
 }
 
-// Práctica: un solo navegador, sin red. `?karts=N` agrega karts quietos.
-function startPractice(): void {
+// Práctica: un solo navegador, sin red. `?karts=N` agrega karts quietos; `bots` agrega Bots que corren.
+function startPractice(bots?: BotChoice): void {
   const e = (engine ??= createEngine());
   const n = Number(new URLSearchParams(location.search).get('karts'));
-  const count = Number.isInteger(n) && n >= 1 && n <= 8 ? n : 1;
-  const state = createSimState(track, count);
-  const names = Array.from({ length: count }, (_, i) => `P${i + 1}`);
+  const botCount = bots ? Math.max(0, Math.min(7, bots.count)) : 0;
+  const count = bots ? 1 + botCount : Number.isInteger(n) && n >= 1 && n <= 8 ? n : 1;
+  if (bots) botConfig.difficulty = bots.difficulty;
+  const state = createSimState(track, count, 1, Array.from({ length: count }, (_, i) => i > 0 && i <= botCount && !!bots));
+  const names = Array.from({ length: count }, (_, i) => (bots && i > 0 ? botLabel(botName(i - 1)) : `P${i + 1}`));
   const restart = (): void => {
     if (state.race.phase === 'finished') restartSim(state);
   };
@@ -140,15 +143,17 @@ function startPractice(): void {
   });
 }
 
-const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start }) => {
+const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bots }) => {
   const e = (engine ??= createEngine());
   if (room.isHost) {
     const players = [...(room.state?.players ?? [])]
       .filter((p) => p.slot >= 0)
       .sort((a, b) => a.slot - b.slot)
       .map((p) => ({ id: p.id, name: p.name }));
-    const session = createHostSession(transport, { track, slots: players, localInput: () => e.keyboard.read() });
-    const names = players.map((p) => p.name);
+    const botSlots = Array.from({ length: Math.max(0, Math.min(bots.count, 8 - players.length)) }, (_, i) => ({ id: `bot:${i}`, name: botName(i) }));
+    botConfig.difficulty = bots.difficulty;
+    const session = createHostSession(transport, { track, slots: players, bots: botSlots, localInput: () => e.keyboard.read() });
+    const names = [...players.map((p) => p.name), ...botSlots.map((b) => botLabel(b.name))];
     const restart = (): void => {
       if (session.sim.race.phase === 'finished') session.restart();
     };
@@ -178,7 +183,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start }) =
   // Invitado o Espectador
   const hostId = room.state?.hostId ?? '';
   const session = createClientSession(transport, { hostId, slots: start?.slots ?? [] });
-  const names = session.slots.map((s) => s.name);
+  const names = session.slots.map((s) => (s.bot ? botLabel(s.name) : s.name));
   e.hud.configure({ waitingHost: true });
   const inputLoop = createFixedStepLoop(() => session.sendInput(e.keyboard.read()));
   const leader = (): number => {

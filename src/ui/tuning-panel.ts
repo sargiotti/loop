@@ -3,6 +3,7 @@ import { defaultItemConfig, itemConfig } from '../sim/items';
 import { defaultKartConfig, kartConfig } from '../sim/kartConfig';
 import type { KartConfig } from '../sim/kartConfig';
 import { t } from './strings';
+import { BOT_DIFFICULTIES, botConfig } from '../sim/bot';
 import { cameraConfig, defaultCameraConfig } from '../render/camera';
 import { defaultInkConfig, inkConfig } from '../render/ink-pass';
 import { defaultMotionConfig, motionConfig } from '../render/kart-motion';
@@ -120,6 +121,9 @@ export function createTuningPanel(): void {
   itemsFolder.add(itemConfig, 'spinDrag', 0, 10, 0.1);
   itemsFolder.add(itemConfig, 'nutSpeed', 10, 90, 1);
   itemsFolder.add(itemConfig, 'oilLife', 2, 60, 1);
+  const botsFolder = gui.addFolder(t('bots'));
+  botsFolder.add(botConfig, 'difficulty', BOT_DIFFICULTIES).name(t('difficulty'));
+  botsFolder.add(botConfig, 'lookAhead', 4, 40, 0.5).name(t('lookAhead'));
   const cam = gui.addFolder(t('camera'));
   for (const key of Object.keys(CAMERA_RANGES) as (keyof typeof cameraConfig)[]) {
     const [min, max, step] = CAMERA_RANGES[key];

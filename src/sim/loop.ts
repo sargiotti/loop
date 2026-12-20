@@ -8,6 +8,8 @@ import type { ItemBox, ItemObject, KartItem } from './items';
 import { computePositions, createRace, gridPose, gridSlot, isRaceOver, raceConfig, startRace, stepRace } from './race';
 import type { Race } from './race';
 import { queryTrack } from './track';
+import { botConfig, botInput, createBotState } from './bot';
+import type { BotState } from './bot';
 
 export const STEP_SECONDS = 1 / 60;
 const STOP_SPEED = 0.05; // m/s: por debajo, el kart terminado queda quieto
@@ -25,11 +27,13 @@ export interface SimState {
   boxes: ItemBox[]; // Cajas de Ítems
   kartItems: KartItem[]; // Ítem de cada Corredor (mismo índice que karts)
   objectIds: { n: number }; // contador de ids de objetos
+  bots: (BotState | null)[]; // piloto de cada Corredor que es Bot (null = Jugador); la IA corre solo donde se simula
   objects: ItemObject[]; // objetos de Ítem sueltos en la Pista (Tuercas y manchas de Aceite)
 }
 
 // `count` karts en la parrilla, con la Carrera lista para la cuenta regresiva.
-export function createSimState(track: Track, count = 1, seed = 1): SimState {
+// `bots[i]` = true: el Corredor i lo maneja la IA (stepSim le pone el input).
+export function createSimState(track: Track, count = 1, seed = 1, bots: boolean[] = []): SimState {
   const karts: KartState[] = [];
   const race = createRace(count);
   const s: number[] = [];
@@ -54,12 +58,13 @@ export function createSimState(track: Track, count = 1, seed = 1): SimState {
     kartItems: karts.map(() => createKartItem()),
     objects: [],
     objectIds: { n: 1 },
+    bots: karts.map((_, i) => (bots[i] ? createBotState(i) : null)),
   };
 }
 
 // Carrera nueva desde la parrilla, con la misma cantidad de karts (sin recargar).
 export function restartSim(state: SimState): void {
-  Object.assign(state, createSimState(state.track, state.karts.length, state.seed));
+  Object.assign(state, createSimState(state.track, state.karts.length, state.seed, state.bots.map((b) => !!b)));
 }
 
 // Choques entre karts: círculos iguales; se separan a mitad y rebota la componente normal.
@@ -104,6 +109,7 @@ export function collideKarts(karts: KartState[], bounce: number): void {
 export function stepSim(state: SimState, dt: number): void {
   const { karts, track, race } = state;
   karts.forEach((k, i) => Object.assign(state.prevKarts[i], k));
+  for (let i = 0; i < karts.length; i++) if (state.bots[i]) state.inputs[i] = botInput(state, i, botConfig);
   if (race.phase === 'countdown') {
     // Los karts no se mueven ni corre el reloj; el input se ignora.
     race.countdownLeft -= dt;

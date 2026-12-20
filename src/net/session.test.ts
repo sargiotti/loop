@@ -5,7 +5,7 @@ import { NO_INPUT } from '../sim/kart';
 import { createMemoryNetwork } from './memory-transport';
 import { createHostSession } from './host-session';
 import { createClientSession, interpolateKart, lerpAngle } from './client-session';
-import { decodeSnap, encodeSnap } from './protocol';
+import { decodeSnap, decodeStart, encodeSnap } from './protocol';
 import type { KartSnap } from './protocol';
 import { createSimState } from '../sim/loop';
 
@@ -138,5 +138,17 @@ describe('Carrera en red', () => {
     for (let i = 0; i < 3; i++) host.advance(50);
     await tick();
     expect(guest.viewAt(1e9)!.race.phase).toBe('countdown');
+  });
+
+  it('el Anfitrión suma Bots a los slots y el start los nombra', () => {
+    const net = createMemoryNetwork();
+    const ht = net.join('host');
+    const host = createHostSession(ht, { track, slots: [{ id: 'host', name: 'H' }], bots: [{ id: 'bot:0', name: 'Rivet' }], localInput: () => NO_INPUT });
+    expect(host.sim.karts).toHaveLength(2);
+    expect(host.sim.bots.map((b) => !!b)).toEqual([false, true]);
+    const msg = decodeStart(JSON.parse(JSON.stringify({ slots: host.slots, seed: 1 })));
+    expect(msg!.slots[1]).toEqual({ id: 'bot:0', name: 'Rivet', bot: true });
+    for (let i = 0; i < 100; i++) host.advance(100);
+    expect(Math.hypot(host.sim.karts[1].vx, host.sim.karts[1].vz)).toBeGreaterThan(5);
   });
 });

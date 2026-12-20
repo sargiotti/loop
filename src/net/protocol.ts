@@ -26,10 +26,11 @@ export interface InputMsg {
 }
 
 export interface SlotInfo {
-  id: string; // PeerId
+  id: string; // PeerId (los Bots usan `bot:N`)
   name: string;
+  bot?: boolean; // lo maneja la IA del Anfitrión; los Invitados no la corren
 }
-// `slots[i]` = Jugador dueño del kart i. Los Espectadores no aparecen.
+// `slots[i]` = Jugador (o Bot) dueño del kart i. Los Espectadores no aparecen.
 export interface StartMsg {
   slots: SlotInfo[];
   seed: number;
@@ -171,7 +172,7 @@ export function decodeStart(data: unknown): StartMsg | null {
   const slots: SlotInfo[] = [];
   for (const s of d.slots) {
     if (!s || typeof s.id !== 'string' || typeof s.name !== 'string') return null;
-    slots.push({ id: s.id, name: s.name.slice(0, 16) });
+    slots.push(s.bot === true ? { id: s.id, name: s.name.slice(0, 16), bot: true } : { id: s.id, name: s.name.slice(0, 16) });
   }
   return { slots, seed: typeof d.seed === 'number' ? d.seed : 0 };
 }
