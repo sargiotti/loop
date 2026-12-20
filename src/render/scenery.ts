@@ -5,6 +5,8 @@ import type { Branch, Track, TrackSample } from '../sim/track';
 import naveData from '../tracks/nave-quemada.json';
 import { applyKartLook } from './kart-look';
 import { loadModel } from './models';
+import { createSky } from './sky';
+import type { Sky } from './sky';
 
 // Ambientación de Nave Quemada (B-02c): catedral en ruinas, fundición, campanas y cripta con velas.
 // Los 10 modelos de public/models/nave se cargan una vez, con look toon + contorno, y se reparten con
@@ -106,17 +108,125 @@ function loadPiece(name: string): Promise<Piece> {
   return p;
 }
 
-interface Chunk { obj: THREE.Group; cx: number; cz: number; max: number }
+// Distancias de dibujo (m): LOD1 = modelo simplificado sin contorno ni sombra; LOD2 = bloque plano; `max` = fin del dibujo.
+const LOD = quality.level === 'low' ? { l1: 90, l2: 180, max: 300, prop: 170 } : { l1: 120, l2: 300, max: 500, prop: 240 };
+const FADE = 18; // m de fundido (dither) entre niveles y al entrar / salir del dibujo
+
+// Vertex clustering: junta los vértices que caen en la misma celda de una grilla de `grid` celdas por la dimensión mayor.
+function cluster(src: THREE.BufferGeometry, grid: number): THREE.BufferGeometry {
+  src.computeBoundingBox();
+  const bb = src.boundingBox as THREE.Box3;
+  const size = bb.getSize(new THREE.Vector3());
+  const cell = Math.max(size.x, size.y, size.z) / grid;
+  const pos = src.getAttribute('position');
+  const uv = src.getAttribute('uv');
+  const ix = src.index;
+  const map = new Map<string, number>();
+  const remap = new Int32Array(pos.count);
+  const sum: number[] = [];
+  const suv: number[] = [];
+  const cnt: number[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const key = `${Math.floor((pos.getX(i) - bb.min.x) / cell)},${Math.floor((pos.getY(i) - bb.min.y) / cell)},${Math.floor((pos.getZ(i) - bb.min.z) / cell)}`;
+    let id = map.get(key);
+    if (id === undefined) {
+      id = cnt.length;
+      map.set(key, id);
+      sum.push(0, 0, 0);
+      suv.push(0, 0);
+      cnt.push(0);
+    }
+    remap[i] = id;
+    sum[id * 3] += pos.getX(i);
+    sum[id * 3 + 1] += pos.getY(i);
+    sum[id * 3 + 2] += pos.getZ(i);
+    if (uv) {
+      suv[id * 2] += uv.getX(i);
+      suv[id * 2 + 1] += uv.getY(i);
+    }
+    cnt[id]++;
+  }
+  const idx: number[] = [];
+  const tris = (ix ? ix.count : pos.count) / 3;
+  for (let t = 0; t < tris; t++) {
+    const a = remap[ix ? ix.getX(t * 3) : t * 3];
+    const b = remap[ix ? ix.getX(t * 3 + 1) : t * 3 + 1];
+    const c = remap[ix ? ix.getX(t * 3 + 2) : t * 3 + 2];
+    if (a !== b && b !== c && a !== c) idx.push(a, b, c);
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(sum.map((v, i) => v / cnt[Math.floor(i / 3)]), 3));
+  if (uv) out.setAttribute('uv', new THREE.Float32BufferAttribute(suv.map((v, i) => v / cnt[Math.floor(i / 2)]), 2));
+  out.setIndex(idx);
+  out.computeVertexNormals();
+  return out;
+}
+
+// Material con dither de distancia: la pieza se ve solo con `in` <= d <= `out` (fundido de FADE m), por ruido de pantalla
+// estable. Los niveles contiguos usan el mismo ruido con umbrales complementarios: sin huecos ni solapes.
+function lodMaterial<T extends THREE.Material>(base: T, inB: number, outB: number, farEnd = false): T {
+  const m = base.clone() as T;
+  const h = FADE / 2;
+  // Rampas centradas en la frontera entre niveles (iguales a ambos lados: sin solape); el fin del dibujo se funde hacia adentro.
+  const u = new THREE.Vector4(inB - h, inB + h, farEnd ? outB - FADE : outB - h, farEnd ? outB : outB + h);
+  const prev = base.onBeforeCompile;
+  m.onBeforeCompile = (shader, r) => {
+    prev.call(m, shader, r);
+    shader.uniforms.uLod = { value: u };
+    shader.vertexShader = 'varying float vLodD;\n' + shader.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\nvLodD = length(mvPosition.xyz);');
+    shader.fragmentShader =
+      'uniform vec4 uLod;\nvarying float vLodD;\n' +
+      shader.fragmentShader.replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+{
+  float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  if (!(n < smoothstep(uLod.x, uLod.y, vLodD) && n >= smoothstep(uLod.z, uLod.w, vLodD))) discard;
+}`,
+      );
+  };
+  m.customProgramCacheKey = () => 'lod-dither';
+  return m;
+}
+
+// Baja la resolución de la grilla hasta que la malla simplificada tenga como mucho `maxTris` triángulos.
+function clusterTo(src: THREE.BufferGeometry, grid: number, maxTris: number): THREE.BufferGeometry {
+  let g = cluster(src, grid);
+  while (grid > 3 && (g.index?.count ?? 0) / 3 > maxTris) {
+    g.dispose();
+    g = cluster(src, --grid);
+  }
+  return g;
+}
+
+interface LodSet { g0: THREE.BufferGeometry; g1: THREE.BufferGeometry; g2: THREE.BufferGeometry }
+const lodSets = new Map<Piece, LodSet>();
+function lodSet(p: Piece): LodSet {
+  let s = lodSets.get(p);
+  if (!s) {
+    // En calidad baja el "LOD0" de las piezas repetidas ya es una versión de ~700 triángulos.
+    s = { g0: quality.level === 'low' ? clusterTo(p.geo, 30, 700) : p.geo, g1: clusterTo(p.geo, 14, quality.level === 'low' ? 90 : 120), g2: clusterTo(p.geo, 7, quality.level === 'low' ? 24 : 40) };
+    lodSets.set(p, s);
+  }
+  return s;
+}
+const flatMat = new THREE.MeshLambertMaterial({ color: 0x4a3f33 });
+
+interface ChunkGroup { obj: THREE.Group; lo: number; hi: number }
+interface Chunk { groups: ChunkGroup[]; cx: number; cz: number; r: number }
 const CELL = 40;
 
+interface LayerOpts { outline: boolean; lod?: boolean; l1?: number; l2?: number; reach?: number; maxD?: number; shadow?: boolean }
+
 // Reparte una pieza en chunks espaciales. Hasta 4 repeticiones por chunk son Mesh sueltos; más, InstancedMesh.
+// Sin `lod` ni `maxD` (landmarks): siempre visible, sin fundido. Con `lod`: 3 niveles. Con `maxD`: un nivel que se funde al irse.
 class Layer {
   private items: { cell: string; m: THREE.Matrix4; x: number; z: number }[] = [];
   private piece: Piece;
-  private opts: { outline: boolean; max: number; shadow?: boolean };
-  constructor(piece: Piece, opts: { outline: boolean; max: number; shadow?: boolean }) {
+  private opts: LayerOpts;
+  constructor(piece: Piece, opts: LayerOpts) {
     this.piece = piece;
-    this.opts = { ...opts, max: opts.max * quality.sceneryScale, shadow: opts.shadow !== false && !quality.ownShadowsOnly };
+    this.opts = { ...opts, shadow: opts.shadow !== false && !quality.ownShadowsOnly };
   }
   get count(): number {
     return this.items.length;
@@ -133,36 +243,58 @@ class Layer {
   build(out: Chunk[], parent: THREE.Group): void {
     const cells = new Map<string, typeof this.items>();
     for (const it of this.items) (cells.get(it.cell) ?? cells.set(it.cell, []).get(it.cell)!).push(it);
+    const p = this.piece;
+    const { lod, maxD } = this.opts;
+    const far = maxD !== undefined ? maxD * (quality.level === 'low' ? 0.7 : 1) : lod ? LOD.max : Infinity;
+    const l1 = this.opts.l1 ?? LOD.l1;
+    const l2 = this.opts.l2 ?? LOD.l2;
+    const levels: { geo: THREE.BufferGeometry; mat: THREE.Material; hull: boolean; lo: number; hi: number; shadow: boolean }[] = [];
+    const h = FADE / 2;
+    const NONE = -1000; // sin rampa de entrada
+    if (lod) {
+      const ls = lodSet(p);
+      levels.push({ geo: ls.g0, mat: lodMaterial(p.mat, NONE, l1), hull: false, lo: 0, hi: l1 + h, shadow: this.opts.shadow !== false });
+      if (this.opts.outline) levels.push({ geo: p.hullGeo, mat: lodMaterial(p.hullMat, NONE, l1), hull: true, lo: 0, hi: l1 + h, shadow: false });
+      levels.push({ geo: ls.g1, mat: lodMaterial(p.mat, l1, l2), hull: false, lo: l1 - h, hi: l2 + h, shadow: false });
+      levels.push({ geo: ls.g2, mat: lodMaterial(flatMat, l2, far, true), hull: false, lo: l2 - h, hi: far, shadow: false });
+    } else if (far !== Infinity) {
+      levels.push({ geo: p.geo, mat: lodMaterial(p.mat, NONE, far, true), hull: false, lo: 0, hi: far, shadow: this.opts.shadow !== false });
+      if (this.opts.outline) levels.push({ geo: p.hullGeo, mat: lodMaterial(p.hullMat, NONE, far, true), hull: true, lo: 0, hi: far, shadow: false });
+    } else {
+      levels.push({ geo: p.geo, mat: p.mat, hull: false, lo: 0, hi: Infinity, shadow: this.opts.shadow !== false });
+      if (this.opts.outline) levels.push({ geo: p.hullGeo, mat: p.hullMat, hull: true, lo: 0, hi: Infinity, shadow: false });
+    }
     for (const list of cells.values()) {
-      const g = new THREE.Group();
-      const addTo = (geo: THREE.BufferGeometry, mat: THREE.Material, hull: boolean): void => {
+      const groups: ChunkGroup[] = [];
+      for (const lv of levels) {
+        let cg = groups.find((x) => x.lo === lv.lo && x.hi === lv.hi);
+        if (!cg) groups.push((cg = { obj: new THREE.Group(), lo: lv.lo, hi: lv.hi }));
+        const g = cg.obj;
         if (list.length <= 4) {
           for (const it of list) {
-            const mesh = new THREE.Mesh(geo, mat);
+            const mesh = new THREE.Mesh(lv.geo, lv.mat);
             mesh.matrixAutoUpdate = false;
             mesh.matrix.copy(it.m);
-            mesh.castShadow = !hull && this.opts.shadow !== false;
-            mesh.receiveShadow = !hull;
-            mesh.userData.isOutline = hull;
+            mesh.castShadow = lv.shadow;
+            mesh.receiveShadow = !lv.hull;
+            mesh.userData.isOutline = lv.hull;
             g.add(mesh);
           }
         } else {
-          const im = new THREE.InstancedMesh(geo, mat, list.length);
+          const im = new THREE.InstancedMesh(lv.geo, lv.mat, list.length);
           list.forEach((it, i) => im.setMatrixAt(i, it.m));
           im.instanceMatrix.needsUpdate = true;
           im.computeBoundingSphere();
-          im.castShadow = !hull && this.opts.shadow !== false;
-          im.receiveShadow = !hull;
-          im.userData.isOutline = hull;
+          im.castShadow = lv.shadow;
+          im.receiveShadow = !lv.hull;
+          im.userData.isOutline = lv.hull;
           g.add(im);
         }
-      };
-      addTo(this.piece.geo, this.piece.mat, false);
-      if (this.opts.outline) addTo(this.piece.hullGeo, this.piece.hullMat, true);
-      parent.add(g);
+      }
+      for (const cg of groups) parent.add(cg.obj);
       const cx = list.reduce((a, it) => a + it.x, 0) / list.length;
       const cz = list.reduce((a, it) => a + it.z, 0) / list.length;
-      out.push({ obj: g, cx, cz, max: this.opts.max });
+      out.push({ groups, cx, cz, r: list.reduce((a, it) => Math.max(a, Math.hypot(it.x - cx, it.z - cz)), 0) + (this.opts.reach ?? 9) });
     }
   }
 }
@@ -230,26 +362,6 @@ function turn(br: Branch, i: number): number {
 }
 
 // ---- cielo, suelo, partículas -----------------------------------------------------------------------------
-
-function makeSky(): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(3000, 32, 16);
-  const top = new THREE.Color(PAL.ash);
-  const hor = new THREE.Color(PAL.horizon);
-  const pos = geo.getAttribute('position');
-  const col = new Float32Array(pos.count * 3);
-  const c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const h = Math.max(0, pos.getY(i) / 3000);
-    c.copy(hor).lerp(top, Math.pow(h, 0.55));
-    col.set([c.r, c.g, c.b], i * 3);
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false, transparent: true });
-  const sky = new THREE.Mesh(geo, mat);
-  sky.renderOrder = -10;
-  sky.frustumCulled = false;
-  return sky;
-}
 
 function stoneTexture(): THREE.CanvasTexture {
   const rand = rng(7);
@@ -337,7 +449,20 @@ export function dressRoad(road: THREE.Object3D): void {
   });
 }
 
+// Niebla de altura: la profundidad de niebla crece cerca del suelo, así la lejanía se funde con el horizonte y las
+// partes altas quedan más claras. Solo afecta a materiales con niebla (Nave Quemada es la única Pista que la usa).
+let fogPatched = false;
+function patchHeightFog(): void {
+  if (fogPatched) return;
+  fogPatched = true;
+  THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG
+	float fogWy = dot( viewMatrix[ 1 ].xyz, mvPosition.xyz ) + cameraPosition.y;
+	vFogDepth = - mvPosition.z * ( 1.0 + 0.6 * exp( - max( fogWy + 1.0, 0.0 ) / 40.0 ) );
+#endif`;
+}
+
 export async function createScenery(track: Track, rig: SceneryRig): Promise<Scenery> {
+  patchHeightFog();
   const rand = rng(1337);
   const main = track.branches[0];
   const group = new THREE.Group();
@@ -350,18 +475,18 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
   const loaded = await Promise.all(names.map(loadPiece));
   const P = Object.fromEntries(names.map((n, i) => [n, loaded[i]])) as Record<string, Piece>;
   const L = {
-    rose: new Layer(P.rose_window, { outline: false, max: Infinity }),
-    tower: new Layer(P.bell_tower, { outline: false, max: Infinity }),
-    gantry: new Layer(P.finish_gantry, { outline: true, max: Infinity }),
-    chim: new Layer(P.forge_chimneys, { outline: false, max: Infinity }),
-    bridge: new Layer(P.iron_bridge, { outline: false, max: 150 }),
-    column: new Layer(P.column, { outline: false, max: 90 }),
-    wall: new Layer(P.nave_wall, { outline: false, max: 75, shadow: false }),
-    farWall: new Layer(P.nave_wall, { outline: false, max: 280, shadow: false }),
-    farColumn: new Layer(P.column, { outline: false, max: 280, shadow: false }),
-    candles: new Layer(P.candles, { outline: false, max: 130 }),
-    ossuary: new Layer(P.ossuary_wall, { outline: false, max: 140 }),
-    bell: new Layer(P.bell, { outline: true, max: 170 }),
+    rose: new Layer(P.rose_window, { outline: false }),
+    tower: new Layer(P.bell_tower, { outline: false }),
+    gantry: new Layer(P.finish_gantry, { outline: true }),
+    chim: new Layer(P.forge_chimneys, { outline: false }),
+    bridge: new Layer(P.iron_bridge, { outline: false, lod: true, l1: Math.round(LOD.l1 * 0.5), reach: 14 }),
+    column: new Layer(P.column, { outline: false, lod: true, l1: Math.round(LOD.l1 * 0.5) }),
+    wall: new Layer(P.nave_wall, { outline: false, lod: true, l1: Math.round(LOD.l1 * 0.33), shadow: false }),
+    farWall: new Layer(P.nave_wall, { outline: false, lod: true, reach: 22, shadow: false }),
+    farColumn: new Layer(P.column, { outline: false, lod: true, reach: 22, shadow: false }),
+    candles: new Layer(P.candles, { outline: false, lod: true, l1: 40, l2: 100, maxD: LOD.prop }),
+    ossuary: new Layer(P.ossuary_wall, { outline: false, lod: true, l1: 40, l2: 110, maxD: LOD.prop }),
+    bell: new Layer(P.bell, { outline: true, lod: true, l1: 50, l2: 120, maxD: LOD.prop }),
   };
   const halos: number[] = []; // x, y, z de cada vela con halo
 
@@ -655,8 +780,15 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
   }
 
   // Cielo, brasas, humo, halos de las velas ---------------------------------------------------------------------
-  const sky = makeSky();
-  group.add(sky);
+  const sunDir = new THREE.Vector3(-0.55, 0.42, 0.45).normalize();
+  const cx0 = main.samples.reduce((a, sm) => a + sm.x, 0) / main.samples.length;
+  const cz0 = main.samples.reduce((a, sm) => a + sm.z, 0) / main.samples.length;
+  const sky: Sky = createSky({
+    sunDir,
+    glowDir: new THREE.Vector3((foundry?.x ?? -110) - cx0, 0, (foundry?.z ?? -300) - cz0),
+    haze: new THREE.Color(PAL.fog),
+  });
+  group.add(sky.group);
 
   const emitters = [
     { x: foundry?.x ?? -110, z: (foundry?.z ?? -300) + 8, sx: 70, sz: 24, y0: GROUND_Y, rise: 30, n: 110 },
@@ -707,7 +839,6 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
   scene.background = new THREE.Color(PAL.horizon);
   const ambOpen = new THREE.Color(0xe0b88a);
   const ambCrypt = new THREE.Color(0xc08850);
-  const sunDir = new THREE.Vector3(-0.55, 0.42, 0.45).normalize();
   const sunOpen = new THREE.Color(PAL.amber);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -740,8 +871,11 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
       sun.target.position.set(fx, fy, fz);
       sun.position.set(fx + sunDir.x * 110, fy + sunDir.y * 110, fz + sunDir.z * 110);
       sun.target.updateMatrixWorld();
-      sky.position.set(fx, 0, fz);
-      for (const c of chunks) c.obj.visible = Math.hypot(c.cx - fx, c.cz - fz) < c.max + CELL * 0.7;
+      sky.update(dt, fx, fz);
+      for (const c of chunks) {
+        const d = Math.hypot(c.cx - fx, c.cz - fz);
+        for (const g of c.groups) g.obj.visible = d + c.r > g.lo && d - c.r < g.hi;
+      }
       if (lavaMesh) (lavaMesh.material as THREE.MeshBasicMaterial).map?.offset.set(clock * 0.012, clock * 0.007);
       // Brasas: suben y se pierden; reaparecen en su emisor.
       const t = clock;
@@ -788,6 +922,7 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
           mat.dispose();
         }
       });
+      sky.dispose();
       stone.dispose();
       lava.dispose();
     },
