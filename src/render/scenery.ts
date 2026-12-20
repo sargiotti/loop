@@ -4,6 +4,7 @@ import { branchSampleAt, SHOULDER_W, WALL_MARGIN, WALL_T } from '../sim/track';
 import { cryptRoofY, GROUND_Y, getNaveTerrain } from './terrain';
 import type { Branch, Track, TrackSample } from '../sim/track';
 import naveData from '../tracks/nave-quemada.json';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyKartLook } from './kart-look';
 import { loadModel } from './models';
 import { createSky } from './sky';
@@ -494,6 +495,7 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     bell: new Layer(P.bell, { outline: true, lod: true, l1: LOD.l1, l2: 200, maxD: LOD.prop }),
   };
   const halos: number[] = []; // x, y, z de cada vela con halo
+  const taken: { x: number; z: number; r: number }[] = []; // huellas de piezas al costado (la ambientación no las pisa)
 
   const terrain = getNaveTerrain(track);
   const gy = (x: number, z: number): number => terrain.heightAt(x, z);
@@ -531,6 +533,7 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     if (lm.kind === 'tower' || lm.kind === 'chimney') {
       const [x, z] = pushOut(lm.x, lm.z, 6);
       if (blocked(grid, x, gy(x, z), z, 6, 4, 0, -1000)) continue;
+      taken.push({ x, z, r: (lm.h ?? 45) * 0.22 });
       if (lm.kind === 'tower') L.tower.add(x, gy(x, z), z, facing(lm.x, lm.z) + 0.5, lm.h ?? 50);
       else L.chim.add(x, gy(x, z), z, lm.id.startsWith('coro') ? yawToward(-lm.x, -lm.z) : yawToward(0, 1), lm.h ?? 40);
     }
@@ -540,14 +543,16 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     }
   }
 
-  // Pórtico (largada y ritmo de las rectas): la cara interior de sus torres está a 0,28 del ancho del modelo; se ensancha
-  // para que quede fuera del muro (chequeo de gálibo), con el alto de antes. El zócalo de las torres (su 10 % de abajo,
-  // que se abre hacia adentro) queda enterrado bajo el nivel de la calzada; las campanas, a más de 3 m.
+  // Pórtico (largada y ritmo de las rectas): la cara interior de sus torres está a 0,263 del ancho del modelo; el ancho
+  // deja las torres fuera del muro (chequeo de gálibo) y el alto acompaña casi parejo (85 %), para que el arco no se vea
+  // achatado. El zócalo de las torres (su 10 % de abajo, que se abre hacia adentro) queda enterrado bajo el nivel de la
+  // calzada; las campanas (desde el 28 % del alto) quedan a unos 6 m.
   const addGantry = (sm: TrackSample): void => {
-    const sx = (sm.w / 2 + SHOULDER_W + WALL_T + 0.4) / 0.28;
-    const sy = sm.w + 4;
+    const sx = (sm.w / 2 + SHOULDER_W + WALL_T + 0.4) / 0.263;
+    const sy = sx * 0.85;
     const [lx, lz] = lateralPt(sm, sx * 0.39);
     const [rx, rz] = lateralPt(sm, -sx * 0.39);
+    taken.push({ x: lx, z: lz, r: sx * 0.13 }, { x: rx, z: rz, r: sx * 0.13 });
     L.gantry.add(sm.x, Math.min(gy(lx, lz), gy(rx, rz), sm.y - 0.1 * sy - 0.2), sm.z, yawToward(-sm.tx, -sm.tz), sx, sy, sy);
   };
   // Pórtico de largada y meta, sobre la línea (frente hacia los karts que llegan).
@@ -556,8 +561,6 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     addGantry(s0);
   }
 
-  const lateralOf = (sm: TrackSample, p: { x: number; z: number }): number => (p.x - sm.x) * sm.tz - (p.z - sm.z) * sm.tx;
-  const nearestMainIdx = (x: number, z: number): number => nearestMain(x, z).i;
   // Rosetón junto a la salida del foso (ruta B).
   const roseBr = track.branches.find((b) => b.id === 'roseton');
   let pitPoly: { l: [number, number][]; r: [number, number][] } | null = null;
@@ -566,14 +569,44 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     const i0 = branchSampleAt(roseBr, h0);
     const i1 = branchSampleAt(roseBr, h1);
     pitPoly = corridor(roseBr, i0, i1, (sm) => sm.w / 2 + SHOULDER + 5, 2);
-    // El rosetón es un muro con una puerta de 0,2 de su ancho: atravesado sobre la ruta, su muro tapaba la banquina y
-    // parte del asfalto de 20 m (chequeo de gálibo). Ahora flanquea el aterrizaje del lado opuesto a la principal,
-    // de frente a la ruta, pasado el foso.
-    const iw = branchSampleAt(roseBr, h1 + 20);
+    // Portal del salto: el rosetón (un muro con una puerta chica abajo) va montado sobre una viga entre dos pilares,
+    // atravesado sobre el aterrizaje, 5 m pasado el foso; el kart pasa por debajo todavía en el aire (llega a ~3,3 m sobre
+    // la calzada). La cara de abajo de la viga queda a ROSE_CLEAR sobre el punto más alto de calzada + banquina, y los
+    // pilares, fuera del muro. La ruta principal queda a más de 15 m del pilar de su lado.
+    const ROSE_CLEAR = 7;
+    const iw = branchSampleAt(roseBr, h1 + 5);
     const sm = roseBr.samples[iw];
-    const side = Math.sign(lateralOf(sm, main.samples[nearestMainIdx(sm.x, sm.z)])) || 1;
-    const [rx, rz] = lateralPt(sm, -side * (sm.w / 2 + SHOULDER + SAFE + 0.152 * 24 + 1));
-    L.rose.add(rx, gy(rx, rz), rz, yawToward(sm.x - rx, sm.z - rz), 36, 36, 24);
+    const reach = sm.w / 2 + SHOULDER_W;
+    const top = Math.max(...[-reach, reach].map((l) => sm.y - l * Math.tan(sm.bank))) + Math.abs(sm.slope) * 3;
+    const yBot = top + ROSE_CLEAR;
+    const pLat = sm.w / 2 + SHOULDER + 2.2; // centro de cada pilar (de 3 m): su cara interior, 0,7 m fuera del muro
+    const BEAM_H = 2.6;
+    const yaw = yawToward(-sm.tx, -sm.tz); // frente (+Z) hacia los karts que llegan
+    const parts: THREE.BufferGeometry[] = [];
+    const box = (w: number, h: number, d: number, lat: number, y: number): void => {
+      parts.push(new THREE.BoxGeometry(w, h, d).translate(lat, y, 0));
+    };
+    for (const side of [1, -1]) {
+      const [px, pz] = lateralPt(sm, side * pLat);
+      const y0 = gy(px, pz) - 0.5;
+      const lat = -side * pLat; // en el marco local (X del modelo = lateral hacia la derecha del kart)
+      box(3, yBot - y0, 3, lat, (y0 + yBot) / 2);
+      box(4.2, 1.6, 4.2, lat, y0 + 1.3); // zócalo
+      box(4, 1.1, 4, lat, yBot - 0.55); // capitel
+    }
+    box(2 * pLat + 5, BEAM_H, 4.6, 0, yBot + BEAM_H / 2); // viga
+    box(2 * pLat + 6.2, 0.8, 5.4, 0, yBot + BEAM_H + 0.4); // cornisa
+    const merged = mergeGeometries(parts.map((g) => g.toNonIndexed()));
+    parts.forEach((g) => g.dispose());
+    const frame = new THREE.Mesh(merged, new THREE.MeshToonMaterial({ color: 0x4f4238 }));
+    frame.position.set(sm.x, 0, sm.z);
+    frame.rotation.y = yaw;
+    frame.castShadow = true;
+    frame.receiveShadow = true;
+    frame.name = 'rose-portal';
+    group.add(frame);
+    const rs = (2 * pLat + 4) / 0.792; // el rosetón cubre la viga de punta a punta, parejo (escala uniforme)
+    L.rose.add(sm.x, yBot + BEAM_H + 0.8, sm.z, yaw, rs, rs, rs * 0.5);
   }
 
   // Muros de la nave y columnas de borde a los costados de los tramos bajos -----------------------------
@@ -598,7 +631,10 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
       if (!high && Math.floor(s / WALL_STEP) % 3 === 0) {
         const csz = jit(9);
         const [cx, cz] = lateralPt(sm, side * (EDGE(sm) + 1.6));
-        if (!blocked(grid, cx, gy(cx, cz), cz, 2.2, csz, 0, sm.s)) L.column.add(cx, gy(cx, cz), cz, yawToward(sm.x - cx, sm.z - cz), csz);
+        if (!blocked(grid, cx, gy(cx, cz), cz, 2.2, csz, 0, sm.s)) {
+          L.column.add(cx, gy(cx, cz), cz, yawToward(sm.x - cx, sm.z - cz), csz);
+          taken.push({ x: cx, z: cz, r: 2.2 });
+        }
       }
     }
   }
@@ -798,6 +834,7 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
         const [x, z] = lateralPt(sm, side * (sm.w / 2 + SHOULDER + SAFE + 0.6 + rand() * 1.2));
         if (blocked(grid, x, gy(x, z), z, 1, 1.5, 0, sm.s)) continue;
         L.candles.add(x, gy(x, z), z, rand() * 6.28, jit(1.2));
+        taken.push({ x, z, r: 1.2 });
         halos.push(x, gy(x, z) + 0.9, z);
       }
     }
@@ -809,6 +846,74 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     if (inTunnel(nearestMain(x, z).i, 6) || blocked(grid, x, gy(x, z), z, 1, 1.5, 0, -1000)) continue;
     L.candles.add(x, gy(x, z), z, rand() * 6.28, jit(1.3));
     halos.push(x, gy(x, z) + 0.9, z);
+    taken.push({ x, z, r: 1.2 });
+  }
+
+  // Ambientación de ritmo: braseros afuera de las curvas, estandartes en las rectas y sobre los muros de los tramos
+  // elevados, escombros y vidrieras rotas al costado. Procedural, con la paleta de la Catedral; cada tipo es un solo
+  // InstancedMesh con colores por vértice (y el mismo material toon), para no sumar draw calls.
+  const rd = rng(4242); // su propia semilla: no corre el azar del resto de la ambientación
+  const dress = { brazier: [] as THREE.Matrix4[], banner: [] as THREE.Matrix4[], rubble: [] as THREE.Matrix4[], glass: [] as THREE.Matrix4[] };
+  const fireTops: { x: number; y: number; z: number }[] = [];
+  const place = (list: THREE.Matrix4[], x: number, y: number, z: number, yaw: number, s = 1): void => {
+    list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, yaw), new THREE.Vector3(s, s, s)));
+  };
+  const free = (x: number, z: number, r: number): boolean => taken.every((t) => Math.hypot(t.x - x, t.z - z) > r + t.r);
+  const surfaceAt = (sm: TrackSample, lat: number): number => sm.y - lat * Math.tan(sm.bank);
+  const otherRoad = (x: number, z: number, sm: TrackSample): boolean => blocked(grid, x, GROUND_Y, z, 1, 400, 0, sm.s);
+  const DSTEP = 6;
+  for (let s = 10; s < main.length - 6; s += DSTEP) {
+    const i = branchSampleAt(main, s);
+    const sm = main.samples[i];
+    if (inTunnel(i, 24)) continue;
+    const k = Math.round(s / DSTEP);
+    const inner = sideSign(i);
+    const low = sm.y < 2.5;
+    const high = sm.y > 5;
+    // Brasero en el lado de afuera de la curva (cada ~30 m).
+    if (inner !== 0 && k % 5 === 0 && (low || high)) {
+      const side = -inner;
+      const lat = low ? EDGE(sm) + 1.2 : sm.w / 2 + SHOULDER_W + WALL_T + 1.1; // elevado: sobre un poste pegado al muro
+      const [x, z] = lateralPt(sm, side * lat);
+      const y = low ? gy(x, z) : surfaceAt(sm, side * (sm.w / 2 + SHOULDER_W)) - 1.2;
+      if ((low ? !blocked(grid, x, y, z, 1.4, 4, 0, sm.s) : !otherRoad(x, z, sm)) && free(x, z, 1.4)) {
+        place(dress.brazier, x, y, z, rd() * 6.28);
+        fireTops.push({ x, y: y + 3.6, z });
+        taken.push({ x, z, r: 1.4 });
+      }
+    }
+    // Estandarte: en las rectas bajas, a un costado y alternando; en los tramos elevados, sobre el muro de afuera.
+    if (k % 6 === 3 && (high || (low && inner === 0))) {
+      const side = inner !== 0 ? -inner : k % 12 === 3 ? 1 : -1;
+      const lat = high ? sm.w / 2 + SHOULDER_W + WALL_T / 2 : EDGE(sm) + 0.8;
+      const [x, z] = lateralPt(sm, side * lat);
+      const y = high ? surfaceAt(sm, side * lat) + 0.7 : gy(x, z);
+      if ((high ? !otherRoad(x, z, sm) : !blocked(grid, x, y, z, 2.6, 8, 0, sm.s)) && free(x, z, 2.6)) {
+        place(dress.banner, x, y, z, Math.atan2(side * sm.tx, side * sm.tz) + Math.PI / 2, high ? 0.85 : 1); // +X del modelo hacia afuera
+        taken.push({ x, z, r: 2.6 });
+      }
+    }
+    if (!low) continue;
+    // Escombros: pilas de piedra caída fuera de la banquina.
+    if (rd() < 0.45) {
+      const side = rd() < 0.5 ? 1 : -1;
+      const [x, z] = lateralPt(sm, side * (EDGE(sm) + 0.8 + rd() * 2.6));
+      const y = gy(x, z);
+      if (!blocked(grid, x, y, z, 1.8, 2, 0, sm.s) && free(x, z, 1.6)) {
+        place(dress.rubble, x, y - 0.1, z, rd() * 6.28, 0.7 + rd() * 0.7);
+        taken.push({ x, z, r: 1.6 });
+      }
+    }
+    // Vidriera rota apoyada contra la nave, de cara a la Pista (cada ~80 m).
+    if (k % 13 === 7) {
+      const side = inner !== 0 ? -inner : rd() < 0.5 ? 1 : -1;
+      const [x, z] = lateralPt(sm, side * (EDGE(sm) + 1.4));
+      const y = gy(x, z);
+      if (!blocked(grid, x, y, z, 1.8, 4, 0, sm.s) && free(x, z, 1.8)) {
+        place(dress.glass, x, y, z, yawToward(sm.x - x, sm.z - z) + (rd() - 0.5) * 0.5, 0.9 + rd() * 0.3);
+        taken.push({ x, z, r: 1.8 });
+      }
+    }
   }
 
   for (const l of Object.values(L)) if (l.count > 0) l.build(chunks, group);
@@ -849,6 +954,88 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     for (const m of [base, bowl, fire, core]) m.name = 'brazier'; // obstáculo con colisión propia (poste)
     group.add(base, bowl, fire, core);
     halos.push(brazier.x, brazier.y + 3.6, brazier.z);
+  }
+  // Piezas de ambientación (instancias de arriba): geometrías unidas con color por vértice.
+  {
+    const tint = (g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry => {
+      const ng = g.index ? g.toNonIndexed() : g;
+      if (ng !== g) g.dispose();
+      const c = new THREE.Color(hex);
+      const col = new Float32Array(ng.attributes.position.count * 3);
+      for (let v = 0; v < col.length; v += 3) col.set([c.r, c.g, c.b], v);
+      ng.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      return ng;
+    };
+    const join = (parts: [THREE.BufferGeometry, number][]): THREE.BufferGeometry => {
+      const gs = parts.map(([g, hex]) => tint(g, hex));
+      const out = mergeGeometries(gs);
+      gs.forEach((g) => g.dispose());
+      return out;
+    };
+    const IRON = 0x2b2420, BRONZE = 0x8a6a2e, STONE = 0x4a3f36, STONE2 = 0x5d4e42, STONE3 = 0x3a322c;
+    const geos = {
+      brazier: join([
+        [new THREE.BoxGeometry(1.4, 0.4, 1.4).translate(0, 0.2, 0), STONE3],
+        [new THREE.CylinderGeometry(0.36, 0.5, 1.8, 8).translate(0, 1.3, 0), STONE],
+        [new THREE.CylinderGeometry(0.95, 0.5, 0.65, 10).translate(0, 2.5, 0), IRON],
+        [new THREE.CylinderGeometry(1.02, 1.02, 0.14, 10).translate(0, 2.84, 0), BRONZE],
+      ]),
+      banner: join([
+        [new THREE.CylinderGeometry(0.1, 0.14, 7.4, 6).translate(0, 3.7, 0), IRON],
+        [new THREE.ConeGeometry(0.22, 0.6, 6).translate(0, 7.7, 0), BRONZE],
+        [new THREE.BoxGeometry(2.5, 0.14, 0.14).translate(1.15, 6.95, 0), IRON],
+        [new THREE.BoxGeometry(1.7, 4.2, 0.06).translate(1.25, 4.75, 0), 0x7a1c16],
+        [new THREE.BoxGeometry(1.76, 0.28, 0.09).translate(1.25, 2.8, 0), 0xa8823a],
+        [new THREE.BoxGeometry(0.55, 0.55, 0.09).rotateZ(Math.PI / 4).translate(1.25, 5.3, 0), 0xa8823a],
+      ]),
+      rubble: join([
+        [new THREE.BoxGeometry(1.7, 0.9, 1.1).rotateY(0.4).rotateZ(0.12).translate(0, 0.4, 0), STONE2],
+        [new THREE.BoxGeometry(1.0, 0.7, 0.8).rotateY(-0.7).rotateX(0.3).translate(0.9, 0.3, 0.8), STONE],
+        [new THREE.DodecahedronGeometry(0.55).translate(-0.9, 0.35, 0.5), STONE3],
+        [new THREE.CylinderGeometry(0.55, 0.55, 1.0, 8).rotateZ(Math.PI / 2).rotateY(1.1).translate(-0.3, 0.5, -0.9), STONE2],
+        [new THREE.BoxGeometry(0.6, 1.4, 0.6).rotateZ(-0.5).translate(0.4, 1.0, -0.2), STONE],
+      ]),
+      glass: join([
+        // Marco de hierro con arco en punta (sin una esquina: rota), vidrios de colores y un pie de piedra.
+        [new THREE.BoxGeometry(0.18, 3.6, 0.18).translate(-1.1, 1.8, 0), IRON],
+        [new THREE.BoxGeometry(0.18, 2.6, 0.18).translate(1.1, 1.3, 0), IRON],
+        [new THREE.BoxGeometry(2.38, 0.18, 0.18).translate(0, 0.1, 0), IRON],
+        [new THREE.BoxGeometry(0.12, 3.5, 0.14).translate(0, 1.85, 0), IRON],
+        [new THREE.BoxGeometry(1.4, 0.18, 0.18).rotateZ(-0.62).translate(-0.55, 4.0, 0), IRON],
+        [new THREE.BoxGeometry(1.0, 1.6, 0.05).translate(-0.55, 1.0, 0), 0x8e2a1e],
+        [new THREE.BoxGeometry(1.0, 1.6, 0.05).translate(0.55, 1.0, 0), 0x2c4a78],
+        [new THREE.BoxGeometry(1.0, 1.6, 0.05).translate(-0.55, 2.7, 0), 0xc8902e],
+        [new THREE.BoxGeometry(0.9, 0.7, 0.05).translate(0.5, 2.15, 0), 0x3e6a34],
+        [new THREE.BoxGeometry(2.8, 0.5, 0.9).translate(0, -0.15, 0.25), STONE3],
+      ]).rotateX(-0.22),
+    };
+    const dressMat = new THREE.MeshToonMaterial({ vertexColors: true });
+    const fireGeo = join([
+      // Lenguas de fuego de distinto alto (no un cono solo) y un núcleo claro.
+      [new THREE.ConeGeometry(0.5, 2.1, 5).translate(0, 3.85, 0), PAL.ember],
+      [new THREE.ConeGeometry(0.36, 1.4, 5).rotateZ(-0.25).translate(0.38, 3.5, 0.12), 0xff6a1a],
+      [new THREE.ConeGeometry(0.34, 1.25, 5).rotateZ(0.3).translate(-0.34, 3.45, -0.18), 0xff6a1a],
+      [new THREE.ConeGeometry(0.3, 1.0, 5).rotateX(0.3).translate(0.05, 3.4, 0.38), PAL.ember],
+      [new THREE.ConeGeometry(0.3, 1.1, 5).translate(0, 3.4, 0), 0xffd27a],
+    ]);
+    const m = new THREE.Matrix4();
+    const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], shadow: boolean): void => {
+      if (!list.length) return;
+      const im = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((mm, j) => im.setMatrixAt(j, m.copy(mm)));
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      im.castShadow = shadow && !quality.ownShadowsOnly;
+      im.receiveShadow = true;
+      im.name = name;
+      group.add(im);
+    };
+    add('dress-brazier', geos.brazier, dressMat, dress.brazier, true);
+    add('dress-fire', fireGeo, new THREE.MeshBasicMaterial({ vertexColors: true }), dress.brazier, false);
+    add('dress-banner', geos.banner, dressMat, dress.banner, true);
+    add('dress-rubble', geos.rubble, dressMat, dress.rubble, true);
+    add('dress-glass', geos.glass, dressMat, dress.glass, false);
+    for (const f of fireTops) halos.push(f.x, f.y, f.z);
   }
 
   // Suelo de piedra y ceniza: sigue a la Pista donde baja (peraltes, trinchera de la cripta) y se hunde en el foso.
@@ -895,6 +1082,7 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     { x: foundry?.x ?? -110, z: (foundry?.z ?? -300) + 8, sx: 70, sz: 24, y0: GROUND_Y, rise: 30, n: 110 },
     { x: (roseBr ? roseBr.samples[branchSampleAt(roseBr, roseBr.holes[0][0] + 14)].x : -76), z: -226, sx: 12, sz: 9, y0: -5.5, rise: 26, n: 90 },
     { x: brazier?.x ?? 171, z: brazier?.z ?? -126, sx: 2, sz: 2, y0: (brazier?.y ?? GROUND_Y) + 3, rise: 12, n: 20 },
+    ...fireTops.map((f) => ({ x: f.x, z: f.z, sx: 1.2, sz: 1.2, y0: f.y + 0.3, rise: 8, n: 5 })), // chispas de los braseros
   ];
   const emberN = emitters.reduce((a, e) => a + e.n, 0);
   const emberPos = new Float32Array(emberN * 3);

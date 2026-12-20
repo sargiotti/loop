@@ -156,8 +156,11 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
   const at = Number(params.get('at'));
   if (import.meta.env.DEV && params.has('at') && Number.isFinite(at)) {
     const kart = state.karts[0];
-    const sm = state.track.samples[Math.max(0, Math.min(state.track.samples.length - 1, Math.round(at)))];
-    Object.assign(kart, { x: sm.x, y: sm.y, z: sm.z, groundY: sm.y, trackHint: Math.round(at), safeIndex: Math.round(at), heading: Math.atan2(sm.tx, sm.tz), vx: sm.tx * 30, vz: sm.tz * 30 });
+    const bi = Math.max(0, state.track.branches.findIndex((b) => b.id === params.get('br'))); // `&br=<ruta>`: s de esa ruta
+    const list = state.track.branches[bi].samples;
+    const ai = Math.max(0, Math.min(list.length - 1, Math.round(at)));
+    const sm = list[ai];
+    Object.assign(kart, { x: sm.x, y: sm.y, z: sm.z, groundY: sm.y, branch: bi, safeBranch: bi, trackHint: ai, safeIndex: ai, heading: Math.atan2(sm.tx, sm.tz), vx: sm.tx * 30, vz: sm.tz * 30 });
     state.race.countdownLeft = 0;
     state.race.phase = 'racing';
   }
