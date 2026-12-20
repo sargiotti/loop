@@ -34,6 +34,17 @@ export interface KartState {
   offTrack: boolean; // fuera de la Pista en el último paso
   spinTime: number; // s de Trompo restantes (sin control; el giro es solo visual)
   spinImmune: number; // s de inmunidad al Trompo tras terminar uno
+  // Pistas 3D (B-02a).
+  y: number; // altura del kart
+  vy: number; // m/s vertical
+  airborne: boolean; // en el aire: sin giro de Derrape, sin agarre
+  airTime: number; // s en el aire (del salto en curso)
+  branch: number; // rama de la Pista (0 = principal); trackHint es el índice de muestra en esa rama
+  groundY: number; // altura del último suelo pisado (para detectar la caída al foso)
+  safeBranch: number; // última muestra válida para reaparecer
+  safeIndex: number;
+  respawnTime: number; // s de penalización restantes (el kart queda quieto)
+  respawnSpeed: number; // m/s con que sale al terminar la penalización (carrerilla de un salto)
 }
 
 export const NO_INPUT: KartInput = { throttle: 0, brake: 0, steer: 0, drift: false, item: false };
@@ -44,6 +55,13 @@ const STOP_EPS = 0.3; // m/s: por debajo, el freno pasa a marcha atrás
 const DRIFT_STEER_MIN = 0.3; // |steer| mínimo para entrar al Derrape
 const DRIFT_SLIDE_RATE = 10; // 1/s, suavizado de la apertura visual
 const BOOST_FADE = 12; // m/s² de caída suave al terminar el Mini-turbo
+const TAKEOFF_EPS = 0.04; // m: cuánto tiene que caer el suelo bajo la trayectoria para despegar
+const MAX_GROUND_STEP = 0.8; // m por paso: más que eso es un escalón, no una pendiente
+const LAND_TOL = 0.8; // m: por debajo del borde de una plataforma que todavía se sube a ella
+const RESPAWN_RUNUP = 1.15; // × velocidad de la puerta
+const FALL_DEPTH = 3; // m bajo el último suelo: cayó al foso
+const MIN_CLEAN_COS = Math.cos((30 * Math.PI) / 180); // aterrizaje alineado a la Pista
+const MISALIGNED_KEEP = 0.8; // velocidad que queda tras un aterrizaje desalineado
 
 export function createKart(track: Track): KartState {
   const s = track.samples[START_INDEX];
@@ -66,6 +84,16 @@ export function createKart(track: Track): KartState {
     offTrack: false,
     spinTime: 0,
     spinImmune: 0,
+    y: s.y,
+    vy: 0,
+    airborne: false,
+    airTime: 0,
+    branch: 0,
+    groundY: s.y,
+    safeBranch: 0,
+    safeIndex: START_INDEX,
+    respawnTime: 0,
+    respawnSpeed: 0,
   };
 }
 
@@ -80,7 +108,50 @@ function endDrift(k: KartState): void {
   k.driftLevel = 0;
 }
 
+// Reaparece en la última muestra válida (estilo Lakitu): quieto, sin control durante cfg.respawnTime.
+function respawn(k: KartState, track: Track, cfg: KartConfig): void {
+  const br = track.branches[k.safeBranch] ?? track.branches[0];
+  const sm = br.samples[Math.min(k.safeIndex, br.samples.length - 1)];
+  k.x = sm.x;
+  k.z = sm.z;
+  k.y = sm.y;
+  k.groundY = sm.y;
+  k.heading = Math.atan2(sm.tx, sm.tz);
+  k.branch = br === track.branches[0] ? 0 : track.branches.indexOf(br);
+  k.trackHint = Math.min(k.safeIndex, br.samples.length - 1);
+  k.vx = 0;
+  k.vz = 0;
+  k.vy = 0;
+  k.airborne = false;
+  k.airTime = 0;
+  k.yawRate = 0;
+  k.steerSmooth = 0;
+  k.driftSlide = 0;
+  k.boostTimeLeft = 0;
+  k.boostExtra = 0;
+  k.spinTime = 0;
+  k.impact = 0;
+  endDrift(k);
+  k.respawnTime = cfg.respawnTime;
+  k.respawnSpeed = br.gateSpeed * RESPAWN_RUNUP; // en una ruta con salto, sale ya a la velocidad de la puerta
+}
+
 export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: KartConfig, dt: number): void {
+  // Penalización de reaparición: quieto y sin control.
+  if (k.respawnTime > 0) {
+    k.respawnTime = Math.max(0, k.respawnTime - dt);
+    k.vx = 0;
+    k.vz = 0;
+    k.vy = 0;
+    if (k.respawnTime === 0 && k.respawnSpeed > 0) {
+      k.vx = Math.sin(k.heading) * k.respawnSpeed;
+      k.vz = Math.cos(k.heading) * k.respawnSpeed;
+      k.respawnSpeed = 0;
+    }
+    k.accelLong = 0;
+    k.offTrack = false;
+    return;
+  }
   // Trompo: se ignora el input, se corta Derrape y Mini-turbo; al terminar, inmunidad breve.
   const spinning = k.spinTime > 0;
   const input = spinning ? NO_INPUT : rawInput;
@@ -93,9 +164,11 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
   } else if (k.spinImmune > 0) {
     k.spinImmune = Math.max(0, k.spinImmune - dt);
   }
-  const halfWidth = track.width / 2;
-  const q0 = queryTrack(track, k.x, k.z, k.trackHint);
-  const offTrack = Math.abs(q0.lateral) > halfWidth;
+  const q0 = queryTrack(track, k.x, k.z, k.trackHint, k.branch, k.y);
+  k.branch = q0.branch;
+  const air = k.airborne;
+  const halfWidth = q0.w / 2;
+  const offTrack = !air && Math.abs(q0.lateral) > halfWidth;
   k.offTrack = offTrack;
   k.impact = k.impact < 0.01 ? 0 : k.impact * Math.exp(-IMPACT_DECAY * dt);
   k.steerSmooth += (input.steer - k.steerSmooth) * (1 - Math.exp(-cfg.steerInputRate * dt));
@@ -106,99 +179,130 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
   let vf = k.vx * fx + k.vz * fz;
   const vf0 = vf;
 
-  // Derrape: entrar, sostener, salir. La velocidad mínima mide el módulo (el kart patina de costado).
-  const speed = Math.hypot(k.vx, k.vz);
-  // Fuera de la Pista también se derrapa, con un mínimo más bajo (ahí el tope de velocidad es menor).
-  const driftMin = offTrack ? cfg.driftMinSpeedOffTrack : cfg.driftMinSpeed;
-  if (k.drifting) {
-    if (!input.drift) {
-      const lvl = k.driftLevel;
-      if (lvl >= 1) k.boostTimeLeft = Math.max(k.boostTimeLeft, cfg.boostTime[lvl - 1]);
+  if (air) {
+    // En el aire: sin Derrape, giro reducido, la velocidad horizontal no cambia (ni agarre ni arrastre).
+    if (k.drifting) {
       endDrift(k);
-    } else if (speed < driftMin) {
-      endDrift(k);
-      k.driftLocked = true; // cancelado: sin Mini-turbo
+      k.driftLocked = input.drift;
+    } else if (!input.drift) {
+      k.driftLocked = false;
     }
-  } else if (!input.drift) {
-    k.driftLocked = false;
-  } else if (!k.driftLocked && Math.abs(input.steer) > DRIFT_STEER_MIN && vf > 0 && speed > driftMin) {
-    k.drifting = true;
-    k.driftDir = input.steer > 0 ? 1 : -1;
-    k.driftCharge = 0;
-    k.driftLevel = 0;
-  }
-
-  let yawTarget = 0;
-  if (k.drifting) {
-    // Siempre gira hacia driftDir; steer regula cuánto (adentro = max, afuera = min).
-    const inward = k.steerSmooth * k.driftDir; // -1..1
-    const turn = cfg.driftTurnMin + (cfg.driftTurnMax - cfg.driftTurnMin) * ((inward + 1) / 2);
-    yawTarget = k.driftDir * turn * Math.max(0, Math.min(1, vf / FULL_STEER_SPEED));
-    k.driftCharge += dt * (inward >= 0 ? 1 + 0.5 * inward : 1 + 0.4 * inward);
-    let lvl = 0;
-    for (let i = 0; i < cfg.driftLevels.length; i++) if (k.driftCharge >= cfg.driftLevels[i]) lvl = i + 1;
-    k.driftLevel = lvl;
+    const yawTarget = k.steerSmooth * cfg.steerRate * cfg.airSteer;
+    k.yawRate += (yawTarget - k.yawRate) * (1 - Math.exp(-cfg.steerResponse * dt));
+    if (spinning) k.yawRate = 0;
+    k.heading += k.yawRate * dt;
+    k.driftSlide += (0 - k.driftSlide) * (1 - Math.exp(-DRIFT_SLIDE_RATE * dt));
+    if (k.boostTimeLeft > 0) k.boostTimeLeft = Math.max(0, k.boostTimeLeft - dt);
+    if (k.boostTimeLeft === 0) k.boostExtra = 0;
+    k.x += k.vx * dt;
+    k.z += k.vz * dt;
+    k.accelLong = 0;
+    fx = Math.sin(k.heading);
+    fz = Math.cos(k.heading);
   } else {
-    // Giro: escala con la velocidad; en marcha atrás se invierte.
-    const speedRatio = Math.min(1, Math.abs(vf) / cfg.maxSpeed);
-    const lowSpeed = Math.min(1, Math.abs(vf) / FULL_STEER_SPEED);
-    const steerScale = 1 + (cfg.steerAtMax - 1) * speedRatio;
-    const dir = vf >= 0 ? 1 : -1;
-    yawTarget = k.steerSmooth * cfg.steerRate * steerScale * lowSpeed * dir;
+    // Derrape: entrar, sostener, salir. La velocidad mínima mide el módulo (el kart patina de costado).
+    const speed = Math.hypot(k.vx, k.vz);
+    // Fuera de la Pista también se derrapa, con un mínimo más bajo (ahí el tope de velocidad es menor).
+    const driftMin = offTrack ? cfg.driftMinSpeedOffTrack : cfg.driftMinSpeed;
+    if (k.drifting) {
+      if (!input.drift) {
+        const lvl = k.driftLevel;
+        if (lvl >= 1) k.boostTimeLeft = Math.max(k.boostTimeLeft, cfg.boostTime[lvl - 1]);
+        endDrift(k);
+      } else if (speed < driftMin) {
+        endDrift(k);
+        k.driftLocked = true; // cancelado: sin Mini-turbo
+      }
+    } else if (!input.drift) {
+      k.driftLocked = false;
+    } else if (!k.driftLocked && Math.abs(input.steer) > DRIFT_STEER_MIN && vf > 0 && speed > driftMin) {
+      k.drifting = true;
+      k.driftDir = input.steer > 0 ? 1 : -1;
+      k.driftCharge = 0;
+      k.driftLevel = 0;
+    }
+
+    let yawTarget = 0;
+    if (k.drifting) {
+      // Siempre gira hacia driftDir; steer regula cuánto (adentro = max, afuera = min).
+      const inward = k.steerSmooth * k.driftDir; // -1..1
+      const turn = cfg.driftTurnMin + (cfg.driftTurnMax - cfg.driftTurnMin) * ((inward + 1) / 2);
+      yawTarget = k.driftDir * turn * Math.max(0, Math.min(1, vf / FULL_STEER_SPEED));
+      k.driftCharge += dt * (inward >= 0 ? 1 + 0.5 * inward : 1 + 0.4 * inward);
+      let lvl = 0;
+      for (let i = 0; i < cfg.driftLevels.length; i++) if (k.driftCharge >= cfg.driftLevels[i]) lvl = i + 1;
+      k.driftLevel = lvl;
+    } else {
+      // Giro: escala con la velocidad; en marcha atrás se invierte.
+      const speedRatio = Math.min(1, Math.abs(vf) / cfg.maxSpeed);
+      const lowSpeed = Math.min(1, Math.abs(vf) / FULL_STEER_SPEED);
+      const steerScale = 1 + (cfg.steerAtMax - 1) * speedRatio;
+      const dir = vf >= 0 ? 1 : -1;
+      yawTarget = k.steerSmooth * cfg.steerRate * steerScale * lowSpeed * dir;
+    }
+    // Inercia de giro: el giro real se acerca al pedido (más rápido al crecer que al soltar).
+    const growing = Math.abs(yawTarget) > Math.abs(k.yawRate) && yawTarget * k.yawRate >= 0;
+    k.yawRate += (yawTarget - k.yawRate) * (1 - Math.exp(-(growing ? cfg.steerResponse : cfg.steerRelease) * dt));
+    if (spinning) k.yawRate = 0; // el rumbo no cambia en Trompo
+    k.heading += k.yawRate * dt;
+    const slideTarget = k.drifting ? k.driftDir * cfg.driftVisualAngle : 0;
+    k.driftSlide += (slideTarget - k.driftSlide) * (1 - Math.exp(-DRIFT_SLIDE_RATE * dt));
+    fx = Math.sin(k.heading);
+    fz = Math.cos(k.heading);
+
+    // Peralte: doblar hacia el lado bajo da más agarre (menos deslizamiento hacia afuera); hacia el alto, menos.
+    const gk = Math.max(0.4, 1 + cfg.bankGrip * Math.sin(q0.bank) * Math.max(-1, Math.min(1, k.yawRate)));
+
+    // Re-proyectar la velocidad en el rumbo nuevo y amortiguar la lateral.
+    vf = k.vx * fx + k.vz * fz;
+    let vl = k.vx * fz - k.vz * fx; // eje izquierdo = (fz, -fx)
+    if (k.drifting) {
+      // En Derrape el agarre rota la velocidad hacia el rumbo (ángulo de deslizamiento que decae)
+      // sin frenar el kart; equilibrio: ángulo = giro / driftGrip.
+      const s = Math.hypot(vf, vl);
+      const beta = Math.atan2(vl, vf) * Math.exp(-cfg.driftGrip * gk * dt);
+      vf = s * Math.cos(beta);
+      vl = s * Math.sin(beta);
+    } else {
+      vl *= Math.exp(-cfg.grip * gk * dt);
+    }
+
+    // Longitudinal.
+    if (input.throttle) vf += cfg.accel * dt;
+    if (input.brake) vf -= (vf > STOP_EPS ? cfg.brake : cfg.accel) * dt;
+    // En Derrape el piso frena un poco más (driftDrag se suma al arrastre).
+    vf -= vf * (cfg.drag + (k.drifting ? cfg.driftDrag : 0) + (spinning ? itemConfig.spinDrag : 0)) * dt;
+    // Pendiente: la gravedad a lo largo del rumbo, atenuada por slopeFactor.
+    const sf = q0.gx * fx + q0.gz * fz;
+    vf -= ((cfg.gravity * cfg.slopeFactor * sf) / Math.sqrt(1 + sf * sf)) * dt;
+
+    // Mini-turbo: empuja hacia maxSpeed + boostSpeed; al acabar, vuelve suave a maxSpeed.
+    const boosting = k.boostTimeLeft > 0 && !offTrack;
+    if (k.boostTimeLeft > 0) k.boostTimeLeft = Math.max(0, k.boostTimeLeft - dt);
+    if (k.boostTimeLeft === 0) k.boostExtra = 0;
+    const boostTarget = cfg.maxSpeed + Math.max(cfg.boostSpeed, k.boostExtra);
+    if (boosting && vf < boostTarget) vf = Math.min(boostTarget, vf + cfg.boostAccel * dt);
+
+    const cap = offTrack ? Math.min(cfg.maxSpeed, cfg.offTrackMaxSpeed) : boosting ? boostTarget : cfg.maxSpeed;
+    if (vf > cap) vf = Math.max(cap, vf - (offTrack ? cfg.offTrackDecel : BOOST_FADE) * dt);
+    if (vf < -cfg.reverseMax) vf = -cfg.reverseMax;
+
+    k.vx = fx * vf + fz * vl;
+    k.vz = fz * vf - fx * vl;
+    k.x += k.vx * dt;
+    k.z += k.vz * dt;
+    k.accelLong = dt > 0 ? (vf - vf0) / dt : 0;
   }
-  // Inercia de giro: el giro real se acerca al pedido (más rápido al crecer que al soltar).
-  const growing = Math.abs(yawTarget) > Math.abs(k.yawRate) && yawTarget * k.yawRate >= 0;
-  k.yawRate += (yawTarget - k.yawRate) * (1 - Math.exp(-(growing ? cfg.steerResponse : cfg.steerRelease) * dt));
-  if (spinning) k.yawRate = 0; // el rumbo no cambia en Trompo
-  k.heading += k.yawRate * dt;
-  const slideTarget = k.drifting ? k.driftDir * cfg.driftVisualAngle : 0;
-  k.driftSlide += (slideTarget - k.driftSlide) * (1 - Math.exp(-DRIFT_SLIDE_RATE * dt));
-  fx = Math.sin(k.heading);
-  fz = Math.cos(k.heading);
-
-  // Re-proyectar la velocidad en el rumbo nuevo y amortiguar la lateral.
-  vf = k.vx * fx + k.vz * fz;
-  let vl = k.vx * fz - k.vz * fx; // eje izquierdo = (fz, -fx)
-  if (k.drifting) {
-    // En Derrape el agarre rota la velocidad hacia el rumbo (ángulo de deslizamiento que decae)
-    // sin frenar el kart; equilibrio: ángulo = giro / driftGrip.
-    const s = Math.hypot(vf, vl);
-    const beta = Math.atan2(vl, vf) * Math.exp(-cfg.driftGrip * dt);
-    vf = s * Math.cos(beta);
-    vl = s * Math.sin(beta);
-  } else {
-    vl *= Math.exp(-cfg.grip * dt);
-  }
-
-  // Longitudinal.
-  if (input.throttle) vf += cfg.accel * dt;
-  if (input.brake) vf -= (vf > STOP_EPS ? cfg.brake : cfg.accel) * dt;
-  // En Derrape el piso frena un poco más (driftDrag se suma al arrastre).
-  vf -= vf * (cfg.drag + (k.drifting ? cfg.driftDrag : 0) + (spinning ? itemConfig.spinDrag : 0)) * dt;
-
-  // Mini-turbo: empuja hacia maxSpeed + boostSpeed; al acabar, vuelve suave a maxSpeed.
-  const boosting = k.boostTimeLeft > 0 && !offTrack;
-  if (k.boostTimeLeft > 0) k.boostTimeLeft = Math.max(0, k.boostTimeLeft - dt);
-  if (k.boostTimeLeft === 0) k.boostExtra = 0;
-  const boostTarget = cfg.maxSpeed + Math.max(cfg.boostSpeed, k.boostExtra);
-  if (boosting && vf < boostTarget) vf = Math.min(boostTarget, vf + cfg.boostAccel * dt);
-
-  const cap = offTrack ? Math.min(cfg.maxSpeed, cfg.offTrackMaxSpeed) : boosting ? boostTarget : cfg.maxSpeed;
-  if (vf > cap) vf = Math.max(cap, vf - (offTrack ? cfg.offTrackDecel : BOOST_FADE) * dt);
-  if (vf < -cfg.reverseMax) vf = -cfg.reverseMax;
-
-  k.vx = fx * vf + fz * vl;
-  k.vz = fz * vf - fx * vl;
-  k.x += k.vx * dt;
-  k.z += k.vz * dt;
-  k.accelLong = dt > 0 ? (vf - vf0) / dt : 0;
 
   // Pared invisible.
-  const q = queryTrack(track, k.x, k.z, q0.index);
+  let q = queryTrack(track, k.x, k.z, q0.index, q0.branch, k.y);
+  let pushed = false;
   k.trackHint = q.index;
-  const limit = halfWidth + WALL_MARGIN;
+  k.branch = q.branch;
+  const limit = q.w / 2 + WALL_MARGIN;
   if (Math.abs(q.lateral) > limit) {
-    const sm = track.samples[q.index];
+    pushed = true;
+    const sm = track.branches[q.branch].samples[q.index];
     const nx = sm.tz; // normal izquierda
     const nz = -sm.tx;
     const sign = q.lateral > 0 ? 1 : -1;
@@ -221,6 +325,72 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
       let d = Math.atan2(ts * sm.tx, ts * sm.tz) - k.heading;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       k.heading += d * cfg.wallAlign;
+    }
+    q = queryTrack(track, k.x, k.z, q.index, q.branch, k.y); // el suelo bajo la posición ya corregida
+  }
+
+  // Vertical: pegado al suelo, despegue (el suelo cae más rápido que la gravedad, o no hay suelo) y aterrizaje.
+  const g = cfg.gravity;
+  if (!k.airborne) {
+    const yb = k.y + k.vy * dt - 0.5 * g * dt * dt; // trayectoria balística desde la velocidad vertical del suelo
+    if (q.hole || (q.y < yb - TAKEOFF_EPS && q.branch === q0.branch && !pushed)) {
+      k.airborne = true;
+      k.airTime = 0;
+      k.y = yb;
+      k.vy -= g * dt;
+      if (k.drifting) {
+        endDrift(k);
+        k.driftLocked = input.drift;
+      }
+    } else {
+      // Velocidad vertical del suelo bajo el kart: por diferencia, salvo con un escalón (cambio de rama) o contra la
+      // pared (el suelo se corrige a mano), donde se estima con el gradiente.
+      const dy = q.y - k.y;
+      k.vy = !pushed && q.branch === q0.branch && Math.abs(dy) <= MAX_GROUND_STEP ? dy / dt : q.gx * k.vx + q.gz * k.vz;
+      k.y = q.y;
+      k.groundY = q.y;
+      if (!k.offTrack && track.branches[q.branch].samples[q.index].s <= track.branches[q.branch].safeUntil) {
+        k.safeBranch = q.branch;
+        k.safeIndex = q.index;
+      }
+    }
+  } else {
+    k.airTime += dt;
+    const vyHit = k.vy;
+    k.y += k.vy * dt - 0.5 * g * dt * dt;
+    k.vy -= g * dt;
+    if (!q.hole && k.y <= q.y && q.y - k.y <= LAND_TOL) {
+      k.y = q.y;
+      k.groundY = q.y;
+      k.vy = 0;
+      k.airborne = false;
+      k.impact = Math.max(k.impact, Math.min(20, -vyHit) * 0.5);
+      if (k.airTime >= cfg.landBoostMinAir) {
+        const sm = track.branches[q.branch].samples[q.index];
+        const along = Math.sin(k.heading) * sm.tx + Math.cos(k.heading) * sm.tz;
+        if (along >= MIN_CLEAN_COS) {
+          if (cfg.landBoost > 0) k.boostTimeLeft = Math.max(k.boostTimeLeft, cfg.boostTime[Math.min(2, cfg.landBoost - 1)]);
+        } else {
+          k.vx *= MISALIGNED_KEEP;
+          k.vz *= MISALIGNED_KEEP;
+        }
+      }
+    } else if ((k.y < k.groundY - FALL_DEPTH && (q.hole || q.y > k.y)) || k.y < -80) {
+      respawn(k, track, cfg);
+      return;
+    }
+  }
+
+  // Pads de turbo: Mini-turbo al pisarlos (sin estar en el aire).
+  if (!k.airborne) {
+    for (const p of track.pads) {
+      const dx = k.x - p.x;
+      const dz = k.z - p.z;
+      const along = dx * p.tx + dz * p.tz;
+      const lat = dx * p.tz - dz * p.tx;
+      if (Math.abs(along) <= p.len / 2 && Math.abs(lat) <= p.w / 2 && Math.abs(k.y - p.y) < 2.5) {
+        k.boostTimeLeft = Math.max(k.boostTimeLeft, cfg.boostTime[Math.min(2, cfg.padBoost - 1)]);
+      }
     }
   }
 }

@@ -30,20 +30,29 @@ export interface KartConfig {
   boostSpeed: number; // m/s sobre maxSpeed durante el Mini-turbo
   boostTime: [number, number, number]; // s de Mini-turbo según el nivel
   boostAccel: number; // m/s² para alcanzar la velocidad del Mini-turbo
+  // Pistas 3D (B-02a).
+  gravity: number; // m/s²: caída en el aire
+  slopeFactor: number; // 0..1: cuánta de la gravedad de la pendiente se aplica a lo largo (chica, para no romper maxSpeed)
+  bankGrip: number; // agarre extra por m de sin(peralte) al doblar hacia el lado bajo del peralte
+  airSteer: number; // 0..1: fracción del giro que se conserva en el aire
+  landBoost: number; // nivel de Mini-turbo (1..3) por un aterrizaje limpio; 0 = ninguno
+  landBoostMinAir: number; // s mínimos en el aire para que el aterrizaje cuente
+  padBoost: number; // nivel de Mini-turbo de un pad de turbo (1..3)
+  respawnTime: number; // s de penalización al caer al foso
 }
 
 // Manejo base, ajustado por el usuario en H1-02. Cada vehículo futuro tendrá su propio
 // KartConfig derivado de esta base (stepKart ya recibe la config por parámetro).
 export const defaultKartConfig: Readonly<KartConfig> = {
-  maxSpeed: 48.5,
-  accel: 16,
-  brake: 30,
-  reverseMax: 8,
+  maxSpeed: 34, // ×0.7 (era 48.5): crucero accel/drag = 28 m/s
+  accel: 11.2, // era 16
+  brake: 21, // era 30
+  reverseMax: 5.6, // era 8
   drag: 0.4,
-  steerRate: 2,
+  steerRate: 1.4, // era 2: mismos radios de giro a 0.7× la velocidad
   steerAtMax: 0.06,
   grip: 8,
-  offTrackMaxSpeed: 12,
+  offTrackMaxSpeed: 8.4, // era 12
   wallBounce: 0.3,
   kartBounce: 0.3,
   steerResponse: 8,
@@ -51,20 +60,28 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   steerInputRate: 10,
   wallAlign: 0.5,
   wallSpeedLoss: 0.5,
-  offTrackDecel: 7,
+  offTrackDecel: 4.9, // era 7
   // Valores ajustados por el usuario jugando (H1-03). Ojo: con drag lineal, la velocidad de crucero ronda accel/drag = 40 m/s,
   // por debajo de maxSpeed.
-  driftMinSpeed: 16.5,
-  driftMinSpeedOffTrack: 8, // debajo de offTrackMaxSpeed (12)
-  driftTurnMax: 1.6,
-  driftTurnMin: 0.6,
+  driftMinSpeed: 11.5, // era 16.5
+  driftMinSpeedOffTrack: 5.6, // era 8; debajo de offTrackMaxSpeed (8.4)
+  driftTurnMax: 1.12, // era 1.6
+  driftTurnMin: 0.42, // era 0.6
   driftVisualAngle: 0.26,
   driftGrip: 5, // spec: 3 (deslizamiento de ~46° a giro máximo); 5 da ~27°
   driftLevels: [0.7, 1.4, 2.1],
   driftDrag: 0.2, // el crucero en Derrape baja de ~40 a ~27 m/s
-  boostSpeed: 8,
+  boostSpeed: 5.6, // era 8
   boostTime: [0.5, 0.9, 1.3],
-  boostAccel: 60,
+  boostAccel: 42, // era 60
+  gravity: 20,
+  slopeFactor: 0.35,
+  bankGrip: 0.8,
+  airSteer: 0.25,
+  landBoost: 1,
+  landBoostMinAir: 0.4,
+  padBoost: 2,
+  respawnTime: 3,
 };
 
 // Copia con arreglos propios: el panel edita kartConfig sin tocar la base.

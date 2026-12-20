@@ -4,6 +4,7 @@ import { forwardSpeed, NO_INPUT } from './kart';
 import type { KartInput } from './kart';
 import { kartConfig } from './kartConfig';
 import { nextRandom } from './items';
+import { sampleAhead } from './track';
 import type { SimState } from './loop';
 
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
@@ -26,7 +27,7 @@ export const botConfig = {
   laneChangeMin: 3, // s
   laneChangeMax: 7, // s
   laneRate: 1.5, // m/s de desplazamiento entre carriles
-  brakeDecel: 22, // m/s² con los que planea frenar
+  brakeDecel: 15.4, // m/s² con los que planea frenar
   rubberBand: 0.03, // +3 % de velocidad tope si va muy atrás
   rubberGap: 60, // m detrás del líder para activarlo
   driftYawMin: 0.8, // rad/s: deriva si la curva pide más giro que eso (el Derrape gira como mínimo ~0.6)
@@ -47,6 +48,8 @@ const BOLT_CONE = (10 * Math.PI) / 180;
 const OIL_RANGE = 15;
 const OIL_MAX_HOLD = 8; // s: si no hay nadie atrás, lo suelta igual
 const STRAIGHT_KAPPA = 0.004; // 1/m: por debajo, recta
+const FORK_DECIDE = 80; // m antes de una bifurcación en que el Bot elige rama
+const FORK_FORGET = 20; // m después de la bifurcación en que olvida la elección
 
 export interface BotState {
   lane: number; // m, desplazamiento lateral actual (+ = izquierda)
@@ -56,10 +59,13 @@ export interface BotState {
   reverseTime: number;
   reverseSteer: number;
   itemHold: number; // s con el mismo Ítem en mano
+  take: number; // rama que eligió para la bifurcación que viene (0 = seguir por la principal)
+  abort: boolean; // sale de la ruta B (arrancó sin la velocidad del salto)
+  decidedFor: number; // rama de la bifurcación ya sorteada en esta aproximación (0 = ninguna)
 }
 
 export function createBotState(index: number): BotState {
-  return { lane: 0, laneTarget: 0, laneTimer: 0.5 + index * 0.6, stuckTime: 0, reverseTime: 0, reverseSteer: 0, itemHold: 0 };
+  return { lane: 0, laneTarget: 0, laneTimer: 0.5 + index * 0.6, stuckTime: 0, reverseTime: 0, reverseSteer: 0, itemHold: 0, take: 0, abort: false, decidedFor: 0 };
 }
 
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
@@ -85,28 +91,56 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
   const { track, race } = state;
   const dp = cfg.difficulties[cfg.difficulty];
   const racing = race.phase === 'racing' && !race.racers[index].finished;
-  const n = track.samples.length;
-  const ds = track.length / n;
-  const at = (i: number) => track.samples[((i % n) + n) % n];
   const speed = Math.hypot(kart.vx, kart.vz);
   const vf = forwardSpeed(kart);
   const dt = STEP; // la sim corre a paso fijo
+
+  const cur = track.branches[kart.branch] ?? track.branches[0];
+  const here = cur.samples[Math.min(kart.trackHint, cur.samples.length - 1)];
+
+  // Bifurcaciones: a unos metros de cada una sortea con botWeight (el RNG de la sim). Los saltos con puerta
+  // solo se intentan si el kart ya viaja a la velocidad que piden; los Bots fáciles no toman rutas con riesgo.
+  if (racing && kart.branch === 0) {
+    for (let b = 1; b < track.branches.length; b++) {
+      const r = track.branches[b];
+      const toFork = r.from - here.s;
+      if (toFork > 0 && toFork < FORK_DECIDE) {
+        if (bot.decidedFor !== b) {
+          bot.decidedFor = b;
+          const risky = r.gateSpeed > 0 || r.botWeight < 0.3;
+          const weight = cfg.difficulty === 'easy' && risky ? 0 : r.botWeight;
+          const fast = r.gateSpeed === 0 || speed >= r.gateSpeed * 1.08;
+          bot.take = nextRandom(state.rng) < weight && fast ? b : 0;
+        }
+      } else if ((toFork <= -FORK_FORGET || toFork >= FORK_DECIDE) && bot.decidedFor === b) {
+        bot.decidedFor = 0;
+        bot.take = 0;
+      }
+    }
+  }
+    if (kart.branch === 0) bot.abort = false;
+  else if (cur.gateSpeed > 0 && here.s < cur.holes[0][0] - 10 && speed < cur.gateSpeed * 1.02 && !kart.airborne && kart.respawnTime <= 0 && racing) bot.abort = true;
+  const ahead = (d: number) => sampleAhead(track, kart.branch, kart.trackHint, d, bot.take, bot.abort);
+
+  // En el aire no hay control: espera aterrizar derecho.
+  if (kart.airborne) return { throttle: 1, brake: 0, steer: 0, drift: false, item: false };
 
   // Carril propio: cambia cada tanto (RNG de la sim) y se desplaza suave.
   if (racing) {
     bot.laneTimer -= dt;
     if (bot.laneTimer <= 0) {
       bot.laneTimer = cfg.laneChangeMin + nextRandom(state.rng) * (cfg.laneChangeMax - cfg.laneChangeMin);
-      const range = cfg.laneRange * (track.width / 2);
+      const range = cfg.laneRange * (here.w / 2);
       bot.laneTarget = clamp((nextRandom(state.rng) * 2 - 1) * range + (nextRandom(state.rng) * 2 - 1) * dp.lineError, -range, range);
     }
+    // En la rampa de un salto va por el centro: la zona de aterrizaje y el despegue piden entrar derecho.
+    if (cur.gateSpeed > 0) bot.laneTarget = 0;
     bot.lane += clamp(bot.laneTarget - bot.lane, -cfg.laneRate * dt, cfg.laneRate * dt);
   }
 
   // Línea: punto de la Pista `lookAhead` m adelante, sobre el carril.
-  const i0 = kart.trackHint;
   const look = cfg.lookAhead + cfg.lookAheadSpeed * speed;
-  const tp = at(i0 + Math.round(look / ds));
+  const tp = ahead(look);
   const tx = tp.x + tp.tz * bot.lane;
   const tz = tp.z - tp.tx * bot.lane;
   const delta = wrap(Math.atan2(tx - kart.x, tz - kart.z) - kart.heading);
@@ -122,8 +156,8 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
   let allowed = Infinity;
   const win = 6;
   for (let d = 0; d <= 130; d += 5) {
-    const a = at(i0 + Math.round(d / ds));
-    const b = at(i0 + Math.round((d + win) / ds));
+    const a = ahead(d);
+    const b = ahead(d + win);
     const signed = wrap(Math.atan2(b.tx, b.tz) - Math.atan2(a.tx, a.tz)) / win;
     const kappa = Math.abs(signed);
     if (d <= 12) kappaNear = Math.max(kappaNear, kappa);
@@ -170,7 +204,7 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
   if (drift && !kart.drifting && Math.abs(steer) < 0.35) steer = steer < 0 ? -0.5 : 0.5;
 
   // Atascado: marcha atrás 1 s girando al revés.
-  if (racing && kart.spinTime <= 0) {
+  if (racing && kart.spinTime <= 0 && kart.respawnTime <= 0) {
     if (bot.reverseTime > 0) {
       bot.reverseTime -= dt;
     } else if (speed < BOT_STUCK_SPEED) {

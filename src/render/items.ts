@@ -11,18 +11,33 @@ const FLOAT_HEIGHT = 1.0; // m sobre el asfalto
 const SPIN_RATE = 1.6; // rad/s
 
 // Cajas de Ítems: cubos biselados ámbar emisivos, girando y flotando; apagadas, invisibles.
-export function createItemsRender(scene: THREE.Scene, track: Track) {
+export function createItemsRender(scene: THREE.Scene, initialTrack: Track) {
+  let track = initialTrack;
   const geo = new RoundedBoxGeometry(BOX_SIZE, BOX_SIZE, BOX_SIZE, 3, 0.15);
   const mat = new THREE.MeshStandardMaterial({ color: 0xffb020, emissive: 0xff8a00, emissiveIntensity: 0.9, roughness: 0.4 });
-  const meshes = createBoxes(track).map((b) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(b.x, FLOAT_HEIGHT, b.z);
-    scene.add(m);
-    return m;
-  });
+  const boxGroup = new THREE.Group();
+  scene.add(boxGroup);
+  let boxY: number[] = [];
+  let meshes: THREE.Mesh[] = [];
+  const buildBoxes = (): void => {
+    boxGroup.clear();
+    const boxes = createBoxes(track);
+    boxY = boxes.map((b) => b.y);
+    meshes = boxes.map((b) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(b.x, b.y + FLOAT_HEIGHT, b.z);
+      boxGroup.add(m);
+      return m;
+    });
+  };
+  buildBoxes();
   let time = 0;
   const objs = createObjectsRender(scene);
   return {
+    setTrack(t: Track): void {
+      track = t;
+      buildBoxes();
+    },
     updateObjects(objects: ItemObject[], dt: number, karts: { x: number; z: number }[] = []): void {
       objs.update(objects, dt, time, karts);
     },
@@ -32,7 +47,7 @@ export function createItemsRender(scene: THREE.Scene, track: Track) {
         m.visible = active[i] === true;
         m.rotation.y = time * SPIN_RATE + i;
         m.rotation.x = 0.4;
-        m.position.y = FLOAT_HEIGHT + 0.15 * Math.sin(time * 2.2 + i);
+        m.position.y = boxY[i] + FLOAT_HEIGHT + 0.15 * Math.sin(time * 2.2 + i);
       });
     },
   };
@@ -247,7 +262,7 @@ function createObjectsRender(scene: THREE.Scene) {
 
   function makeOil(o: ItemObject): OilVis {
     const group = new THREE.Group();
-    group.position.set(o.x, 0, o.z);
+    group.position.set(o.x, o.y ?? 0, o.z);
     const puddle = new THREE.Mesh(puddleGeo, puddleMat.clone());
     puddle.scale.setScalar(OIL_RADIUS * 1.15);
     puddle.position.y = PUDDLE_Y;
@@ -274,7 +289,7 @@ function createObjectsRender(scene: THREE.Scene) {
         dh = Math.atan2(Math.sin(dh), Math.cos(dh));
         if (Math.abs(dh) > 0.2) burst(o.x, o.z); // rebote
         n.lastHeading = o.heading;
-        n.group.position.set(o.x, NUT_FLOAT + 0.04 * Math.sin(time * 9 + o.id), o.z);
+        n.group.position.set(o.x, (o.y ?? NUT_FLOAT) + 0.04 * Math.sin(time * 9 + o.id), o.z);
         n.group.rotation.y = o.heading; // la estela queda detrás
         n.spin += NUT_SPIN * dt;
         n.mesh.rotation.y = n.spin;

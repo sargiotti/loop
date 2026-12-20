@@ -15,6 +15,8 @@ export const cameraConfig = {
   fovBoost: 6, // ° extra durante el Mini-turbo
   camRoll: 2, // ° de roll de cámara hacia la curva
   shake: 1, // multiplicador de sacudida por choque y vibración fuera de la Pista
+  heightRate: 6, // 1/s, suavizado de la altura (cerros, rampas y saltos)
+  floorClearance: 0.8, // m mínimos entre la cámara y la carretera que tiene debajo
 };
 export const defaultCameraConfig = Object.freeze({ ...cameraConfig });
 
@@ -30,12 +32,15 @@ export interface ChaseInput {
   yawRate: number; // rad/s (+ = izquierda)
   impact: number; // m/s
   offTrack: boolean;
+  y?: number; // altura del kart (Pistas 3D)
 }
 
 // Cámara de persecución elástica: resorte de posición (con la velocidad del kart como referencia,
 // así solo se atrasa al acelerar o doblar), orientación suavizada y FOV según velocidad.
-export function createChaseCamera(camera: THREE.PerspectiveCamera) {
+// `floor(x, z)`: altura de la carretera bajo un punto (para que la cámara no atraviese puentes ni cerros).
+export function createChaseCamera(camera: THREE.PerspectiveCamera, floor?: (x: number, z: number) => number) {
   let heading = 0;
+  let camY = 0;
   let initialized = false;
   let boostBlend = 0;
   let rollBlend = 0;
@@ -47,8 +52,10 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera) {
     update(f: ChaseInput, dt: number): void {
       const c = cameraConfig;
       const back = c.back + c.backAtMax * Math.min(1, Math.max(0, f.speedRatio));
+      const ky = f.y ?? 0;
       if (!initialized) {
         heading = f.heading;
+        camY = ky;
         initialized = true;
         pos.set(f.x - Math.sin(heading) * back, c.up, f.z - Math.cos(heading) * back);
       }
@@ -59,6 +66,8 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera) {
 
       const tx = f.x - Math.sin(heading) * back;
       const tz = f.z - Math.cos(heading) * back;
+      camY += (ky - camY) * (1 - Math.exp(-c.heightRate * dt));
+      if (Math.abs(ky - camY) > 8) camY = ky; // reaparición o caída larga: sin arrastre
       if (Math.hypot(tx - pos.x, tz - pos.z) > 40) {
         pos.set(tx, c.up, tz); // teletransporte (reinicio): sin resorte
         vel.set(f.vx, 0, f.vz);
@@ -72,11 +81,13 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera) {
         pos.x += vel.x * h;
         pos.z += vel.z * h;
       }
-      pos.y = c.up;
+      pos.y = camY + c.up;
+      const ground = floor ? floor(pos.x, pos.z) : -Infinity;
+      if (pos.y < ground + c.floorClearance) pos.y = ground + c.floorClearance;
 
       camera.position.copy(pos);
       camera.up.set(0, 1, 0);
-      camera.lookAt(f.x, c.lookHeight, f.z);
+      camera.lookAt(f.x, ky + c.lookHeight, f.z);
 
       const rollTarget = Math.max(-1, Math.min(1, (f.yawRate * 1.2) / 1)) * c.camRoll * (Math.PI / 180) * Math.min(1, f.speedRatio * 2);
       rollBlend += (rollTarget - rollBlend) * (1 - Math.exp(-6 * dt));

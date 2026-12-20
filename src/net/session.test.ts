@@ -53,6 +53,7 @@ describe('Carrera en red', () => {
     const base: KartSnap = {
       x: 0, z: 0, heading: 0, vx: 0, vz: 0, steerSmooth: 0, driftSlide: 0, drifting: false,
       driftLevel: 0, boosting: false, yawRate: 0, impact: 0, offTrack: false, nitro: false, item: null, itemRoll: 0, spinTime: 0,
+      y: 0, vy: 0, branch: 0, hint: 0, airborne: false, respawnTime: 0,
     };
     const deg = Math.PI / 180;
     const a = { ...base, x: 0, heading: 350 * deg };

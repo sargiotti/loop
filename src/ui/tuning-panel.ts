@@ -22,6 +22,8 @@ const CAMERA_RANGES: Record<keyof typeof cameraConfig, [number, number, number]>
   fovBoost: [0, 20, 0.5],
   camRoll: [0, 8, 0.1],
   shake: [0, 4, 0.05],
+  heightRate: [0.5, 20, 0.5],
+  floorClearance: [0, 3, 0.1],
 };
 
 const MOTION_RANGES: Record<keyof typeof motionConfig, [number, number, number]> = {
@@ -49,6 +51,7 @@ const DRIFT_KEYS: ScalarKey[] = [
   'boostSpeed',
   'boostAccel',
 ];
+const TRACK3D_KEYS: ScalarKey[] = ['gravity', 'slopeFactor', 'bankGrip', 'airSteer', 'landBoost', 'landBoostMinAir', 'padBoost', 'respawnTime'];
 const FEEL_KEYS: ScalarKey[] = [
   'steerResponse',
   'steerRelease',
@@ -85,13 +88,21 @@ const RANGES: Record<ScalarKey, [number, number, number]> = {
   driftDrag: [0, 1, 0.01],
   boostSpeed: [0, 30, 0.5],
   boostAccel: [5, 200, 1],
+  gravity: [5, 50, 0.5],
+  slopeFactor: [0, 1, 0.01],
+  bankGrip: [0, 3, 0.05],
+  airSteer: [0, 1, 0.01],
+  landBoost: [0, 3, 1],
+  landBoostMinAir: [0, 2, 0.05],
+  padBoost: [1, 3, 1],
+  respawnTime: [0, 10, 0.25],
 };
 
 // Panel de ajuste en vivo; se muestra/oculta con la tecla `.
 export function createTuningPanel(): void {
   const gui = new GUI({ title: t('tuning') });
   for (const key of Object.keys(RANGES) as ScalarKey[]) {
-    if (DRIFT_KEYS.includes(key) || FEEL_KEYS.includes(key)) continue;
+    if (DRIFT_KEYS.includes(key) || FEEL_KEYS.includes(key) || TRACK3D_KEYS.includes(key)) continue;
     const [min, max, step] = RANGES[key];
     gui.add(kartConfig, key, min, max, step);
   }
@@ -103,6 +114,11 @@ export function createTuningPanel(): void {
   for (const i of [0, 1, 2] as const) {
     drift.add(kartConfig.driftLevels, i, 0.1, 6, 0.05).name(`driftLevel${i + 1}`);
     drift.add(kartConfig.boostTime, i, 0.1, 4, 0.05).name(`boostTime${i + 1}`);
+  }
+  const track3d = gui.addFolder(t('track3d'));
+  for (const key of TRACK3D_KEYS) {
+    const [min, max, step] = RANGES[key];
+    track3d.add(kartConfig, key, min, max, step);
   }
   const feel = gui.addFolder(t('feel'));
   for (const key of FEEL_KEYS) {

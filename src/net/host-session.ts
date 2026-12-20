@@ -11,7 +11,7 @@ import { decodeInput, encodeSnap, KINDS, SNAP_HZ } from './protocol';
 import type { SlotInfo, StartMsg, TournamentMsg } from './protocol';
 import { createTournament, finishOrderOf, finishRace, nextRace } from '../sim/tournament';
 import type { RaceMode, Tournament } from '../sim/tournament';
-import { tournamentTrackIds } from '../tracks';
+import { DEFAULT_TRACK, getTrack, tournamentTrackIds } from '../tracks';
 
 const STEPS_PER_SNAP = Math.round(1 / STEP_SECONDS / SNAP_HZ); // 3
 
@@ -20,6 +20,7 @@ export interface HostSession {
   readonly slots: SlotInfo[];
   readonly selfIndex: number;
   readonly tournament: Tournament | null; // el Anfitrión es dueño del Torneo (null en Carrera única)
+  readonly trackId: string; // Pista de la Carrera en curso
   advance(frameMs: number): void; // avanza la simulación en pasos fijos
   alpha(): number;
   begin(): void; // difunde `start` a todos
@@ -30,7 +31,7 @@ export interface HostSession {
 
 export function createHostSession(
   transport: Transport,
-  opts: { track: Track; slots: SlotInfo[]; bots?: SlotInfo[]; localInput: () => KartInput; seed?: number; mode?: RaceMode },
+  opts: { track: Track; trackId?: string; slots: SlotInfo[]; bots?: SlotInfo[]; localInput: () => KartInput; seed?: number; mode?: RaceMode },
 ): HostSession {
   // Los Bots ocupan los slots que siguen a los Jugadores; su IA corre solo acá.
   const slots = [...opts.slots, ...(opts.bots ?? []).map((b) => ({ ...b, bot: true }))];
@@ -42,7 +43,10 @@ export function createHostSession(
   const lastSeq = new Map<PeerId, number>();
   const gone = new Set<PeerId>();
   let tournament: Tournament | null = opts.mode === 'tournament' ? createTournament(slots, tournamentTrackIds) : null;
+  // Pista de la Carrera en curso: la del Torneo, o la elegida en la Sala.
+  const trackIdNow = (): string => (tournament ? tournament.tracks[tournament.raceIndex] : opts.trackId ?? DEFAULT_TRACK);
   const startMsg = (): StartMsg => ({
+    track: trackIdNow(),
     slots,
     seed,
     mode: tournament ? 'tournament' : 'single',
@@ -131,6 +135,9 @@ export function createHostSession(
     get tournament() {
       return tournament;
     },
+    get trackId() {
+      return trackIdNow();
+    },
     advance: (ms) => {
       if (!closed) loop.advance(ms);
     },
@@ -144,10 +151,11 @@ export function createHostSession(
         else if (tournament.gained) nextRace(tournament);
         else return; // la Carrera en curso todavía no cerró
       }
-      restartSim(sim, tournament?.grid);
+      const id = trackIdNow();
+      restartSim(sim, tournament?.grid, tournament ? getTrack(id) : undefined);
       steps = 0;
       epoch++;
-      transport.send(KINDS.restart, tournament ? { epoch, race: tournament.raceIndex + 1, points: tournament.points } : { epoch });
+      transport.send(KINDS.restart, tournament ? { epoch, race: tournament.raceIndex + 1, points: tournament.points, track: id } : { epoch });
     },
     onBotTakeover: (cb) => void takeoverCbs.push(cb),
     dispose() {

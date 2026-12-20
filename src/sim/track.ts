@@ -1,32 +1,120 @@
-// Pista como datos: spline Catmull-Rom cerrado muestreado a ~1 m. Puro: sin three ni DOM.
+// Pista como datos: spline Catmull-Rom muestreado a ~1 m. Puro: sin three ni DOM.
 // Convención: el lado "+" (izquierda) es el de un Kart que mira en la dirección de la tangente.
+// Formato 1: puntos [x, z], ancho fijo, plana. Formato 2: puntos [x, y, z], ancho y peralte por s,
+// ramas ("rutas") con saltos, pads de turbo, zonas de Cajas de Ítems y checkpoints.
 
+export interface WidthKey {
+  s: number;
+  w: number;
+}
+export interface BankKey {
+  s: number;
+  deg: number; // + = baja el borde izquierdo
+}
+export interface RouteData {
+  id: string;
+  kind?: string;
+  from: number; // s de la ruta principal donde se separa
+  to: number; // s donde se reúne
+  length?: number;
+  width: number | WidthKey[];
+  bank?: BankKey[];
+  botWeight?: number;
+  points: number[][]; // [x, y, z]
+  gate?: { minSpeed: number };
+  jump?: { lipD: number; landing: { from: number; to: number; w: number } };
+}
 export interface TrackData {
   name: string;
-  width: number;
-  points: number[][]; // [x, z] de cada punto de control, y = 0
+  width: number | WidthKey[];
+  points: number[][]; // [x, z] (formato 1) o [x, y, z] (formato 2)
+  format?: number;
+  length?: number;
+  bank?: BankKey[];
+  checkpoints?: { s: number; w?: number }[];
+  grid?: { firstRow: number; spacing: number; lateral: number[] };
+  itemZones?: { id: string; s: number; lateral: number[]; count: number; risky?: { lateral: number }[] }[];
+  boostPads?: { id: string; route?: string; s: number; lateral: number; len: number; w: number }[];
+  routes?: RouteData[];
 }
 
 export interface TrackSample {
   x: number;
+  y: number; // altura del eje de la Pista
   z: number;
-  tx: number; // tangente unitaria
+  tx: number; // tangente unitaria (horizontal)
   tz: number;
-  s: number; // distancia acumulada desde la largada
+  s: number; // distancia horizontal acumulada desde la largada de su rama
+  w: number; // ancho de la Pista
+  bank: number; // rad; + = baja el borde izquierdo
+  slope: number; // dy/ds del tramo hacia la muestra siguiente
+}
+
+export interface BranchZone {
+  kind: 'ramp' | 'landing';
+  s0: number; // s de la rama
+  s1: number;
+}
+
+// Una rama es la ruta principal (cerrada) o una ruta B (abierta, de `from` a `to` de la principal).
+export interface Branch {
+  id: string;
+  samples: TrackSample[];
+  length: number; // m horizontales
+  closed: boolean;
+  from: number; // rango en s de la principal que cubre (la principal: 0..length)
+  to: number;
+  holes: [number, number][]; // tramos de la rama (s de la rama) sin suelo: el foso del salto
+  zones: BranchZone[]; // tramos señalizados (rampa, zona de aterrizaje): solo para dibujar
+  botWeight: number;
+  gateSpeed: number; // m/s mínimos para el salto (0 = sin puerta)
+  safeUntil: number; // s de la rama hasta donde sirve como punto de reaparición
+}
+
+export interface BoostPad {
+  id: string;
+  branch: number;
+  x: number;
+  y: number;
+  z: number;
+  tx: number;
+  tz: number;
+  len: number;
+  w: number;
+}
+
+export interface ItemSpot {
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface Track {
-  samples: TrackSample[];
+  samples: TrackSample[]; // rama principal (= branches[0].samples)
   length: number;
-  width: number;
+  width: number; // ancho nominal
+  flat: boolean; // sin altura ni peralte (formato 1): el render no inclina los karts
+  branches: Branch[];
+  checkpoints: number[]; // s de inicio de cada sector, desde 0 (vacío: reparto uniforme)
+  pads: BoostPad[];
+  itemSpots: ItemSpot[] | null; // posiciones de las Cajas (null: por porcentaje de vuelta)
+  grid: { firstRow: number; spacing: number; lateral: [number, number]; stagger: number } | null;
 }
 
 export const WALL_MARGIN = 4; // m más allá del borde de la Pista: la pared invisible (kart y Tuerca)
 
 export interface TrackQuery {
-  index: number; // muestra más cercana
+  index: number; // muestra más cercana (de su rama)
+  branch: number; // rama a la que pertenece
   lateral: number; // distancia con signo al centro (+ = izquierda)
-  s: number; // distancia recorrida en [0, length)
+  s: number; // distancia recorrida de la ruta principal, en [0, length)
+  y: number; // altura del suelo en ese punto
+  w: number; // ancho de la Pista ahí
+  bank: number; // rad
+  slope: number; // dy/ds a lo largo
+  gx: number; // gradiente del suelo (dy/dx, dy/dz)
+  gz: number;
+  hole: boolean; // sin suelo (foso)
 }
 
 // La largada es la muestra 0, mirando en la dirección de su tangente.
@@ -35,94 +123,367 @@ export const START_INDEX = 0;
 const SAMPLE_SPACING = 1;
 const DENSE_PER_SEGMENT = 200;
 const HINT_WINDOW = 20; // muestras a cada lado del hint
+const SWITCH_MARGIN = 1; // m: una rama vecina tiene que estar así de más cerca para cambiar de rama
+const SWITCH_HEIGHT = 3; // m: diferencia de altura máxima para pasar a otra rama
+const FORK_REACH = 40; // m de la principal antes/después de una ruta donde se mira esa ruta
 
-type Vec2 = [number, number];
+type Vec3 = [number, number, number];
 
-function catmullRom(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: number): Vec2 {
+function catmullRom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: number): Vec3 {
   const t2 = t * t;
   const t3 = t2 * t;
   const f = (a: number, b: number, c: number, d: number) =>
     0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
-  return [f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])];
+  return [f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1]), f(p0[2], p1[2], p2[2], p3[2])];
 }
 
-export function buildTrack(data: TrackData): Track {
-  const pts = data.points as Vec2[];
-  const n = pts.length;
-
-  const dense: Vec2[] = [];
-  for (let k = 0; k < n; k++) {
-    const p0 = pts[(k - 1 + n) % n];
-    const p1 = pts[k];
-    const p2 = pts[(k + 1) % n];
-    const p3 = pts[(k + 2) % n];
-    for (let i = 0; i < DENSE_PER_SEGMENT; i++) {
-      dense.push(catmullRom(p0, p1, p2, p3, i / DENSE_PER_SEGMENT));
+// Interpolación lineal por tramos de una lista [{s, v}] (clamp en los extremos).
+function pwl(keys: { s: number; v: number }[], s: number): number {
+  if (keys.length === 0) return 0;
+  if (s <= keys[0].s) return keys[0].v;
+  for (let i = 1; i < keys.length; i++) {
+    if (s <= keys[i].s) {
+      const a = keys[i - 1];
+      const b = keys[i];
+      return b.s === a.s ? b.v : a.v + ((b.v - a.v) * (s - a.s)) / (b.s - a.s);
     }
   }
-  dense.push(dense[0]); // cierre
+  return keys[keys.length - 1].v;
+}
+
+function toVec3(p: number[], planar: boolean): Vec3 {
+  return planar ? [p[0], 0, p[1]] : [p[0], p[1], p[2]];
+}
+
+// Spline (cerrado o abierto) -> muestras equiespaciadas por longitud horizontal.
+function sampleSpline(ctl: Vec3[], closed: boolean): { pos: Vec3[]; length: number; ds: number } {
+  const n = ctl.length;
+  const dense: Vec3[] = [];
+  const segs = closed ? n : n - 1;
+  const at = (i: number): Vec3 => {
+    if (closed) return ctl[((i % n) + n) % n];
+    if (i < 0) return [2 * ctl[0][0] - ctl[1][0], 2 * ctl[0][1] - ctl[1][1], 2 * ctl[0][2] - ctl[1][2]];
+    if (i >= n) return [2 * ctl[n - 1][0] - ctl[n - 2][0], 2 * ctl[n - 1][1] - ctl[n - 2][1], 2 * ctl[n - 1][2] - ctl[n - 2][2]];
+    return ctl[i];
+  };
+  for (let k = 0; k < segs; k++) {
+    for (let i = 0; i < DENSE_PER_SEGMENT; i++) {
+      dense.push(catmullRom(at(k - 1), at(k), at(k + 1), at(k + 2), i / DENSE_PER_SEGMENT));
+    }
+  }
+  dense.push(closed ? dense[0] : ctl[n - 1]); // cierre / último punto
 
   const cum: number[] = [0];
   for (let i = 1; i < dense.length; i++) {
-    const [ax, az] = dense[i - 1];
-    const [bx, bz] = dense[i];
+    const [ax, , az] = dense[i - 1];
+    const [bx, , bz] = dense[i];
     cum.push(cum[i - 1] + Math.hypot(bx - ax, bz - az));
   }
   const length = cum[cum.length - 1];
 
   // Remuestreo por longitud de arco: muestras equiespaciadas.
-  const count = Math.round(length / SAMPLE_SPACING);
+  const count = Math.max(closed ? 3 : 1, Math.round(length / SAMPLE_SPACING));
   const ds = length / count;
-  const pos: Vec2[] = [];
+  const total = closed ? count : count + 1;
+  const pos: Vec3[] = [];
   let k = 0;
-  for (let j = 0; j < count; j++) {
+  for (let j = 0; j < total; j++) {
     const a = j * ds;
-    while (cum[k + 1] < a) k++;
-    const f = (a - cum[k]) / (cum[k + 1] - cum[k]);
-    const [ax, az] = dense[k];
-    const [bx, bz] = dense[k + 1];
-    pos.push([ax + (bx - ax) * f, az + (bz - az) * f]);
+    while (k < dense.length - 2 && cum[k + 1] < a) k++;
+    const span = cum[k + 1] - cum[k];
+    const f = span > 0 ? Math.min(1, (a - cum[k]) / span) : 0;
+    const [ax, ay, az] = dense[k];
+    const [bx, by, bz] = dense[k + 1];
+    pos.push([ax + (bx - ax) * f, ay + (by - ay) * f, az + (bz - az) * f]);
   }
-
-  const samples: TrackSample[] = pos.map(([x, z], j) => {
-    const [px, pz] = pos[(j - 1 + count) % count];
-    const [nx, nz] = pos[(j + 1) % count];
-    const dx = nx - px;
-    const dz = nz - pz;
-    const len = Math.hypot(dx, dz);
-    return { x, z, tx: dx / len, tz: dz / len, s: j * ds };
-  });
-
-  return { samples, length, width: data.width };
+  return { pos, length, ds };
 }
 
-// Búsqueda de la muestra más cercana. Con hint, solo mira una ventana alrededor de él.
-export function queryTrack(track: Track, x: number, z: number, hint?: number): TrackQuery {
-  const { samples } = track;
-  const n = samples.length;
+function makeSamples(
+  pos: Vec3[],
+  closed: boolean,
+  ds: number,
+  widthAt: (s: number) => number,
+  bankAt: (s: number) => number,
+): TrackSample[] {
+  const n = pos.length;
+  return pos.map(([x, y, z], j) => {
+    const p = pos[closed ? (j - 1 + n) % n : Math.max(0, j - 1)];
+    const q = pos[closed ? (j + 1) % n : Math.min(n - 1, j + 1)];
+    const dx = q[0] - p[0];
+    const dz = q[2] - p[2];
+    const len = Math.hypot(dx, dz);
+    const nx = pos[closed ? (j + 1) % n : Math.min(n - 1, j + 1)];
+    const forward = closed || j < n - 1;
+    const slope = forward ? (nx[1] - y) / ds : (y - pos[j - 1][1]) / ds;
+    const s = j * ds;
+    return { x, y, z, tx: dx / len, tz: dz / len, s, w: widthAt(s), bank: bankAt(s), slope };
+  });
+}
+
+function widthFn(w: number | WidthKey[], scale: number): (s: number) => number {
+  if (typeof w === 'number') return () => w;
+  const keys = w.map((k) => ({ s: k.s * scale, v: k.w }));
+  return (s) => pwl(keys, s);
+}
+function bankFn(b: BankKey[] | undefined, scale: number): (s: number) => number {
+  if (!b || b.length === 0) return () => 0;
+  const keys = b.map((k) => ({ s: k.s * scale, v: (k.deg * Math.PI) / 180 }));
+  return (s) => pwl(keys, s);
+}
+
+// Muestra de una rama en el s de esa rama (el más cercano).
+export function branchSampleAt(br: Branch, s: number): number {
+  const n = br.samples.length;
+  const ds = br.length / (br.closed ? n : n - 1);
+  const i = Math.round(s / ds);
+  return br.closed ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i));
+}
+
+export function buildTrack(data: TrackData): Track {
+  const planar = data.format !== 2;
+  const ctl = data.points.map((p) => toVec3(p, planar));
+  const main = sampleSpline(ctl, true);
+  // Las s del diseño son las del generador; la spline puede diferir en una fracción de metro.
+  const sc = data.length && !planar ? main.length / data.length : 1;
+  const nominal = typeof data.width === 'number' ? data.width : data.width.reduce((a, k) => a + k.w, 0) / data.width.length;
+  const mainSamples = makeSamples(main.pos, true, main.ds, widthFn(data.width, sc), bankFn(data.bank, sc));
+  const branches: Branch[] = [
+    {
+      id: 'main', samples: mainSamples, length: main.length, closed: true, from: 0, to: main.length,
+      holes: [], zones: [], botWeight: 1, gateSpeed: 0, safeUntil: Infinity,
+    },
+  ];
+  for (const r of data.routes ?? []) {
+    const sp = sampleSpline(r.points.map((p) => toVec3(p, false)), false);
+    const rs = sp.length / (r.length ?? sp.length);
+    const lip = r.jump?.lipD ?? 0;
+    branches.push({
+      id: r.id,
+      samples: makeSamples(sp.pos, false, sp.ds, widthFn(r.width, rs), bankFn(r.bank, rs)),
+      length: sp.length,
+      closed: false,
+      from: r.from * sc,
+      to: r.to * sc,
+      holes: r.jump ? [[lip * rs, r.jump.landing.from * rs]] : [],
+      zones: r.jump
+        ? [
+            { kind: 'ramp', s0: (lip - 16) * rs, s1: lip * rs },
+            { kind: 'landing', s0: r.jump.landing.from * rs, s1: r.jump.landing.to * rs },
+          ]
+        : [],
+      botWeight: r.botWeight ?? 0.3,
+      gateSpeed: r.gate?.minSpeed ?? 0,
+      safeUntil: r.jump ? lip * rs - 60 : Infinity, // reaparece con carrerilla: al principio de la ruta
+    });
+  }
+  const track: Track = {
+    samples: mainSamples,
+    length: main.length,
+    width: nominal,
+    flat: planar,
+    branches,
+    checkpoints: [],
+    pads: [],
+    itemSpots: null,
+    grid: null,
+  };
+  if (planar) return track;
+
+  track.checkpoints = (data.checkpoints ?? []).map((c) => c.s * sc).sort((a, b) => a - b);
+  if (track.checkpoints.length < 2 || track.checkpoints[0] !== 0) track.checkpoints = [];
+  if (data.grid) {
+    const l = data.grid.lateral;
+    track.grid = { firstRow: data.grid.firstRow, spacing: data.grid.spacing, lateral: [l[0], l[1]], stagger: 4 };
+  }
+  const surfaceY = (br: Branch, i: number, lateral: number): number => br.samples[i].y - lateral * Math.tan(br.samples[i].bank);
+  for (const p of data.boostPads ?? []) {
+    const bi = p.route ? branches.findIndex((b) => b.id === p.route) : 0;
+    if (bi < 0) continue;
+    const br = branches[bi];
+    const i = branchSampleAt(br, bi === 0 ? p.s * sc : p.s);
+    const sm = br.samples[i];
+    track.pads.push({
+      id: p.id, branch: bi,
+      x: sm.x + sm.tz * p.lateral, z: sm.z - sm.tx * p.lateral, y: surfaceY(br, i, p.lateral),
+      tx: sm.tx, tz: sm.tz, len: p.len, w: p.w,
+    });
+  }
+  if (data.itemZones) {
+    const spots: ItemSpot[] = [];
+    for (const z of data.itemZones) {
+      const i = branchSampleAt(branches[0], z.s * sc);
+      const sm = mainSamples[i];
+      const laterals: number[] = [];
+      for (let j = 0; j < z.count; j++) laterals.push(z.count === 1 ? (z.lateral[0] + z.lateral[1]) / 2 : z.lateral[0] + ((z.lateral[1] - z.lateral[0]) * j) / (z.count - 1));
+      for (const r of z.risky ?? []) laterals.push(r.lateral);
+      for (const l of laterals) spots.push({ x: sm.x + sm.tz * l, z: sm.z - sm.tx * l, y: surfaceY(branches[0], i, l) });
+    }
+    track.itemSpots = spots;
+  }
+  return track;
+}
+
+// s de la rama -> s de la ruta principal (las rutas B se mapean proporcionalmente entre from y to).
+export function toMainS(br: Branch, s: number): number {
+  if (br.closed) return s;
+  return br.from + (Math.max(0, Math.min(br.length, s)) / br.length) * (br.to - br.from);
+}
+
+interface Candidate {
+  i: number;
+  d2: number;
+  along: number;
+  lateral: number;
+}
+
+function scan(br: Branch, x: number, z: number, center: number | undefined, win: number): Candidate {
+  const sm = br.samples;
+  const n = sm.length;
   let best = 0;
   let bestD = Infinity;
   const consider = (i: number) => {
-    const dx = x - samples[i].x;
-    const dz = z - samples[i].z;
+    const dx = x - sm[i].x;
+    const dz = z - sm[i].z;
     const d = dx * dx + dz * dz;
     if (d < bestD) {
       bestD = d;
       best = i;
     }
   };
-
-  if (hint === undefined) {
+  if (center === undefined) {
     for (let i = 0; i < n; i++) consider(i);
   } else {
-    for (let o = -HINT_WINDOW; o <= HINT_WINDOW; o++) consider((((hint + o) % n) + n) % n);
+    for (let o = -win; o <= win; o++) {
+      const i = br.closed ? (((center + o) % n) + n) % n : center + o;
+      if (i >= 0 && i < n) consider(i);
+    }
   }
+  const m = sm[best];
+  const dx = x - m.x;
+  const dz = z - m.z;
+  const along = dx * m.tx + dz * m.tz;
+  const lateral = dx * m.tz - dz * m.tx; // proyección sobre la normal izquierda (tz, -tx)
+  // Pasado el extremo de una rama abierta no hay suelo de esa rama.
+  const d2 = !br.closed && ((best === 0 && along < -1) || (best === n - 1 && along > 1)) ? Infinity : bestD;
+  return { i: best, d2, along, lateral };
+}
 
-  const sm = samples[best];
-  const dx = x - sm.x;
-  const dz = z - sm.z;
-  const along = dx * sm.tx + dz * sm.tz;
-  const lateral = dx * sm.tz - dz * sm.tx; // proyección sobre la normal izquierda (tz, -tx)
-  const s = (((sm.s + along) % track.length) + track.length) % track.length;
-  return { index: best, lateral, s };
+// Búsqueda de la muestra más cercana. Con hint (índice de muestra en la rama `branch`), solo mira una
+// ventana alrededor de él, y cambia de rama únicamente si otra queda claramente más cerca (bifurcaciones).
+// `y` (altura actual del que consulta, opcional): una rama vecina solo gana si su suelo queda a menos de 3 m de esa altura.
+export function queryTrack(track: Track, x: number, z: number, hint?: number, branch = 0, y?: number): TrackQuery {
+  const bs = track.branches;
+  let bi = 0;
+  let c: Candidate;
+  if (bs.length === 1) {
+    c = scan(bs[0], x, z, hint, HINT_WINDOW);
+  } else if (hint === undefined) {
+    c = scan(bs[0], x, z, undefined, 0);
+    for (let b = 1; b < bs.length; b++) {
+      const o = scan(bs[b], x, z, undefined, 0);
+      if (o.d2 < c.d2) {
+        c = o;
+        bi = b;
+      }
+    }
+  } else {
+    bi = Math.min(branch, bs.length - 1);
+    c = scan(bs[bi], x, z, hint, HINT_WINDOW);
+    const cur = bs[bi];
+    const sMain = toMainS(cur, cur.samples[Math.min(hint, cur.samples.length - 1)].s);
+    let bestD = c.d2 === Infinity ? Infinity : Math.sqrt(c.d2) - SWITCH_MARGIN;
+    for (let b = 0; b < bs.length; b++) {
+      if (b === bi) continue;
+      const br = bs[b];
+      let center: number;
+      if (br.closed) {
+        if (br.length <= 0) continue;
+        center = Math.round((sMain / br.length) * br.samples.length);
+      } else {
+        if (cur.closed === false || sMain < br.from - FORK_REACH || sMain > br.to + FORK_REACH) continue;
+        const f = Math.max(0, Math.min(1, (sMain - br.from) / (br.to - br.from)));
+        center = Math.round(f * (br.samples.length - 1));
+      }
+      const o = scan(br, x, z, center, HINT_WINDOW);
+      let d = o.d2 === Infinity ? Infinity : Math.sqrt(o.d2);
+      if (y !== undefined && d < Infinity && Math.abs(br.samples[o.i].y - y) >= SWITCH_HEIGHT) d = Infinity;
+      if (d < bestD || (c.d2 === Infinity && d < Infinity && bestD === Infinity)) {
+        bestD = d;
+        c = o;
+        bi = b;
+      }
+    }
+  }
+  const br = bs[bi];
+  const sm = br.samples[c.i];
+  const n = br.samples.length;
+  const sBranch = sm.s + c.along;
+  const s = br.closed ? ((sBranch % track.length) + track.length) % track.length : toMainS(br, sBranch);
+
+  // Altura, ancho y peralte: interpolación con la muestra vecina hacia la que está el punto.
+  const ds = br.length / (br.closed ? n : n - 1);
+  const dir = c.along >= 0 ? 1 : -1;
+  let j = c.i + dir;
+  if (br.closed) j = ((j % n) + n) % n;
+  else j = Math.max(0, Math.min(n - 1, j));
+  const nb = br.samples[j];
+  const t = Math.min(1, Math.abs(c.along) / ds);
+  const lerp = (a: number, b: number): number => a + (b - a) * t;
+  const yc = j === c.i ? sm.y + c.along * sm.slope : lerp(sm.y, nb.y);
+  const w = lerp(sm.w, nb.w);
+  const bank = lerp(sm.bank, nb.bank);
+  const slope = dir > 0 ? sm.slope : nb.slope;
+  const tb = Math.tan(bank);
+  const hole = br.holes.some(([a, b]) => sBranch > a && sBranch < b);
+  return {
+    index: c.i, branch: bi, lateral: c.lateral, s,
+    y: yc - c.lateral * tb, w, bank, slope,
+    gx: slope * sm.tx - tb * sm.tz,
+    gz: slope * sm.tz + tb * sm.tx,
+    hole,
+  };
+}
+
+// Muestra a `dist` m por delante de (rama, índice): sigue la rama y, al terminar una ruta B, la principal.
+// Con `take` (id de una ruta), desde la principal entra a esa ruta en su bifurcación.
+export function sampleAhead(track: Track, branch: number, index: number, dist: number, take?: number, leave = false): TrackSample {
+  const bs = track.branches;
+  let br = bs[branch] ?? bs[0];
+  if (leave && !br.closed) {
+    // Abandona la ruta B: apunta a la principal, al s equivalente más `dist`.
+    const main = bs[0];
+    return main.samples[branchSampleAt(main, toMainS(br, br.samples[Math.min(index, br.samples.length - 1)].s) + dist)];
+  }
+  let i = index;
+  let left = dist;
+  if (br.closed && take !== undefined && take > 0) {
+    const r = bs[take];
+    const sNow = br.samples[i].s;
+    const toFork = r.from - sNow;
+    if (toFork >= 0 && toFork < track.length / 2) {
+      if (left <= toFork) return br.samples[branchSampleAt(br, sNow + left)];
+      br = r;
+      i = 0;
+      left -= toFork;
+    }
+  }
+  const ds = br.length / (br.closed ? br.samples.length : br.samples.length - 1);
+  const n = br.samples.length;
+  if (br.closed) return br.samples[(((i + Math.round(left / ds)) % n) + n) % n];
+  const k = i + Math.round(left / ds);
+  if (k <= n - 1) return br.samples[Math.max(0, k)];
+  const main = bs[0];
+  const rest = (k - (n - 1)) * ds;
+  return main.samples[branchSampleAt(main, br.to + rest)];
+}
+
+// Pose del suelo bajo un kart: ángulos para dibujarlo apoyado en la Pista.
+export function surfaceTilt(track: Track, x: number, z: number, heading: number, hint: number, branch: number): { pitch: number; roll: number } {
+  const q = queryTrack(track, x, z, hint, branch);
+  const fx = Math.sin(heading);
+  const fz = Math.cos(heading);
+  const along = q.gx * fx + q.gz * fz;
+  const right = q.gx * -fz + q.gz * fx;
+  return { pitch: Math.atan(along), roll: Math.atan(right) };
 }

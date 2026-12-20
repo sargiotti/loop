@@ -3,7 +3,8 @@
 import type { KartInput, KartState } from '../sim/kart';
 import type { Race, RacePhase } from '../sim/race';
 import type { SimState } from '../sim/loop';
-import { BOX_COUNT, ITEM_KINDS, itemConfig, MAX_OBJECTS } from '../sim/items';
+import { ITEM_KINDS, itemConfig, MAX_BOXES, MAX_OBJECTS } from '../sim/items';
+import { DEFAULT_TRACK, isTrackId } from '../tracks';
 import type { ItemKind, ItemObject } from '../sim/items';
 import type { RaceMode } from '../sim/tournament';
 import { tournamentConfig } from '../sim/tournament';
@@ -42,6 +43,7 @@ export interface StartMsg {
   race: number; // Carrera del Torneo, 1-based (1 en Carrera única)
   total: number; // Carreras del Torneo (1 en Carrera única)
   points: number[]; // tabla: Puntos por slot (vacía en Carrera única)
+  track: string; // id de la Pista de esta Carrera
 }
 
 // Estado del Torneo que ve el Invitado (el Anfitrión es el dueño).
@@ -101,6 +103,12 @@ export interface KartSnap {
   item: ItemKind | null;
   itemRoll: number; // s de ruleta restantes
   spinTime: number; // s de Trompo restantes
+  y: number; // altura (Pistas 3D)
+  vy: number;
+  branch: number; // rama de la Pista (0 = principal)
+  hint: number; // índice de muestra en esa rama
+  airborne: boolean;
+  respawnTime: number; // s de penalización restantes
 }
 export interface RacerSnap {
   lap: number;
@@ -118,7 +126,7 @@ export interface Snap {
   karts: KartSnap[];
   racers: RacerSnap[];
   boxes: number; // máscara de bits: bit i = caja i activa
-  objects: ItemObject[]; // Tuercas y manchas, máx. MAX_OBJECTS: [kind, x, z, heading, owner, life, speed, id]
+  objects: ItemObject[]; // Tuercas y manchas, máx. MAX_OBJECTS: [kind, x, z, heading, owner, life, speed, id, y]
 }
 
 const r3 = (n: number): number => Math.round(n * 1000) / 1000;
@@ -152,6 +160,7 @@ function kartToArr(k: KartState): number[] {
     r3(k.x), r3(k.z), r3(k.heading), r3(k.vx), r3(k.vz), r3(k.steerSmooth), r3(k.driftSlide),
     b(k.drifting), k.driftLevel, b(k.boostTimeLeft > 0), r3(k.yawRate), r3(k.impact), b(k.offTrack),
     b(k.boostExtra > 0), 0, 0, r3(k.spinTime),
+    r3(k.y), r3(k.vy), k.branch, k.trackHint, b(k.airborne), r3(k.respawnTime),
   ];
 }
 
@@ -171,12 +180,28 @@ export function encodeSnap(sim: SimState, t: number, epoch = 0): unknown {
     }),
     racers: race.racers.map((r) => [r.lap, r3(r.progress), b(r.finished), r3(r.finishTime), r.lapTimes.map(r3)]),
     boxes: sim.boxes.reduce((m, bx, i) => (bx.cooldown <= 0 ? m | (1 << i) : m), 0),
-    objects: sim.objects.slice(0, MAX_OBJECTS).map((o) => [itemCode(o.kind), r3(o.x), r3(o.z), r3(o.heading), o.owner, r3(o.life), r3(o.speed), o.id]),
+    objects: sim.objects.slice(0, MAX_OBJECTS).map((o) => [itemCode(o.kind), r3(o.x), r3(o.z), r3(o.heading), o.owner, r3(o.life), r3(o.speed), o.id, r3(o.y ?? 0)]),
   };
 }
 
 const isNums = (a: unknown, n: number): a is number[] =>
   Array.isArray(a) && a.length >= n && a.every((v) => typeof v === 'number' && Number.isFinite(v));
+
+const MAX_BRANCH = 7;
+const MAX_HINT = 4000;
+const clampNum = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+// Campos 3D del kart (opcionales: un snap viejo no los trae). Todo se acota: nunca confiar en el formato.
+function decodeVertical(k: number[]): Pick<KartSnap, 'y' | 'vy' | 'branch' | 'hint' | 'airborne' | 'respawnTime'> {
+  if (k.length < 23) return { y: 0, vy: 0, branch: 0, hint: 0, airborne: false, respawnTime: 0 };
+  return {
+    y: clampNum(k[17], -200, 200),
+    vy: clampNum(k[18], -200, 200),
+    branch: Number.isSafeInteger(k[19]) ? clampNum(k[19], 0, MAX_BRANCH) : 0,
+    hint: Number.isSafeInteger(k[20]) ? clampNum(k[20], 0, MAX_HINT) : 0,
+    airborne: !!k[21],
+    respawnTime: clampNum(k[22], 0, 30),
+  };
+}
 
 export function decodeSnap(data: unknown): Snap | null {
   const d = data as Record<string, unknown> | null;
@@ -186,7 +211,7 @@ export function decodeSnap(data: unknown): Snap | null {
   if (typeof t !== 'number' || typeof countdownLeft !== 'number' || typeof raceTime !== 'number') return null;
   if (typeof phase !== 'number' || !PHASES[phase]) return null;
   if (!Array.isArray(karts) || !Array.isArray(racers) || karts.length !== racers.length) return null;
-  if (typeof boxes !== 'number' || !Number.isSafeInteger(boxes) || boxes < 0 || boxes >= 2 ** BOX_COUNT) return null;
+  if (typeof boxes !== 'number' || !Number.isSafeInteger(boxes) || boxes < 0 || boxes >= 2 ** MAX_BOXES) return null;
   if (!Array.isArray(objects) || objects.length > MAX_OBJECTS) return null;
   const outKarts: KartSnap[] = [];
   for (const k of karts) {
@@ -195,6 +220,7 @@ export function decodeSnap(data: unknown): Snap | null {
       x: k[0], z: k[1], heading: k[2], vx: k[3], vz: k[4], steerSmooth: k[5], driftSlide: k[6],
       drifting: !!k[7], driftLevel: k[8], boosting: !!k[9], yawRate: k[10], impact: k[11], offTrack: !!k[12],
       nitro: !!k[13], item: k[14] ? ITEM_KINDS[k[14] - 1] : null, itemRoll: k[15], spinTime: Math.max(0, Math.min(itemConfig.spinTime * 2, k[16])),
+      ...decodeVertical(k),
     });
   }
   const outRacers: RacerSnap[] = [];
@@ -208,7 +234,7 @@ export function decodeSnap(data: unknown): Snap | null {
     const kind = ITEM_KINDS[o[0] - 1];
     const speed = Math.max(0, Math.min(200, o[6]));
     if (kind === 'oil' && speed !== 0) continue; // las manchas no se mueven
-    outObjects.push({ kind, x: o[1], z: o[2], heading: o[3], owner: o[4], life: o[5], speed, bounces: 0, id: o[7] });
+    outObjects.push({ kind, x: o[1], z: o[2], heading: o[3], owner: o[4], life: o[5], speed, bounces: 0, id: o[7], y: o.length > 8 ? clampNum(o[8], -200, 200) : 0 });
   }
   return { epoch, t, phase: PHASES[phase], countdownLeft, raceTime, karts: outKarts, racers: outRacers, boxes, objects: outObjects };
 }
@@ -229,10 +255,11 @@ export function decodeStart(data: unknown): StartMsg | null {
   }
   const raw = d as { mode?: unknown; race?: unknown; points?: unknown };
   const seed = typeof d.seed === 'number' ? d.seed : 0;
-  if (raw.mode !== 'tournament') return { slots, seed, mode: 'single', race: 1, total: 1, points: [] };
+  const track = isTrackId(d.track) ? d.track : DEFAULT_TRACK;
+  if (raw.mode !== 'tournament') return { slots, seed, mode: 'single', race: 1, total: 1, points: [], track };
   const total = (raw as { total?: unknown }).total;
   if (!isRace(raw.race) || !isRace(total) || raw.race > total || !isPoints(raw.points, slots.length)) return null;
-  return { slots, seed, mode: 'tournament', race: raw.race, total, points: raw.points };
+  return { slots, seed, mode: 'tournament', race: raw.race, total, points: raw.points, track };
 }
 
 // Race a partir de un Snap (para el HUD del Invitado). Los campos que el HUD no usa quedan en su valor inicial.

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { queryTrack } from '../sim/track';
 import type { Track } from '../sim/track';
 import { createTrackMesh } from './track';
 import { createKartModel, KART_ACCENTS, setKartPose } from './kart-model';
@@ -31,18 +32,38 @@ export interface KartFrame {
   spinAngle: number; // rad visuales del Trompo (se suman al rumbo de render)
   spinHop: number; // m de salto visual del Trompo
   spinning: boolean;
+  // Pistas 3D.
+  y: number; // altura del kart
+  pitch: number; // rad: inclinación del suelo a lo largo (+ = morro arriba)
+  roll: number; // rad: inclinación lateral del suelo (+ = lado derecho arriba)
+  airborne: boolean;
+  branch: number; // rama de la Pista (para la cámara)
+  hint: number;
+  respawning: boolean; // en la penalización de reaparición: parpadea
 }
 
 export interface RenderScene {
   // `frames[i]` = kart i, armado desde fuera (sim local o snapshots); `focus` = kart que sigue la cámara.
   render(frames: KartFrame[], focus: number, dtSeconds: number, boxes?: boolean[], objects?: ItemObject[]): void;
+  // Cambia de Pista (Torneo con varias Pistas): reemplaza la malla de la carretera y las Cajas.
+  setTrack(id: string, track: Track): void;
 }
 
 const KART_Y = 0.06; // tope del asfalto de la Pista de Sculta
 const HOP_HEIGHT = 0.25; // m, salto visual al entrar al Derrape
 const HOP_TIME = 0.22; // s
 
-export function createScene(parent: HTMLElement, track: Track): RenderScene {
+function disposeTree(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.geometry.dispose();
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mat.dispose();
+  });
+}
+
+export function createScene(parent: HTMLElement, trackId: string, initialTrack: Track): RenderScene {
+  let track = initialTrack;
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -57,7 +78,14 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
     1, // near alto: con 0.1 la profundidad no alcanza a 400 m y el asfalto parpadea
     5000,
   );
-  const chase = createChaseCamera(camera);
+  let focusFrame: KartFrame | null = null;
+  // Carretera bajo la cámara, sobre la rama del kart que se sigue (no confunde los pisos de un puente).
+  const floorAt = (x: number, z: number): number => {
+    if (!focusFrame || track.flat) return -Infinity;
+    const q = queryTrack(track, x, z, focusFrame.hint, focusFrame.branch);
+    return q.hole || Math.abs(q.lateral) > q.w / 2 + 4 ? -Infinity : q.y;
+  };
+  const chase = createChaseCamera(camera, floorAt);
   const ink = createInkPass(renderer, scene, camera);
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
@@ -66,7 +94,23 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
   scene.add(sun);
 
   const itemsFx = createItemsRender(scene, track);
-  void createTrackMesh().then((mesh) => scene.add(mesh));
+  let trackMesh: THREE.Group | null = null;
+  let trackToken = 0;
+  const loadTrack = (id: string): void => {
+    const token = ++trackToken;
+    if (trackMesh) {
+      scene.remove(trackMesh);
+      if (trackMesh.userData.procedural) disposeTree(trackMesh); // el GLB cacheado no se libera
+    }
+    trackMesh = null;
+    scene.background = new THREE.Color(id === 'test-loop' ? 0x87ceeb : 0x4a5560);
+    void createTrackMesh(id, track).then((mesh) => {
+      if (token !== trackToken) return; // se cambió de Pista mientras cargaba
+      trackMesh = mesh;
+      scene.add(mesh);
+    });
+  };
+  loadTrack(trackId);
   // Un slot por kart. root: posición y rumbo; tilt: roll/pitch/rebote (peso visual); dentro va el modelo.
   interface KartSlot {
     root: THREE.Group;
@@ -76,6 +120,8 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
     fx: ReturnType<typeof createDriftFx> | null;
     wasDrifting: boolean;
     hopT: number; // >= HOP_TIME: sin salto
+    pitch: number; // inclinación del suelo suavizada
+    roll: number;
   }
   const slots: KartSlot[] = [];
   function addSlot(i: number): void {
@@ -83,7 +129,7 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
     const tilt = new THREE.Group();
     root.add(tilt);
     scene.add(root);
-    const slot: KartSlot = { root, tilt, motion: createKartMotion(), model: null, fx: null, wasDrifting: false, hopT: HOP_TIME };
+    const slot: KartSlot = { root, tilt, motion: createKartMotion(), model: null, fx: null, wasDrifting: false, hopT: HOP_TIME, pitch: 0, roll: 0 };
     slots.push(slot);
     void createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length] }).then((k) => {
       slot.model = k;
@@ -98,14 +144,21 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
     camera.updateProjectionMatrix();
   });
 
+  let clock = 0;
   return {
+    setTrack(id: string, t: Track): void {
+      track = t;
+      itemsFx.setTrack(t);
+      loadTrack(id);
+    },
     render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = [], objects: ItemObject[] = []): void {
+      clock += dtSeconds;
       itemsFx.update(boxes, dtSeconds);
       itemsFx.updateObjects(objects, dtSeconds, frames);
       while (slots.length < frames.length) addSlot(slots.length);
       slots.forEach((slot, i) => {
         const f = frames[i];
-        slot.root.visible = !!f;
+        slot.root.visible = !!f && !(f.respawning && Math.floor(clock * 8) % 2 === 0);
         if (!f) return;
         if (f.drifting && !slot.wasDrifting) slot.hopT = 0;
         slot.wasDrifting = f.drifting;
@@ -113,15 +166,20 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
         const hop = slot.hopT < HOP_TIME ? HOP_HEIGHT * Math.sin((Math.PI * slot.hopT) / HOP_TIME) : 0;
         if (!slot.model) return;
         const m = slot.motion.update(f, dtSeconds);
-        slot.root.position.set(f.x, KART_Y + hop + f.spinHop, f.z);
+        // La inclinación del suelo se suaviza (rápido al pisar, más lento en el aire).
+        const k = 1 - Math.exp(-(f.airborne ? 5 : 14) * dtSeconds);
+        slot.pitch += (f.pitch - slot.pitch) * k;
+        slot.roll += (f.roll - slot.roll) * k;
+        slot.root.position.set(f.x, KART_Y + f.y + hop + f.spinHop, f.z);
         slot.root.rotation.y = f.heading + f.driftSlide + f.spinAngle + Math.PI; // el modelo mira a -Z
-        slot.tilt.rotation.set(m.pitch, 0, m.roll);
+        slot.tilt.rotation.set(m.pitch + slot.pitch, 0, m.roll + slot.roll);
         slot.tilt.position.y = m.bounce;
         setKartPose(slot.model, { steer: -f.steer, wheelSpin: f.wheelSpin });
         slot.root.updateMatrixWorld(true);
         slot.fx?.update(f.drifting, f.driftLevel, f.boosting, dtSeconds, f.nitro);
       });
       const fo = frames[focus];
+      focusFrame = fo ?? null;
       if (fo) chase.update(fo, dtSeconds);
       ink.render();
     },

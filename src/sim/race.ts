@@ -53,15 +53,20 @@ export function createRace(count: number): Race {
 
 // Posición de un Corredor en la parrilla: filas de a 2, detrás de la línea.
 // Con un solo Corredor va centrado. `back` en m antes de la línea, `lateral` + = izquierda.
-export function gridSlot(index: number, count: number): { back: number; lateral: number } {
+export function gridSlot(index: number, count: number, track?: Track): { back: number; lateral: number } {
   const row = Math.floor(index / 2);
+  const g = track?.grid;
+  if (g) {
+    // Pista con parrilla propia: filas de 2, la segunda posición de cada fila un poco más atrás.
+    return { back: g.firstRow + row * g.spacing + (index % 2) * g.stagger, lateral: count === 1 ? 0 : g.lateral[index % 2] };
+  }
   const back = raceConfig.gridBack + row * raceConfig.gridRowGap;
   const lateral = count === 1 ? 0 : (index % 2 === 0 ? -1 : 1) * raceConfig.gridSide;
   return { back, lateral };
 }
 
 // Pose en la Pista de una posición de parrilla (sobre la muestra más cercana, con desplazamiento exacto).
-export function gridPose(track: Track, back: number, lateral: number): { x: number; z: number; heading: number; trackHint: number } {
+export function gridPose(track: Track, back: number, lateral: number): { x: number; y: number; z: number; heading: number; trackHint: number } {
   const target = track.length - back;
   let best = 0;
   for (let i = 1; i < track.samples.length; i++) {
@@ -72,6 +77,7 @@ export function gridPose(track: Track, back: number, lateral: number): { x: numb
   return {
     x: sm.x + d * sm.tx + lateral * sm.tz, // izquierda = (tz, -tx)
     z: sm.z + d * sm.tz - lateral * sm.tx,
+    y: sm.y,
     heading: Math.atan2(sm.tx, sm.tz),
     trackHint: best,
   };
@@ -93,7 +99,8 @@ export function isRaceOver(race: Race): boolean {
 // Avanza un Corredor con su nueva posición `s` (en m, [0, length)) y el tiempo de Carrera `raceTime`.
 // La Pista se parte en `checkpoints` sectores; cada entrada hacia adelante al sector siguiente
 // pasa un checkpoint. Saltar un sector no cuenta, y retroceder no cuenta ni resta.
-export function advanceRacer(r: Racer, s: number, raceTime: number, length: number): void {
+// `starts` (opcional): s de inicio de cada sector, desde 0; sin él, `raceConfig.checkpoints` sectores iguales.
+export function advanceRacer(r: Racer, s: number, raceTime: number, length: number, starts: number[] = []): void {
   const prevS = r.prevS;
   r.prevS = s;
   if (r.finished) return;
@@ -103,9 +110,14 @@ export function advanceRacer(r: Racer, s: number, raceTime: number, length: numb
   if (d > length / 2) d -= length;
   if (d < -length / 2) d += length;
 
-  const cps = raceConfig.checkpoints;
+  const cps = starts.length > 0 ? starts.length : raceConfig.checkpoints;
   const sector = length / cps;
-  const sectorOf = (x: number) => Math.min(cps - 1, Math.floor(x / sector));
+  const sectorOf = (x: number): number => {
+    if (starts.length === 0) return Math.min(cps - 1, Math.floor(x / sector));
+    let k = 0;
+    while (k + 1 < cps && x >= starts[k + 1]) k++;
+    return k;
+  };
   const from = sectorOf(prevS);
   const to = sectorOf(s);
 
@@ -147,5 +159,5 @@ export function computePositions(racers: Racer[]): Racer[] {
 }
 
 export function stepRace(race: Race, s: number[], raceTime: number, track: Track): void {
-  race.racers.forEach((r, i) => advanceRacer(r, s[i], raceTime, track.length));
+  race.racers.forEach((r, i) => advanceRacer(r, s[i], raceTime, track.length, track.checkpoints));
 }

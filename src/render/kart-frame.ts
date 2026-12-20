@@ -2,11 +2,13 @@ import { forwardSpeed } from '../sim/kart';
 import type { KartState } from '../sim/kart';
 import { kartConfig } from '../sim/kartConfig';
 import { itemConfig } from '../sim/items';
+import { surfaceTilt } from '../sim/track';
+import type { Track } from '../sim/track';
 import type { KartFrame } from './scene';
 
 // KartFrame interpolado entre el estado anterior y el actual (a = 0..1). Lo arma quien tenga los
 // estados: la sim local o, en red, los snapshots de un Invitado.
-export function buildKartFrame(kart: KartState, prev: KartState, a: number, wheelSpin: number): KartFrame {
+export function buildKartFrame(kart: KartState, prev: KartState, a: number, wheelSpin: number, track?: Track): KartFrame {
   let dh = kart.heading - prev.heading;
   dh = Math.atan2(Math.sin(dh), Math.cos(dh));
   const vf = forwardSpeed(kart);
@@ -16,7 +18,26 @@ export function buildKartFrame(kart: KartState, prev: KartState, a: number, whee
   const sp = 1 - spinFrac;
   const spinAngle = kart.spinTime > 0 ? 4 * Math.PI * (sp * sp * (3 - 2 * sp)) : 0;
   const spinHop = kart.spinTime > 0 ? 0.4 * Math.sin(Math.PI * sp) : 0;
+  // Inclinación del suelo (Pistas 3D): en el aire, el morro sigue la trayectoria.
+  let pitch = 0;
+  let roll = 0;
+  if (track && track.branches.length > 0) {
+    if (kart.airborne) {
+      pitch = Math.atan2(kart.vy, Math.max(1, Math.hypot(kart.vx, kart.vz)));
+    } else if (!track.flat) {
+      const tilt = surfaceTilt(track, kart.x, kart.z, kart.heading, kart.trackHint, kart.branch);
+      pitch = tilt.pitch;
+      roll = tilt.roll;
+    }
+  }
   return {
+    y: lerp(prev.y, kart.y),
+    pitch,
+    roll,
+    airborne: kart.airborne,
+    branch: kart.branch,
+    hint: kart.trackHint,
+    respawning: kart.respawnTime > 0,
     x: lerp(prev.x, kart.x),
     z: lerp(prev.z, kart.z),
     heading: prev.heading + dh * a,

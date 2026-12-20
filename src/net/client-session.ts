@@ -1,8 +1,9 @@
 // Sesión del Invitado o Espectador (sin DOM): manda sus controles al Anfitrión y dibuja lo que este
 // difunde, interpolando con retraso. No simula. ADR 0002.
-import { BOX_COUNT } from '../sim/items';
+import { MAX_BOXES } from '../sim/items';
 import type { ItemObject } from '../sim/items';
 import { createRace } from '../sim/race';
+import { DEFAULT_TRACK, isTrackId } from '../tracks';
 import type { Race } from '../sim/race';
 import type { KartInput, KartState } from '../sim/kart';
 import type { PeerId, Transport } from './transport';
@@ -33,6 +34,12 @@ export function interpolateKart(a: KartSnap, b: KartSnap, u: number): KartSnap {
     driftSlide: lerp(a.driftSlide, b.driftSlide, u),
     yawRate: lerp(a.yawRate, b.yawRate, u),
     impact: lerp(a.impact, b.impact, u),
+    y: lerp(a.y, b.y, u),
+    vy: lerp(a.vy, b.vy, u),
+    branch: b.branch,
+    hint: b.hint,
+    airborne: b.airborne,
+    respawnTime: b.respawnTime,
     drifting: b.drifting,
     driftLevel: b.driftLevel,
     boosting: b.boosting,
@@ -47,7 +54,7 @@ export function interpolateKart(a: KartSnap, b: KartSnap, u: number): KartSnap {
 // Extrapola desde el último snap con su velocidad (como mucho `ms`, ver MAX_EXTRAPOLATE_MS).
 export function extrapolateKart(k: KartSnap, ms: number): KartSnap {
   const s = ms / 1000;
-  return { ...k, x: k.x + k.vx * s, z: k.z + k.vz * s, heading: k.heading + k.yawRate * s };
+  return { ...k, x: k.x + k.vx * s, z: k.z + k.vz * s, y: k.airborne ? k.y + k.vy * s : k.y, heading: k.heading + k.yawRate * s };
 }
 
 export interface ClientView {
@@ -62,10 +69,12 @@ export interface ClientView {
 // KartState mínimo para `buildKartFrame`.
 export function kartStateFromSnap(k: KartSnap, accelLong: number): KartState {
   return {
-    x: k.x, z: k.z, heading: k.heading, vx: k.vx, vz: k.vz, trackHint: 0,
+    x: k.x, z: k.z, heading: k.heading, vx: k.vx, vz: k.vz, trackHint: k.hint,
     drifting: k.drifting, driftDir: 0, driftCharge: 0, driftLevel: k.driftLevel, driftSlide: k.driftSlide,
     driftLocked: false, boostTimeLeft: k.boosting ? 1 : 0, boostExtra: k.nitro ? 1 : 0, yawRate: k.yawRate, steerSmooth: k.steerSmooth,
     impact: k.impact, accelLong, offTrack: k.offTrack, spinTime: k.spinTime, spinImmune: 0,
+    y: k.y, vy: k.vy, airborne: k.airborne, airTime: 0, branch: k.branch, groundY: k.y, safeBranch: 0, safeIndex: 0,
+    respawnTime: k.respawnTime, respawnSpeed: 0,
   };
 }
 
@@ -74,6 +83,7 @@ export interface ClientSession {
   readonly selfIndex: number; // -1 = Espectador
   readonly pingMs: number | null;
   readonly snapCount: number;
+  readonly trackId: string; // Pista de la Carrera en curso (cambia en un Torneo con varias Pistas)
   tournament(): TournamentView | null; // null en Carrera única
   onBotTakeover(cb: (slot: number) => void): void; // un Jugador se fue y un Bot tomó su kart (ya está en `slots`)
   sendInput(input: KartInput): void; // llamar cada paso de simulación; solo envía si cambia o pasan 100 ms
@@ -97,6 +107,7 @@ export function createClientSession(
   let lastSentAt = -Infinity;
   let pingMs: number | null = null;
   let closed = false;
+  let trackId = opts.start?.track ?? DEFAULT_TRACK;
   const race = createRace(opts.slots.length);
   let tview: TournamentView | null =
     opts.start?.mode === 'tournament'
@@ -130,6 +141,8 @@ export function createClientSession(
     const e = (data as { epoch?: unknown } | null)?.epoch;
     if (typeof e !== 'number' || !Number.isSafeInteger(e)) return;
     if (epoch !== null && e < epoch) return;
+    const tid = (data as { track?: unknown } | null)?.track;
+    if (isTrackId(tid)) trackId = tid;
     if (tview) {
       const rd = data as { race?: unknown; points?: unknown };
       if (typeof rd.race !== 'number' || !Number.isSafeInteger(rd.race) || rd.race < 1 || rd.race > tview.total || !isPoints(rd.points, opts.slots.length)) return;
@@ -193,7 +206,7 @@ export function createClientSession(
     const objects = a.objects.map((o) =>
       o.kind === 'bolt' ? { ...o, x: o.x + Math.sin(o.heading) * o.speed * dtS, z: o.z + Math.cos(o.heading) * o.speed * dtS } : o,
     );
-    const boxes = Array.from({ length: BOX_COUNT }, (_, j) => (a.boxes & (1 << j)) !== 0);
+    const boxes = Array.from({ length: MAX_BOXES }, (_, j) => (a.boxes & (1 << j)) !== 0);
     return { karts, accelLong: accel, race: hud, raceTime, boxes, objects };
   };
 
@@ -205,6 +218,9 @@ export function createClientSession(
     },
     get snapCount() {
       return snaps.length;
+    },
+    get trackId() {
+      return trackId;
     },
     tournament: () => tview,
     onBotTakeover: (cb) => void takeoverCbs.push(cb),

@@ -22,13 +22,13 @@ export interface ItemConfig {
 }
 export const defaultItemConfig: Readonly<ItemConfig> = {
   nitroTime: 2,
-  nitroSpeed: 14,
+  nitroSpeed: 9.8, // era 14
   boxCooldown: 3,
   rollTime: 1,
   spinTime: 1.2,
   spinImmune: 0.8,
   spinDrag: 3,
-  nutSpeed: 45,
+  nutSpeed: 31.5, // era 45
   oilLife: 20,
   weightsFirst: { nitro: 0.1, bolt: 0.3, oil: 0.6 },
   weightsLast: { nitro: 0.5, bolt: 0.4, oil: 0.1 },
@@ -38,6 +38,7 @@ export const itemConfig: ItemConfig = { ...defaultItemConfig };
 export const NUT_SPAWN = 2; // m delante del kart
 export const NUT_HIT_RADIUS = 1.0; // m
 export const NUT_MAX_BOUNCES = 5;
+export const NUT_HEIGHT = 0.5; // m sobre el suelo
 export const NUT_LIFE = 8; // s
 export const OIL_BEHIND = 2.5; // m detrás del kart
 export const OIL_RADIUS = 1.4; // m
@@ -48,10 +49,14 @@ export const MAX_OBJECTS = MAX_OILS + MAX_NUTS;
 export const BOX_ROWS = [0.25, 0.55, 0.85]; // fracción del largo de la Pista
 export const BOXES_PER_ROW = 4;
 export const BOX_COUNT = BOX_ROWS.length * BOXES_PER_ROW;
+export const KART_LEVEL_GAP = 2; // m de diferencia de altura a partir de la que no hay contacto (puentes)
 export const BOX_RADIUS = 1.2; // m de contacto
+export const MAX_BOXES = 30; // tope de Cajas por Pista (cabe en la máscara de bits del snap)
+const BOX_LEVEL_TOL = 3; // m de diferencia de altura a la que todavía se toma la Caja
 
 export interface ItemBox {
   x: number;
+  y: number;
   z: number;
   cooldown: number; // s hasta volver a estar activa (0 = activa)
 }
@@ -67,6 +72,9 @@ export interface ItemObject {
   speed: number; // m/s de la Tuerca (0 en el Aceite)
   bounces: number; // rebotes de la Tuerca hasta ahora
   id: number; // incremental por Carrera (determinista): identifica el objeto en el render
+  y?: number; // altura del suelo donde está (por defecto 0)
+  branch?: number; // rama de la Pista y muestra: hint para consultar el suelo
+  index?: number;
 }
 
 // Estado de Ítem de un Corredor.
@@ -82,6 +90,7 @@ export function createKartItem(): KartItem {
 }
 
 export function createBoxes(track: Track): ItemBox[] {
+  if (track.itemSpots) return track.itemSpots.slice(0, MAX_BOXES).map((p) => ({ x: p.x, y: p.y, z: p.z, cooldown: 0 }));
   const boxes: ItemBox[] = [];
   const n = track.samples.length;
   const spacing = track.width / BOXES_PER_ROW;
@@ -89,7 +98,7 @@ export function createBoxes(track: Track): ItemBox[] {
     const sm = track.samples[Math.round(frac * n) % n];
     for (let j = 0; j < BOXES_PER_ROW; j++) {
       const lateral = (j - (BOXES_PER_ROW - 1) / 2) * spacing; // + = izquierda (normal = (tz, -tx))
-      boxes.push({ x: sm.x + sm.tz * lateral, z: sm.z - sm.tx * lateral, cooldown: 0 });
+      boxes.push({ x: sm.x + sm.tz * lateral, y: sm.y, z: sm.z - sm.tx * lateral, cooldown: 0 });
     }
   }
   return boxes;
@@ -152,13 +161,13 @@ export function useItem(kart: KartState, ki: KartItem, owner: number, objects: I
     const vf = Math.max(0, kart.vx * fx + kart.vz * fz);
     objects.push({
       kind: 'bolt', x: kart.x + fx * NUT_SPAWN, z: kart.z + fz * NUT_SPAWN, heading: kart.heading,
-      owner, life: NUT_LIFE, speed: itemConfig.nutSpeed + vf, bounces: 0, id: ids.n++,
+      owner, life: NUT_LIFE, speed: itemConfig.nutSpeed + vf, bounces: 0, id: ids.n++, y: kart.y + NUT_HEIGHT, branch: kart.branch, index: kart.trackHint,
     });
   } else if (ki.item === 'oil') {
     capKind(objects, 'oil', MAX_OILS);
     objects.push({
       kind: 'oil', x: kart.x - fx * OIL_BEHIND, z: kart.z - fz * OIL_BEHIND, heading: kart.heading,
-      owner, life: itemConfig.oilLife, speed: 0, bounces: 0, id: ids.n++,
+      owner, life: itemConfig.oilLife, speed: 0, bounces: 0, id: ids.n++, y: kart.y, branch: kart.branch, index: kart.trackHint,
     });
   }
   ki.item = null;
@@ -175,7 +184,6 @@ function distToSegment(px: number, pz: number, ax: number, az: number, bx: numbe
 
 // Un paso de las Tuercas y las manchas: vuelo, rebote en la pared, golpes y vencimiento.
 function stepObjects(karts: KartState[], objects: ItemObject[], track: Track, dt: number): void {
-  const limit = track.width / 2 + WALL_MARGIN;
   for (let n = objects.length - 1; n >= 0; n--) {
     const o = objects[n];
     o.life -= dt;
@@ -185,9 +193,13 @@ function stepObjects(karts: KartState[], objects: ItemObject[], track: Track, dt
       const oz = o.z;
       o.x += Math.sin(o.heading) * o.speed * dt;
       o.z += Math.cos(o.heading) * o.speed * dt;
-      const q = queryTrack(track, o.x, o.z);
+      const q = o.index === undefined ? queryTrack(track, o.x, o.z) : queryTrack(track, o.x, o.z, o.index, o.branch ?? 0, o.y);
+      o.branch = q.branch;
+      o.index = q.index;
+      o.y = q.y + NUT_HEIGHT; // la Tuerca va siempre a la misma altura sobre la Pista
+      const limit = q.w / 2 + WALL_MARGIN;
       if (Math.abs(q.lateral) > limit) {
-        const sm = track.samples[q.index];
+        const sm = track.branches[q.branch].samples[q.index];
         const nx = sm.tz; // normal izquierda
         const nz = -sm.tx;
         const sign = q.lateral > 0 ? 1 : -1;
@@ -207,7 +219,7 @@ function stepObjects(karts: KartState[], objects: ItemObject[], track: Track, dt
         for (let i = 0; i < karts.length; i++) {
           const k = karts[i];
           if (i === o.owner && o.bounces === 0) continue;
-          if (k.spinTime > 0 || k.spinImmune > 0) continue;
+          if (k.spinTime > 0 || k.spinImmune > 0 || Math.abs(k.y - (o.y ?? 0)) > KART_LEVEL_GAP) continue;
           if (distToSegment(k.x, k.z, ox, oz, o.x, o.z) < NUT_HIT_RADIUS) {
             applySpin(k);
             gone = true;
@@ -217,7 +229,7 @@ function stepObjects(karts: KartState[], objects: ItemObject[], track: Track, dt
       }
     } else if (!gone && o.kind === 'oil') {
       for (const k of karts) {
-        if (Math.hypot(k.x - o.x, k.z - o.z) < OIL_RADIUS && applySpin(k)) {
+        if (Math.hypot(k.x - o.x, k.z - o.z) < OIL_RADIUS && Math.abs(k.y - (o.y ?? 0)) <= KART_LEVEL_GAP && applySpin(k)) {
           gone = true;
           break;
         }
@@ -257,7 +269,7 @@ export function stepItems(
     if (pressed && ki.item !== null && ki.roll === 0) useItem(kart, ki, i, objects, ids);
     if (!free[i]) return;
     for (const b of boxes) {
-      if (b.cooldown > 0 || Math.hypot(kart.x - b.x, kart.z - b.z) > BOX_RADIUS) continue;
+      if (b.cooldown > 0 || Math.hypot(kart.x - b.x, kart.z - b.z) > BOX_RADIUS || Math.abs(kart.y - b.y) > BOX_LEVEL_TOL) continue;
       b.cooldown = itemConfig.boxCooldown;
       if (ki.item === null && ki.roll === 0) {
         ki.pending = drawItem(rng, positions[i], karts.length);

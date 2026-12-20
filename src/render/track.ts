@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { loadModel } from './models';
+import { createRoadMesh } from './track-mesh';
+import type { Track } from '../sim/track';
 
 // Malla visual de la Pista (A-04): public/models/test-loop.glb, generado por
 // art/models/build-track.mjs desde src/tracks/test-loop.json (mismas muestras que la simulación).
-export async function createTrackMesh(): Promise<THREE.Group> {
+// Las Pistas 3D (formato 2, `track.branches` con altura) se arman en código desde las muestras de la sim.
+export async function createTrackMesh(id: string, track: Track): Promise<THREE.Group> {
+  if (id !== 'test-loop') return createRoadMesh(track);
   const group = await loadModel('test-loop.glb');
   group.traverse((o) => {
     const mesh = o as THREE.Mesh;
