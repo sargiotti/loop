@@ -7,7 +7,10 @@ import type { KartInput } from '../sim/kart';
 import type { Track } from '../sim/track';
 import type { PeerId, Transport } from './transport';
 import { decodeInput, encodeSnap, KINDS, SNAP_HZ } from './protocol';
-import type { SlotInfo, StartMsg } from './protocol';
+import type { SlotInfo, StartMsg, TournamentMsg } from './protocol';
+import { createTournament, finishOrderOf, finishRace, nextRace } from '../sim/tournament';
+import type { RaceMode, Tournament } from '../sim/tournament';
+import { tournamentTrackIds } from '../tracks';
 
 const STEPS_PER_SNAP = Math.round(1 / STEP_SECONDS / SNAP_HZ); // 3
 
@@ -15,16 +18,17 @@ export interface HostSession {
   readonly sim: SimState;
   readonly slots: SlotInfo[];
   readonly selfIndex: number;
+  readonly tournament: Tournament | null; // el Anfitrión es dueño del Torneo (null en Carrera única)
   advance(frameMs: number): void; // avanza la simulación en pasos fijos
   alpha(): number;
   begin(): void; // difunde `start` a todos
-  restart(): void; // Carrera nueva (solo Anfitrión): difunde `restart`
+  restart(): void; // Carrera nueva (solo Anfitrión): difunde `restart`. En Torneo: la siguiente Carrera, o Torneo nuevo si terminó
   dispose(): void;
 }
 
 export function createHostSession(
   transport: Transport,
-  opts: { track: Track; slots: SlotInfo[]; bots?: SlotInfo[]; localInput: () => KartInput; seed?: number },
+  opts: { track: Track; slots: SlotInfo[]; bots?: SlotInfo[]; localInput: () => KartInput; seed?: number; mode?: RaceMode },
 ): HostSession {
   // Los Bots ocupan los slots que siguen a los Jugadores; su IA corre solo acá.
   const slots = [...opts.slots, ...(opts.bots ?? []).map((b) => ({ ...b, bot: true }))];
@@ -35,7 +39,23 @@ export function createHostSession(
   const indexOf = new Map<PeerId, number>(slots.flatMap((s, i): [PeerId, number][] => (s.bot ? [] : [[s.id, i]])));
   const lastSeq = new Map<PeerId, number>();
   const gone = new Set<PeerId>();
-  const startMsg: StartMsg = { slots, seed };
+  let tournament: Tournament | null = opts.mode === 'tournament' ? createTournament(slots, tournamentTrackIds) : null;
+  const startMsg = (): StartMsg => ({
+    slots,
+    seed,
+    mode: tournament ? 'tournament' : 'single',
+    race: tournament ? tournament.raceIndex + 1 : 1,
+    total: tournament ? tournament.tracks.length : 1,
+    points: tournament ? tournament.points : [],
+  });
+  const tournamentMsg = (t: Tournament): TournamentMsg => ({
+    race: t.raceIndex + 1,
+    total: t.tracks.length,
+    points: t.points,
+    gained: t.gained ?? t.points.map(() => 0),
+    lastOrder: t.lastOrder,
+    done: t.done,
+  });
   const itemLatch: boolean[] = slots.map(() => false); // un `item` que llegó y todavía no pasó por un paso
   let epoch = 0; // sube en cada restart
   let steps = 0; // pasos desde la parrilla
@@ -59,7 +79,10 @@ export function createHostSession(
     gone.delete(id);
     lastSeq.delete(id);
     // Solo a Espectadores que llegan con la Carrera en marcha (los Jugadores ya recibieron `start`).
-    if (!closed && !indexOf.has(id)) transport.send(KINDS.start, startMsg, id);
+    if (!closed && !indexOf.has(id)) {
+      transport.send(KINDS.start, startMsg(), id);
+      if (tournament?.gained) transport.send(KINDS.tournament, tournamentMsg(tournament), id);
+    }
   });
   transport.onPeerLeave((id) => {
     const i = indexOf.get(id);
@@ -78,6 +101,10 @@ export function createHostSession(
       itemLatch[i] = false;
     });
     stepSim(sim, dt);
+    if (tournament && !tournament.gained && sim.race.phase === 'finished') {
+      finishRace(tournament, finishOrderOf(sim.race));
+      transport.send(KINDS.tournament, tournamentMsg(tournament));
+    }
     sim.inputs.forEach((inp, i) => {
       if (inp.item !== real[i]) sim.inputs[i] = { ...inp, item: real[i] };
     });
@@ -91,18 +118,26 @@ export function createHostSession(
     sim,
     slots,
     selfIndex,
+    get tournament() {
+      return tournament;
+    },
     advance: (ms) => {
       if (!closed) loop.advance(ms);
     },
     alpha: () => loop.alpha(),
     begin() {
-      transport.send(KINDS.start, startMsg);
+      transport.send(KINDS.start, startMsg());
     },
     restart() {
-      restartSim(sim);
+      if (tournament) {
+        if (tournament.done) tournament = createTournament(slots, tournamentTrackIds);
+        else if (tournament.gained) nextRace(tournament);
+        else return; // la Carrera en curso todavía no cerró
+      }
+      restartSim(sim, tournament?.grid);
       steps = 0;
       epoch++;
-      transport.send(KINDS.restart, { epoch });
+      transport.send(KINDS.restart, tournament ? { epoch, race: tournament.raceIndex + 1, points: tournament.points } : { epoch });
     },
     dispose() {
       closed = true;

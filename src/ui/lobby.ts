@@ -12,6 +12,7 @@ import {
 } from '../net/room';
 import type { Room } from '../net/room';
 import type { Transport } from '../net/transport';
+import type { RaceMode } from '../sim/tournament';
 import { decodeStart, KINDS } from '../net/protocol';
 import type { StartMsg } from '../net/protocol';
 
@@ -24,11 +25,11 @@ export interface BotChoice {
 }
 
 export interface LobbyHandlers {
-  onPractice(bots: BotChoice): void;
+  onPractice(bots: BotChoice, mode: RaceMode): void;
   // La Carrera arranca. Anfitrión: `start` = null (la sesión lo arma del roster y lo difunde).
   // Invitado o Espectador: `start` es el mensaje del Anfitrión.
   // Anfitrión: `bots` = los que eligió en la Sala (los Invitados no lo usan).
-  onStartRace(info: { room: Room; transport: Transport; start: StartMsg | null; bots: BotChoice }): void;
+  onStartRace(info: { room: Room; transport: Transport; start: StartMsg | null; bots: BotChoice; mode: RaceMode }): void;
   // Hay que cerrar la Carrera (el Anfitrión volvió a la Sala o se fue): la Sala reaparece sola.
   onLeaveRace(): void;
 }
@@ -80,6 +81,17 @@ function botPicker(choice: BotChoice, max: number): HTMLElement {
   return row;
 }
 
+// Selector de modo (Carrera única / Torneo); escribe en `choice.mode`.
+function modePicker(choice: { mode: RaceMode }): HTMLElement {
+  const row = el('div', 'display:flex;align-items:center;gap:10px;');
+  const sel = el('select', 'padding:6px 8px;font:16px system-ui;border-radius:6px;border:2px solid #444;background:#222;color:#fff;');
+  sel.append(new Option(t('modeSingle'), 'single'), new Option(t('modeTournament'), 'tournament'));
+  sel.value = choice.mode;
+  sel.onchange = () => (choice.mode = sel.value as RaceMode);
+  row.append(el('span', 'opacity:0.7;', t('mode')), sel);
+  return row;
+}
+
 export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
   const screen = el('div', css.screen);
   root.appendChild(screen);
@@ -89,6 +101,8 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
   let timeoutId = 0;
   const bots: BotChoice = { count: 3, difficulty: 'normal' }; // práctica
   const roomBots: BotChoice = { count: 0, difficulty: 'normal' }; // Sala (Anfitrión)
+  const practiceMode = { mode: 'single' as RaceMode };
+  const roomMode = { mode: 'single' as RaceMode };
 
   let inGame = false;
   const clear = (): void => {
@@ -148,7 +162,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
     const enter = (msg: StartMsg): void => {
       inGame = true;
       screen.style.display = 'none';
-      handlers.onStartRace({ room: r, transport: tr, start: msg, bots: roomBots });
+      handlers.onStartRace({ room: r, transport: tr, start: msg, bots: roomBots, mode: msg.mode });
     };
     tr.on(KINDS.start, (data, from) => {
       const msg = decodeStart(data);
@@ -195,7 +209,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
       inGame = true;
       r.startRace();
       screen.style.display = 'none';
-      handlers.onStartRace({ room: r, transport: tr, start: null, bots: roomBots });
+      handlers.onStartRace({ room: r, transport: tr, start: null, bots: roomBots, mode: roomMode.mode });
     };
   };
   let startHook: () => void = () => {};
@@ -235,6 +249,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
     if (r.isHost) {
       const racers = st.players.filter((p) => p.slot >= 0).length;
       screen.append(botPicker(roomBots, Math.min(MAX_BOTS, 8 - racers)));
+      screen.append(modePicker(roomMode));
       const go = el('button', css.button, t('startRace'));
       go.onclick = () => startHook();
       screen.append(go);
@@ -268,9 +283,9 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
     practice.onclick = () => {
       readName(name);
       screen.remove();
-      handlers.onPractice({ ...bots });
+      handlers.onPractice({ ...bots }, practiceMode.mode);
     };
-    screen.append(create, practice, botPicker(bots, MAX_BOTS));
+    screen.append(create, practice, botPicker(bots, MAX_BOTS), modePicker(practiceMode));
   };
 
   renderStart();

@@ -5,6 +5,8 @@ import type { Race, RacePhase } from '../sim/race';
 import type { SimState } from '../sim/loop';
 import { BOX_COUNT, ITEM_KINDS, itemConfig, MAX_OBJECTS } from '../sim/items';
 import type { ItemKind, ItemObject } from '../sim/items';
+import type { RaceMode } from '../sim/tournament';
+import { tournamentConfig } from '../sim/tournament';
 
 export const SNAP_HZ = 20;
 export const KINDS = {
@@ -12,6 +14,7 @@ export const KINDS = {
   start: 'start',
   snap: 'snap',
   restart: 'restart',
+  tournament: 'tournament',
   ping: 'ping',
   pong: 'pong',
 } as const;
@@ -34,6 +37,49 @@ export interface SlotInfo {
 export interface StartMsg {
   slots: SlotInfo[];
   seed: number;
+  mode: RaceMode;
+  race: number; // Carrera del Torneo, 1-based (1 en Carrera única)
+  total: number; // Carreras del Torneo (1 en Carrera única)
+  points: number[]; // tabla: Puntos por slot (vacía en Carrera única)
+}
+
+// Estado del Torneo que ve el Invitado (el Anfitrión es el dueño).
+export interface TournamentView {
+  race: number; // 1-based
+  total: number; // Carreras del Torneo
+  points: number[]; // total por slot
+  gained: number[] | null; // Puntos de la Carrera recién cerrada (null: en curso)
+  lastOrder: number[]; // slots en orden de llegada de la Carrera recién cerrada
+  done: boolean;
+}
+// Mensaje `tournament`: tabla tras cada Carrera.
+export interface TournamentMsg {
+  race: number;
+  total: number;
+  points: number[];
+  gained: number[];
+  lastOrder: number[];
+  done: boolean;
+}
+
+const MAX_RACES = 16;
+const MAX_POINTS = 1000;
+export const isPoints = (a: unknown, n?: number): a is number[] =>
+  Array.isArray(a) && a.length <= 8 && (n === undefined || a.length === n) &&
+  a.every((v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_POINTS);
+export const isPermutation = (a: unknown, n: number): a is number[] =>
+  Array.isArray(a) && a.length === n && new Set(a).size === n && a.every((v) => Number.isSafeInteger(v) && v >= 0 && v < n);
+const isRace = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 && v <= MAX_RACES;
+
+export function decodeTournament(data: unknown, slotCount?: number): TournamentMsg | null {
+  const d = data as Partial<Record<keyof TournamentMsg, unknown>> | null;
+  if (!d || typeof d !== 'object') return null;
+  if (!isRace(d.race) || !isRace(d.total) || d.race > d.total || typeof d.done !== 'boolean') return null;
+  if (!isPoints(d.points, slotCount) || !isPoints(d.gained, d.points.length) || d.points.length < 1) return null;
+  if (!isPermutation(d.lastOrder, d.points.length)) return null;
+  const maxGain = Math.max(...tournamentConfig.points);
+  if (d.gained.some((g) => g > maxGain)) return null;
+  return { race: d.race, total: d.total, points: d.points, gained: d.gained, lastOrder: d.lastOrder, done: d.done };
 }
 
 export interface KartSnap {
@@ -174,7 +220,12 @@ export function decodeStart(data: unknown): StartMsg | null {
     if (!s || typeof s.id !== 'string' || typeof s.name !== 'string') return null;
     slots.push(s.bot === true ? { id: s.id, name: s.name.slice(0, 16), bot: true } : { id: s.id, name: s.name.slice(0, 16) });
   }
-  return { slots, seed: typeof d.seed === 'number' ? d.seed : 0 };
+  const raw = d as { mode?: unknown; race?: unknown; points?: unknown };
+  const seed = typeof d.seed === 'number' ? d.seed : 0;
+  if (raw.mode !== 'tournament') return { slots, seed, mode: 'single', race: 1, total: 1, points: [] };
+  const total = (raw as { total?: unknown }).total;
+  if (!isRace(raw.race) || !isRace(total) || raw.race > total || !isPoints(raw.points, slots.length)) return null;
+  return { slots, seed, mode: 'tournament', race: raw.race, total, points: raw.points };
 }
 
 // Race a partir de un Snap (para el HUD del Invitado). Los campos que el HUD no usa quedan en su valor inicial.

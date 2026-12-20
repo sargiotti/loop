@@ -1,8 +1,10 @@
-import testLoop from './tracks/test-loop.json';
+import { getTrack, tournamentTrackIds } from './tracks';
 import { createFixedStepLoop, createSimState, restartSim, stepSim } from './sim/loop';
 import type { SimState } from './sim/loop';
 import type { ItemKind, ItemObject } from './sim/items';
-import { buildTrack } from './sim/track';
+import { createTournament, finishOrderOf, finishRace, nextRace } from './sim/tournament';
+import type { RaceMode, Tournament } from './sim/tournament';
+import type { TournamentView } from './net/protocol';
 import { computePositions } from './sim/race';
 import { createScene } from './render/scene';
 import type { KartFrame } from './render/scene';
@@ -18,7 +20,10 @@ import type { BotChoice, LobbyHandlers } from './ui/lobby';
 import { createHostSession } from './net/host-session';
 import { createClientSession, kartStateFromSnap } from './net/client-session';
 
-const track = buildTrack(testLoop);
+const track = getTrack(tournamentTrackIds[0]); // una sola Pista por ahora: la escena no cambia de Pista entre Carreras
+
+const tourView = (t: Tournament | null): TournamentView | null =>
+  t ? { race: t.raceIndex + 1, total: t.tracks.length, points: t.points, gained: t.gained, lastOrder: t.lastOrder, done: t.done } : null;
 const WHEEL_RADIUS = 0.2; // rueda trasera, m
 
 // Lo que el motor necesita de cada modo (práctica, Anfitrión, Invitado/Espectador).
@@ -114,7 +119,7 @@ function createEngine() {
 }
 
 // Práctica: un solo navegador, sin red. `?karts=N` agrega karts quietos; `bots` agrega Bots que corren.
-function startPractice(bots?: BotChoice): void {
+function startPractice(bots?: BotChoice, mode: RaceMode = 'single'): void {
   const e = (engine ??= createEngine());
   const n = Number(new URLSearchParams(location.search).get('karts'));
   const botCount = bots ? Math.max(0, Math.min(7, bots.count)) : 0;
@@ -122,18 +127,25 @@ function startPractice(bots?: BotChoice): void {
   if (bots) botConfig.difficulty = bots.difficulty;
   const state = createSimState(track, count, 1, Array.from({ length: count }, (_, i) => i > 0 && i <= botCount && !!bots));
   const names = Array.from({ length: count }, (_, i) => (bots && i > 0 ? botLabel(botName(i - 1)) : `P${i + 1}`));
+  let tour: Tournament | null = mode === 'tournament' ? createTournament(names, tournamentTrackIds) : null;
   const restart = (): void => {
-    if (state.race.phase === 'finished') restartSim(state);
+    if (state.race.phase !== 'finished') return;
+    if (tour) {
+      if (tour.done) tour = createTournament(names, tournamentTrackIds);
+      else if (tour.gained) nextRace(tour);
+    }
+    restartSim(state, tour?.grid);
   };
-  e.hud.configure({ onRestart: restart });
+  e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: tour ? () => location.reload() : undefined });
   const loop = createFixedStepLoop((dt) => {
     state.inputs[0] = e.keyboard.read();
     stepSim(state, dt);
+    if (tour && !tour.gained && state.race.phase === 'finished') finishRace(tour, finishOrderOf(state.race));
   });
   e.run({
     advance: (ms) => loop.advance(ms),
     frames: () => simFrames(state, loop.alpha()),
-    hud: () => ({ race: state.race, raceTime: state.raceTime, names, focus: 0, item: itemView(state, 0), spinTime: state.karts[0].spinTime }),
+    hud: () => ({ race: state.race, raceTime: state.raceTime, names, focus: 0, tournament: tourView(tour), item: itemView(state, 0), spinTime: state.karts[0].spinTime }),
     focus: () => 0,
     boxes: () => boxesOf(state),
     objects: () => state.objects,
@@ -143,7 +155,7 @@ function startPractice(bots?: BotChoice): void {
   });
 }
 
-const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bots }) => {
+const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bots, mode }) => {
   const e = (engine ??= createEngine());
   if (room.isHost) {
     const players = [...(room.state?.players ?? [])]
@@ -152,13 +164,13 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
       .map((p) => ({ id: p.id, name: p.name }));
     const botSlots = Array.from({ length: Math.max(0, Math.min(bots.count, 8 - players.length)) }, (_, i) => ({ id: `bot:${i}`, name: botName(i) }));
     botConfig.difficulty = bots.difficulty;
-    const session = createHostSession(transport, { track, slots: players, bots: botSlots, localInput: () => e.keyboard.read() });
+    const session = createHostSession(transport, { track, slots: players, bots: botSlots, localInput: () => e.keyboard.read(), mode });
     const names = [...players.map((p) => p.name), ...botSlots.map((b) => botLabel(b.name))];
     const restart = (): void => {
       if (session.sim.race.phase === 'finished') session.restart();
     };
     const back = (): void => room.endRace();
-    e.hud.configure({ onRestart: restart, onBack: back });
+    e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: back });
     session.begin();
     e.run({
       advance: (ms) => session.advance(ms),
@@ -167,6 +179,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
         race: session.sim.race,
         raceTime: session.sim.raceTime,
         names,
+        tournament: tourView(session.tournament),
         focus: session.selfIndex,
         item: itemView(session.sim, session.selfIndex),
         spinTime: session.sim.karts[session.selfIndex]?.spinTime ?? 0,
@@ -182,7 +195,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
   }
   // Invitado o Espectador
   const hostId = room.state?.hostId ?? '';
-  const session = createClientSession(transport, { hostId, slots: start?.slots ?? [] });
+  const session = createClientSession(transport, { hostId, slots: start?.slots ?? [], start: start ?? undefined });
   const names = session.slots.map((s) => (s.bot ? botLabel(s.name) : s.name));
   e.hud.configure({ waitingHost: true });
   const inputLoop = createFixedStepLoop(() => session.sendInput(e.keyboard.read()));
@@ -205,7 +218,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     hud: () => {
       const v = session.view()!;
       const f = focus();
-      return { race: v.race, raceTime: v.raceTime, names, focus: f, item: { item: v.karts[f].item, roll: v.karts[f].itemRoll }, spinTime: v.karts[f].spinTime };
+      return { race: v.race, raceTime: v.raceTime, names, tournament: session.tournament(), focus: f, item: { item: v.karts[f].item, roll: v.karts[f].itemRoll }, spinTime: v.karts[f].spinTime };
     },
     focus,
     boxes: () => session.view()?.boxes ?? [],

@@ -2,6 +2,8 @@
 import { t } from './strings';
 import { computePositions, raceConfig } from '../sim/race';
 import type { Race } from '../sim/race';
+import { standingOrder } from '../sim/tournament';
+import type { TournamentView } from '../net/protocol';
 import { ITEM_KINDS } from '../sim/items';
 import type { ItemKind } from '../sim/items';
 
@@ -22,11 +24,13 @@ export interface HudView {
   names: string[]; // nombre de cada Corredor (mismo índice que race.racers)
   focus: number; // índice del Corredor de este jugador
   item?: { item: ItemKind | null; roll: number }; // Ítem del Corredor (ranura arriba al centro)
+  tournament?: TournamentView | null; // Torneo en curso (null/ausente: Carrera única)
   spinTime?: number; // s de Trompo restantes del Corredor (> 0: aviso rojo)
 }
 
 export interface HudActions {
   onRestart?: () => void; // sin esto, el botón de Volver a correr no aparece
+  onNextRace?: () => void; // Torneo: pasar a la Carrera siguiente
   onBack?: () => void; // Volver a la sala (Anfitrión)
   waitingHost?: boolean; // Invitado: mensaje en lugar de botones
 }
@@ -48,6 +52,7 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
     'top:12px;left:50%;transform:translateX(-50%);width:120px;height:44px;line-height:44px;text-align:center;' +
       'border:3px solid #fff;border-radius:8px;background:rgba(0,0,0,0.45);font-size:20px;',
   );
+  const raceLabel = el('top:calc(30% + 130px);left:0;right:0;text-align:center;font-size:32px;');
   const spinMsg = el('top:36%;left:0;right:0;text-align:center;font-size:56px;color:#ff3b30;display:none;');
   spinMsg.textContent = t('spunOut');
   const callout = el('top:64px;left:0;right:0;text-align:center;font-size:28px;');
@@ -64,22 +69,38 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
   let resultsShown = false;
   let rollClock = 0;
 
-  function buildResults(race: Race, names: string[], focus: number): void {
+  function buildResults(race: Race, names: string[], focus: number, tour?: TournamentView | null): void {
     const racer = race.racers[focus];
-    const order = computePositions(race.racers);
-    const pos = order.indexOf(racer) + 1;
+    const order = tour?.gained ? tour.lastOrder.map((i) => race.racers[i]) : computePositions(race.racers);
+    const pos = tour?.gained ? tour.lastOrder.indexOf(focus) + 1 : order.indexOf(racer) + 1;
     const best = Math.min(...racer.lapTimes);
     const panel = document.createElement('div');
     panel.style.cssText =
       'background:#111;border:2px solid #fff;border-radius:8px;padding:24px 32px;min-width:320px;pointer-events:auto;white-space:pre;';
+    const final = !!tour?.done;
     const lines: string[] = [
-      `${t('results')}`,
+      tour ? `${final ? t('finalStandings') : t('results')} · ${t('race')} ${tour.race}/${tour.total}` : `${t('results')}`,
       '',
-      `${t('finalPosition')}: ${pos}/${race.racers.length}`,
+      `${tour ? t('racePosition') : t('finalPosition')}: ${pos}/${race.racers.length}`,
       `${t('totalTime')}: ${racer.finished ? formatTime(racer.finishTime) : t('dnf')}`,
-      '',
     ];
+    if (tour?.gained) lines.push(`${t('points')}: +${tour.gained[focus]} (${tour.points[focus]} ${t('pts')})`);
+    lines.push('');
     lines.forEach((text) => panel.appendChild(lineEl(text)));
+    if (tour?.gained) {
+      const table = standingOrder(tour.points, tour.lastOrder);
+      panel.appendChild(lineEl(t('standings'), '#aaa'));
+      const medal = ['#ffd400', '#c0c0c0', '#cd7f32'];
+      table.forEach((idx, i) => {
+        const podium = final && i < 3;
+        const text = `${i + 1}. ${(names[idx] ?? `P${idx + 1}`).padEnd(16)} ${String(tour.points[idx]).padStart(3)} ${t('pts')}  (+${tour.gained![idx]})`;
+        const d = lineEl(text, podium ? medal[i] : idx === focus ? '#ffd400' : '#fff');
+        if (podium) d.style.fontWeight = 'bold';
+        if (podium) d.style.fontSize = `${24 - i * 2}px`;
+        panel.appendChild(d);
+      });
+      panel.appendChild(lineEl(''));
+    }
     order.forEach((r, i) => {
       const idx = race.racers.indexOf(r);
       const time = r.finished ? formatTime(r.finishTime) : t('dnf');
@@ -103,8 +124,14 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
       panel.appendChild(lineEl(''));
       panel.appendChild(lineEl(t('waitingHostResults'), '#aaa'));
     }
-    if (actions.onRestart) addButton(`${t('again')} (R)`, actions.onRestart);
-    if (actions.onBack) addButton(t('backToRoom'), actions.onBack);
+    if (tour) {
+      if (!final && actions.onNextRace) addButton(`${t('nextRace')} (R)`, actions.onNextRace);
+      if (final && actions.onRestart) addButton(`${t('playAgain')} (R)`, actions.onRestart);
+      if (final && actions.onBack) addButton(t('back'), actions.onBack);
+    } else {
+      if (actions.onRestart) addButton(`${t('again')} (R)`, actions.onRestart);
+      if (actions.onBack) addButton(t('backToRoom'), actions.onBack);
+    }
     results.replaceChildren(panel);
   }
 
@@ -156,6 +183,8 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
         `${t('bestLap')} ${bestLap}`;
       topRight.textContent = `${t('position')} ${pos}/${race.racers.length}`;
 
+      const tour = view.tournament;
+      raceLabel.textContent = tour && race.phase === 'countdown' ? `${t('race')} ${tour.race}/${tour.total}` : '';
       if (race.phase === 'countdown') {
         countdown.textContent = String(Math.ceil(race.countdownLeft));
       } else if (race.phase === 'racing' && raceTime < GO_SECONDS) {
@@ -165,8 +194,9 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
       }
 
       if (race.phase === 'finished') {
-        if (!resultsShown) {
-          buildResults(race, names, focus);
+        // En Torneo, el panel espera a que llegue la tabla (el mensaje `tournament`).
+        if (!resultsShown && (!tour || tour.gained)) {
+          buildResults(race, names, focus, tour);
           results.style.display = 'flex';
           resultsShown = true;
           calloutLeft = 0;

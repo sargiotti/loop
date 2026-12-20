@@ -32,13 +32,13 @@ export interface SimState {
 }
 
 // `count` karts en la parrilla, con la Carrera lista para la cuenta regresiva.
-// `bots[i]` = true: el Corredor i lo maneja la IA (stepSim le pone el input).
-export function createSimState(track: Track, count = 1, seed = 1, bots: boolean[] = []): SimState {
+// `bots[i]` = true: el Corredor i lo maneja la IA (stepSim le pone el input). `grid[i]` = lugar de parrilla.
+export function createSimState(track: Track, count = 1, seed = 1, bots: boolean[] = [], grid: number[] = []): SimState {
   const karts: KartState[] = [];
   const race = createRace(count);
   const s: number[] = [];
   for (let i = 0; i < count; i++) {
-    const { back, lateral } = gridSlot(i, count);
+    const { back, lateral } = gridSlot(grid[i] ?? i, count);
     const pose = gridPose(track, back, lateral);
     const kart: KartState = { ...createKart(track), x: pose.x, z: pose.z, heading: pose.heading, trackHint: pose.trackHint };
     karts.push(kart);
@@ -63,8 +63,9 @@ export function createSimState(track: Track, count = 1, seed = 1, bots: boolean[
 }
 
 // Carrera nueva desde la parrilla, con la misma cantidad de karts (sin recargar).
-export function restartSim(state: SimState): void {
-  Object.assign(state, createSimState(state.track, state.karts.length, state.seed, state.bots.map((b) => !!b)));
+// `grid[i]` = lugar de parrilla del Corredor i (por defecto, su índice).
+export function restartSim(state: SimState, grid?: number[]): void {
+  Object.assign(state, createSimState(state.track, state.karts.length, state.seed, state.bots.map((b) => !!b), grid));
 }
 
 // Choques entre karts: círculos iguales; se separan a mitad y rebota la componente normal.

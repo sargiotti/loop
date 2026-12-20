@@ -6,8 +6,8 @@ import { createRace } from '../sim/race';
 import type { Race } from '../sim/race';
 import type { KartInput, KartState } from '../sim/kart';
 import type { PeerId, Transport } from './transport';
-import { decodeSnap, encodeInput, KINDS, raceFromSnap } from './protocol';
-import type { KartSnap, SlotInfo, Snap } from './protocol';
+import { isPoints, decodeSnap, decodeTournament, encodeInput, KINDS, raceFromSnap } from './protocol';
+import type { KartSnap, SlotInfo, Snap, StartMsg, TournamentView } from './protocol';
 
 export const INTERP_DELAY_MS = 100;
 export const MAX_EXTRAPOLATE_MS = 150;
@@ -74,6 +74,7 @@ export interface ClientSession {
   readonly selfIndex: number; // -1 = Espectador
   readonly pingMs: number | null;
   readonly snapCount: number;
+  tournament(): TournamentView | null; // null en Carrera única
   sendInput(input: KartInput): void; // llamar cada paso de simulación; solo envía si cambia o pasan 100 ms
   view(): ClientView | null; // según el reloj estimado del Anfitrión
   viewAt(hostTime: number): ClientView | null;
@@ -82,7 +83,7 @@ export interface ClientSession {
 
 export function createClientSession(
   transport: Transport,
-  opts: { hostId: PeerId; slots: SlotInfo[]; now?: () => number },
+  opts: { hostId: PeerId; slots: SlotInfo[]; start?: StartMsg; now?: () => number },
 ): ClientSession {
   const now = opts.now ?? ((): number => performance.now());
   const selfIndex = opts.slots.findIndex((s) => s.id === transport.selfId);
@@ -96,6 +97,10 @@ export function createClientSession(
   let pingMs: number | null = null;
   let closed = false;
   const race = createRace(opts.slots.length);
+  let tview: TournamentView | null =
+    opts.start?.mode === 'tournament'
+      ? { race: opts.start.race, total: opts.start.total, points: opts.start.points, gained: null, lastOrder: [], done: false }
+      : null;
 
   transport.on(KINDS.snap, (data, from) => {
     if (closed || from !== opts.hostId) return;
@@ -123,10 +128,21 @@ export function createClientSession(
     if (closed || from !== opts.hostId) return;
     const e = (data as { epoch?: unknown } | null)?.epoch;
     if (typeof e !== 'number' || !Number.isSafeInteger(e)) return;
+    if (epoch !== null && e < epoch) return;
+    if (tview) {
+      const rd = data as { race?: unknown; points?: unknown };
+      if (typeof rd.race !== 'number' || !Number.isSafeInteger(rd.race) || rd.race < 1 || rd.race > tview.total || !isPoints(rd.points, opts.slots.length)) return;
+      tview = { ...tview, race: rd.race, points: rd.points, gained: null, lastOrder: [], done: false };
+    }
     if (epoch === null || e > epoch) {
       reset();
       epoch = e;
     }
+  });
+  transport.on(KINDS.tournament, (data, from) => {
+    if (closed || from !== opts.hostId || !tview) return;
+    const m = decodeTournament(data, opts.slots.length);
+    if (m) tview = { race: m.race, total: m.total, points: m.points, gained: m.gained, lastOrder: m.lastOrder, done: m.done };
   });
   transport.on(KINDS.pong, (data, from) => {
     if (from !== opts.hostId) return;
@@ -181,6 +197,7 @@ export function createClientSession(
     get snapCount() {
       return snaps.length;
     },
+    tournament: () => tview,
     sendInput(input) {
       if (closed || selfIndex < 0) return;
       const t = now();
