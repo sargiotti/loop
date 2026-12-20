@@ -12,6 +12,7 @@ import { createScenery, dressRoad } from './scenery';
 import type { Scenery } from './scenery';
 import type { ItemObject } from '../sim/items';
 import { quality } from './quality';
+import { createPerfProbe } from './perf-probe';
 
 export interface KartFrame {
   x: number;
@@ -89,6 +90,9 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     return q.hole || Math.abs(q.lateral) > q.w / 2 + 4 ? -Infinity : q.y;
   };
   const chase = createChaseCamera(camera, floorAt);
+  // Depuración: `?perf` mide cada render (frames lentos y programas de shader nuevos) en window.__perf.
+  const probe = import.meta.env.DEV && new URLSearchParams(location.search).has('perf') ? createPerfProbe(renderer) : null;
+  if (probe) (window as unknown as { __scene: THREE.Scene }).__scene = scene;
   const ink = createInkPass(renderer, scene, camera);
 
   const ambient = new THREE.AmbientLight(0xffffff, 0.6);
@@ -101,8 +105,12 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   let trackMesh: THREE.Group | null = null;
   let trackToken = 0;
   let scenery: Scenery | null = null;
+  let sceneryPending = false; // la Pista lleva ambientación y todavía no cargó
+  let warmed = false;
   const loadTrack = (id: string): void => {
     const token = ++trackToken;
+    warmed = false;
+    sceneryPending = id === 'nave-quemada';
     if (scenery) {
       scene.remove(scenery.group);
       scenery.dispose(); // vuelve las luces y la niebla a los valores por defecto
@@ -126,7 +134,9 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
           return;
         }
         scenery = sc;
+        sceneryPending = false;
         scene.add(sc.group);
+        probe?.mark('scenery');
       });
     });
   };
@@ -164,6 +174,27 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
   });
+
+  // Precompila todos los shaders (color, normales de la tinta y sombras) y sube las texturas al terminar de cargar
+  // la Pista: un render con todo visible y sin frustum culling, más una muestra de cada objeto de Ítem. Sin esto,
+  // cada material que entra en cámara por primera vez compila su programa en plena Carrera (tirones de 200-600 ms).
+  const warmUp = (): void => {
+    const sample = itemsFx.sample();
+    if (focusFrame) sample.position.set(focusFrame.x, focusFrame.y, focusFrame.z);
+    scene.add(sample);
+    const saved: [THREE.Object3D, boolean, boolean][] = [];
+    scene.traverse((o) => {
+      saved.push([o, o.visible, o.frustumCulled]);
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    ink.render();
+    for (const [o, v, f] of saved) {
+      o.visible = v;
+      o.frustumCulled = f;
+    }
+    scene.remove(sample);
+  };
 
   let clock = 0;
   return {
@@ -211,7 +242,24 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       focusFrame = fo ?? null;
       if (fo) chase.update(fo, dtSeconds);
       if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z);
+      if (!warmed && trackMesh && !sceneryPending && slots.length > 0 && slots.every((sl) => sl.model && sl.fx)) {
+        warmed = true;
+        warmUp();
+        probe?.mark('warm');
+        // Depuración: `?clearance` revisa que ninguna malla visible entre al volumen de paso (resultado en window.__clearance).
+        if (import.meta.env.DEV && new URLSearchParams(location.search).has('clearance') && trackMesh) {
+          const roots = [trackMesh, ...(scenery ? [scenery.group] : [])];
+          void import('./clearance').then(({ createClearanceCheck }) => {
+            const t0 = performance.now();
+            const hits = createClearanceCheck(track).check(roots, (o) => ['sky', 'gores', 'brazier', 'terrain-under'].includes(o.name) || !!o.userData.isOutline, 400);
+            (window as unknown as { __clearance: unknown }).__clearance = { ms: Math.round(performance.now() - t0), hits };
+            console.info('clearance', hits.length, hits);
+          });
+        }
+      }
+      probe?.begin();
       ink.render();
+      probe?.end(fo?.x ?? 0, fo?.z ?? 0);
     },
   };
 }

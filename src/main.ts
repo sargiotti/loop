@@ -149,7 +149,9 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
   let tour: Tournament | null = mode === 'tournament' ? createTournament(names, tournamentTrackIds) : null;
   const firstId = tour ? tour.tracks[0] : trackId ?? urlTrack ?? DEFAULT_TRACK;
   const e = (engine ??= createEngine(firstId));
-  const state = createSimState(getTrack(firstId), count, 1, Array.from({ length: count }, (_, i) => i > 0 && i <= botCount && !!bots));
+  // Depuración: `?autopilot` pone al Jugador en manos de la IA (vueltas sin teclado para medir y capturar).
+  const autopilot = import.meta.env.DEV && params.has('autopilot');
+  const state = createSimState(getTrack(firstId), count, 1, Array.from({ length: count }, (_, i) => (i === 0 && autopilot) || (i > 0 && i <= botCount && !!bots)));
   // Depuración (capturas): `?at=<s>` salta la cuenta regresiva y pone al primer kart en ese s de la Pista, ya en marcha.
   const at = Number(params.get('at'));
   if (import.meta.env.DEV && params.has('at') && Number.isFinite(at)) {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { quality } from './quality';
 import { branchSampleAt, SHOULDER_W, WALL_MARGIN, WALL_T } from '../sim/track';
-import { GROUND_Y, getNaveTerrain } from './terrain';
+import { cryptRoofY, GROUND_Y, getNaveTerrain } from './terrain';
 import type { Branch, Track, TrackSample } from '../sim/track';
 import naveData from '../tracks/nave-quemada.json';
 import { applyKartLook } from './kart-look';
@@ -75,6 +75,7 @@ function radialTex(inner: string, outer: string): THREE.CanvasTexture {
 // ---- piezas -----------------------------------------------------------------------------------------------
 
 interface Piece {
+  name: string;
   geo: THREE.BufferGeometry;
   hullGeo: THREE.BufferGeometry;
   mat: THREE.Material;
@@ -101,7 +102,7 @@ function loadPiece(name: string): Promise<Piece> {
       const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
       const hullGeo = hull.geometry.clone().applyMatrix4(mesh.matrixWorld);
       geo.computeBoundingBox();
-      return { geo, hullGeo, mat: mesh.material as THREE.Material, hullMat: hull.material as THREE.Material, minY: geo.boundingBox?.min.y ?? 0 };
+      return { name, geo, hullGeo, mat: mesh.material as THREE.Material, hullMat: hull.material as THREE.Material, minY: geo.boundingBox?.min.y ?? 0 };
     });
     pieces.set(name, p);
   }
@@ -266,7 +267,8 @@ class Layer {
     }
     for (const list of cells.values()) {
       const groups: ChunkGroup[] = [];
-      for (const lv of levels) {
+      for (const [li, lv] of levels.entries()) {
+        const name = `${p.name}:${li}`;
         let cg = groups.find((x) => x.lo === lv.lo && x.hi === lv.hi);
         if (!cg) groups.push((cg = { obj: new THREE.Group(), lo: lv.lo, hi: lv.hi }));
         const g = cg.obj;
@@ -278,6 +280,7 @@ class Layer {
             mesh.castShadow = lv.shadow;
             mesh.receiveShadow = !lv.hull;
             mesh.userData.isOutline = lv.hull;
+            mesh.name = name;
             g.add(mesh);
           }
         } else {
@@ -288,6 +291,7 @@ class Layer {
           im.castShadow = lv.shadow;
           im.receiveShadow = !lv.hull;
           im.userData.isOutline = lv.hull;
+          im.name = name;
           g.add(im);
         }
       }
@@ -536,14 +540,25 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     }
   }
 
+  // Pórtico (largada y ritmo de las rectas): la cara interior de sus torres está a 0,28 del ancho del modelo; se ensancha
+  // para que quede fuera del muro (chequeo de gálibo), con el alto de antes. El zócalo de las torres (su 10 % de abajo,
+  // que se abre hacia adentro) queda enterrado bajo el nivel de la calzada; las campanas, a más de 3 m.
+  const addGantry = (sm: TrackSample): void => {
+    const sx = (sm.w / 2 + SHOULDER_W + WALL_T + 0.4) / 0.28;
+    const sy = sm.w + 4;
+    const [lx, lz] = lateralPt(sm, sx * 0.39);
+    const [rx, rz] = lateralPt(sm, -sx * 0.39);
+    L.gantry.add(sm.x, Math.min(gy(lx, lz), gy(rx, rz), sm.y - 0.1 * sy - 0.2), sm.z, yawToward(-sm.tx, -sm.tz), sx, sy, sy);
+  };
   // Pórtico de largada y meta, sobre la línea (frente hacia los karts que llegan).
   {
     const s0 = main.samples[0];
-    const w = s0.w + 4;
-    L.gantry.add(s0.x, gy(s0.x, s0.z), s0.z, yawToward(-s0.tx, -s0.tz), w);
+    addGantry(s0);
   }
 
-  // Rosetón sobre la salida del foso (ruta B): el arco encuadra el camino de aterrizaje.
+  const lateralOf = (sm: TrackSample, p: { x: number; z: number }): number => (p.x - sm.x) * sm.tz - (p.z - sm.z) * sm.tx;
+  const nearestMainIdx = (x: number, z: number): number => nearestMain(x, z).i;
+  // Rosetón junto a la salida del foso (ruta B).
   const roseBr = track.branches.find((b) => b.id === 'roseton');
   let pitPoly: { l: [number, number][]; r: [number, number][] } | null = null;
   if (roseBr && roseBr.holes[0]) {
@@ -551,10 +566,14 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     const i0 = branchSampleAt(roseBr, h0);
     const i1 = branchSampleAt(roseBr, h1);
     pitPoly = corridor(roseBr, i0, i1, (sm) => sm.w / 2 + SHOULDER + 5, 2);
-    // El arco enmarca la zona de aterrizaje (ruta B): 29 m de ancho, sin tocar la principal, que ahí queda a más de 20 m.
-    const iw = branchSampleAt(roseBr, h1 + 4);
+    // El rosetón es un muro con una puerta de 0,2 de su ancho: atravesado sobre la ruta, su muro tapaba la banquina y
+    // parte del asfalto de 20 m (chequeo de gálibo). Ahora flanquea el aterrizaje del lado opuesto a la principal,
+    // de frente a la ruta, pasado el foso.
+    const iw = branchSampleAt(roseBr, h1 + 20);
     const sm = roseBr.samples[iw];
-    L.rose.add(sm.x, sm.y - 1, sm.z, yawToward(-sm.tx, -sm.tz), 36, 34, 24);
+    const side = Math.sign(lateralOf(sm, main.samples[nearestMainIdx(sm.x, sm.z)])) || 1;
+    const [rx, rz] = lateralPt(sm, -side * (sm.w / 2 + SHOULDER + SAFE + 0.152 * 24 + 1));
+    L.rose.add(rx, gy(rx, rz), rz, yawToward(sm.x - rx, sm.z - rz), 36, 36, 24);
   }
 
   // Muros de la nave y columnas de borde a los costados de los tramos bajos -----------------------------
@@ -607,7 +626,8 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
       if (sm.y < 3 || br.holes.some(([a, b]) => s > a - 16 && s < b + 4)) continue;
       const g0 = gy(sm.x, sm.z);
       if (blocked(grid, sm.x, g0, sm.z, 6, sm.y, bi, sm.s)) continue;
-      const top = sm.y - 1.05;
+      // Bajo el punto más bajo de la losa sobre el puente (16 m de largo, con pendiente y peralte).
+      const top = sm.y - 8 * Math.abs(sm.slope) - Math.min(8, sm.w * 0.5) / 2 * Math.abs(Math.tan(sm.bank)) - 1.05;
       const sy = Math.min(28, Math.max(10, (top - g0) / 0.62));
       L.bridge.add(sm.x, top - 0.62 * sy, sm.z, Math.atan2(-sm.tz, sm.tx), 16, sy, Math.min(8, sm.w * 0.5));
     }
@@ -641,15 +661,17 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     for (let d = 6; d < galBr.length - 6; d += 12) {
       const sm = galBr.samples[branchSampleAt(galBr, d)];
       for (const side of [1, -1]) {
-        const lat = sm.w / 2 + SHOULDER_W + 0.25;
+        // Sobre el muro (de w/2 + banquina a + WALL_T): columnas finas y velas chicas, sin pisar la banquina.
+        const lat = sm.w / 2 + SHOULDER_W + WALL_T / 2;
         const [x, z] = lateralPt(sm, side * lat);
-        const yy = sm.y - side * lat * Math.tan(sm.bank);
+        const yy = sm.y - side * lat * Math.tan(sm.bank) + 0.7;
+        const [cx, cz] = lateralPt(sm, side * (lat + 0.05));
         if (d > 30 && d < galBr.length - 30) {
-          L.column.add(x, yy + 0.6, z, rand() * 6.28, jit(4.2));
-          const [vx, vz] = lateralPt(sm, side * (sm.w / 2 + 0.7));
-          const vy = sm.y - side * (sm.w / 2 + 0.7) * Math.tan(sm.bank);
-          L.candles.add(vx, vy, vz, rand() * 6.28, jit(0.9));
-          halos.push(vx, vy + 0.7, vz);
+          if (Math.floor(d / 12) % 2 === 0) L.column.add(cx, yy, cz, rand() * 6.28, 0.9, jit(4.2), 0.9);
+          else {
+            L.candles.add(x, yy, z, rand() * 6.28, 0.55);
+            halos.push(x, yy + 0.5, z);
+          }
         }
       }
     }
@@ -659,7 +681,7 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
   const rhythm = (sFrom: number, sTo: number): void => {
     for (let s = sFrom; s < sTo; s += 55) {
       const sm = main.samples[branchSampleAt(main, s)];
-      L.gantry.add(sm.x, gy(sm.x, sm.z), sm.z, yawToward(-sm.tx, -sm.tz), sm.w + 4);
+      addGantry(sm);
     }
     for (let s = sFrom + 28; s < sTo; s += 55) {
       const sm = main.samples[branchSampleAt(main, s)];
@@ -715,20 +737,24 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
   }
   group.add(signs);
 
-  // Cripta: columnas, osarios y velas dentro del túnel -----------------------------------------------------
+  // Cripta: columnas, osarios y velas dentro del túnel, apoyados en su piso (o en la trinchera, junto a los portales).
   const roofY = GROUND_Y;
+  const floorY = (x: number, z: number): number => Math.max(FLOOR_Y, terrain.groundAt(x, z));
   if (tunnel) {
     for (let s = tunnel.from * sc - 8; s < tunnel.to * sc + 8; s += 16) {
       const i = branchSampleAt(main, s);
       const sm = main.samples[i];
       for (const side of [1, -1]) {
-        const csz = roofY - FLOOR_Y - 0.4;
         const lat = sm.w / 2 + SHOULDER + SAFE + 1.2;
         const [x, z] = lateralPt(sm, side * lat);
-        L.column.add(x, FLOOR_Y, z, yawToward(sm.x - x, sm.z - z), csz * 0.98, csz * 0.98 * 0.95, csz * 0.98);
+        const fy = floorY(x, z);
+        const csz = roofY - fy - 0.4;
+        const full = (roofY - FLOOR_Y - 0.4) * 0.98; // ancho de una columna entera; las de junto a los portales son más bajas
+        if (csz > 2) L.column.add(x, fy, z, yawToward(sm.x - x, sm.z - z), full, csz * 0.98 * 0.95, full);
         const [vx, vz] = lateralPt(sm, side * (lat - 2.2));
-        L.candles.add(vx, FLOOR_Y, vz, rand() * 6.28, jit(1.3));
-        halos.push(vx, FLOOR_Y + 0.9, vz);
+        const vy = floorY(vx, vz);
+        L.candles.add(vx, vy, vz, rand() * 6.28, jit(1.3));
+        halos.push(vx, vy + 0.9, vz);
       }
     }
     for (let s = tunnel.from * sc - 8; s < tunnel.to * sc + 8; s += 4.6) {
@@ -737,30 +763,28 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
       for (const side of [1, -1]) {
         const lat = sm.w / 2 + SHOULDER + 8 - 0.6;
         const [x, z] = lateralPt(sm, side * lat);
-        L.ossuary.add(x, FLOOR_Y, z, yawToward(sm.x - x, sm.z - z), 6.6);
+        L.ossuary.add(x, floorY(x, z), z, yawToward(sm.x - x, sm.z - z), 6.6);
       }
     }
   }
-  // Marcos de piedra en los portales de la cripta (dintel de 1,5 m y jambas).
+  // Jambas de piedra en los portales de la cripta (el dintel y la fachada son parte del terreno, que respeta el gálibo).
   if (tunnel) {
     const frameMat = new THREE.MeshToonMaterial({ color: 0x5a4c40 });
-    for (const [iP, dirSign] of [[iT0, 1], [iT1, -1]] as [number, number][]) {
+    for (const iP of [iT0, iT1]) {
       const sm = main.samples[iP];
       const half = sm.w / 2 + SHOULDER_W + WALL_T;
       const yaw = yawToward(sm.tx, sm.tz);
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 3.2, 1.5, 2), frameMat);
-      lintel.position.set(sm.x, GROUND_Y - 0.75, sm.z);
-      lintel.rotation.y = yaw;
-      group.add(lintel);
       for (const side of [1, -1]) {
-        const [jx, jz] = lateralPt(sm, side * (half + 0.8));
-        const h = GROUND_Y - sm.y + 0.5;
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(1.6, h, 2), frameMat);
-        jamb.position.set(jx, sm.y - 0.5 + h / 2 - 0.4, jz);
+        const lat = side * (half + 0.8);
+        const [jx, jz] = lateralPt(sm, lat);
+        const y0 = sm.y - lat * Math.tan(sm.bank) - 1;
+        const y1 = cryptRoofY(sm, lat) + 0.3;
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(1.6, y1 - y0, 2), frameMat);
+        jamb.position.set(jx, (y0 + y1) / 2, jz);
         jamb.rotation.y = yaw;
+        jamb.name = 'portal-jamb';
         group.add(jamb);
       }
-      void dirSign;
     }
   }
   // Velas en la zona de ceniza (procesión) y en la salida de la cripta.
@@ -822,6 +846,7 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     bowl.position.set(brazier.x, brazier.y + 1.6, brazier.z);
     fire.position.set(brazier.x, brazier.y + 3.5, brazier.z);
     core.position.set(brazier.x, brazier.y + 3.2, brazier.z);
+    for (const m of [base, bowl, fire, core]) m.name = 'brazier'; // obstáculo con colisión propia (poste)
     group.add(base, bowl, fire, core);
     halos.push(brazier.x, brazier.y + 3.6, brazier.z);
   }
@@ -844,6 +869,9 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     const uv: number[] = [];
     for (let k = 0; k < pos.length; k += 3) uv.push(pos[k], pos[k + 2]);
     lg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    // Con normales: el pase de normales de la tinta no detecta el cambio de variante (sin normales) y la compilaba en
+    // plena Carrera, cuando el orden de dibujo lo forzaba (tirón de ~250 ms al ver el foso).
+    lg.computeVertexNormals();
     lavaMesh = new THREE.Mesh(lg, new THREE.MeshBasicMaterial({ map: lava, color: 0xffd0a0, side: THREE.DoubleSide }));
     group.add(lavaMesh);
   }
@@ -860,6 +888,7 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
     glowDir: new THREE.Vector3((foundry?.x ?? -110) - cx0, 0, (foundry?.z ?? -300) - cz0),
     haze: new THREE.Color(PAL.fog),
   });
+  sky.group.name = 'sky';
   group.add(sky.group);
 
   const emitters = [
@@ -977,10 +1006,9 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
         const sm = main.samples[branchSampleAt(main, (1180 + a * 52) * sc)];
         const lat = (b - 0.5) * (sm.w + 8);
         const life = (t * (0.12 + c * 0.1) + a * 7) % 1;
-        const [x, z] = lateralPt(sm, lat);
-        ashPos[i * 3] = x + life * 5 + Math.sin(t * 0.9 + c * 30) * 0.8;
+        ashPos[i * 3] = sm.x + sm.tz * lat + life * 5 + Math.sin(t * 0.9 + c * 30) * 0.8; // sin arrays por frame
         ashPos[i * 3 + 1] = sm.y + 7 - life * 7.5;
-        ashPos[i * 3 + 2] = z + Math.cos(t * 0.7 + a * 30) * 0.8;
+        ashPos[i * 3 + 2] = sm.z - sm.tx * lat + Math.cos(t * 0.7 + a * 30) * 0.8;
       }
       ashGeo.attributes.position.needsUpdate = true;
       // Humo de las chimeneas: sube y se corre con el viento.

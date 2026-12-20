@@ -327,6 +327,7 @@ export function buildTrack(data: TrackData): Track {
     const l = data.grid.lateral;
     track.grid = { firstRow: data.grid.firstRow, spacing: data.grid.spacing, lateral: [l[0], l[1]], stagger: 4 };
   }
+  matchJunctionBanks(branches);
   track.gores = buildGores(track);
   // Brasero de la Galería: un poste con colisión sobre el centro de la ruta.
   for (const lm of data.landmarks ?? []) {
@@ -367,6 +368,83 @@ export function buildTrack(data: TrackData): Track {
     track.itemSpots = spots;
   }
   return track;
+}
+
+// Empalmes (B-02e): donde el corredor de una ruta B toca el de la principal, su peralte copia la inclinación del plano
+// de la principal medida a lo largo de la lateral de la ruta (incluye la pendiente, porque los ejes no son paralelos);
+// donde los asfaltos se solapan, además, su eje se apoya en ese plano. Así las dos losas coinciden y ningún kart queda
+// hundido en la otra. Cada ajuste se funde al perfil propio en JUNCTION_BLEND_M metros.
+const JUNCTION_BLEND_M = 20;
+function matchJunctionBanks(branches: Branch[]): void {
+  const main = branches[0];
+  for (const br of branches) {
+    if (br.closed) continue;
+    const n = br.samples.length;
+    const ds = br.length / (n - 1);
+    const bank: (number | null)[] = [];
+    const dy: (number | null)[] = [];
+    for (const r of br.samples) {
+      let best: TrackSample | null = null;
+      let bd = Infinity;
+      for (const m of main.samples) {
+        if (Math.abs(m.y - r.y) > 4) continue;
+        const d = (m.x - r.x) ** 2 + (m.z - r.z) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = m;
+        }
+      }
+      const d = Math.sqrt(bd);
+      if (!best || d > (best.w + r.w) / 2 + 2 * SHOULDER_W + WALL_T) {
+        bank.push(null);
+        dy.push(null);
+        continue;
+      }
+      // El plano se mide en la principal junto al solape: a mitad de camino hacia su eje (sin pasar el borde de la ruta).
+      const latM = (best.x - r.x) * r.tz - (best.z - r.z) * r.tx;
+      const lat = Math.sign(latM) * Math.min(Math.abs(latM) / 2, r.w / 2 + SHOULDER_W);
+      const px = r.x + r.tz * lat;
+      const pz = r.z - r.tx * lat;
+      let m = best;
+      let md = Infinity;
+      for (const q of main.samples) {
+        if (Math.abs(q.y - r.y) > 4) continue;
+        const e = (q.x - px) ** 2 + (q.z - pz) ** 2;
+        if (e < md) {
+          md = e;
+          m = q;
+        }
+      }
+      const tb = Math.tan(m.bank);
+      const gx = m.tx * m.slope - m.tz * tb;
+      const gz = m.tz * m.slope + m.tx * tb;
+      const g = r.tz * gx - r.tx * gz;
+      bank.push(Math.atan(-g));
+      dy.push(d < (best.w + r.w) / 2 ? m.y + (px - m.x) * gx + (pz - m.z) * gz - lat * g - r.y : null);
+    }
+    // Valor del solape más cercano y peso (1 en el solape, 0 a JUNCTION_BLEND_M de él).
+    const spread = (v: (number | null)[]): { val: number; w: number }[] => {
+      const out = v.map(() => ({ val: 0, w: 0 }));
+      for (let k = 0; k < n; k++) {
+        for (let o = 0; o * ds < JUNCTION_BLEND_M; o++) {
+          const j = [k - o, k + o].find((q) => q >= 0 && q < n && v[q] !== null);
+          if (j === undefined) continue;
+          out[k] = { val: v[j] as number, w: 1 - (o * ds) / JUNCTION_BLEND_M };
+          break;
+        }
+      }
+      return out;
+    };
+    const bs = spread(bank);
+    const ys = spread(dy);
+    br.samples.forEach((sm, k) => {
+      sm.bank += (bs[k].val - sm.bank) * bs[k].w;
+      sm.y += ys[k].val * ys[k].w;
+    });
+    br.samples.forEach((sm, k) => {
+      sm.slope = k < n - 1 ? (br.samples[k + 1].y - sm.y) / ds : (sm.y - br.samples[k - 1].y) / ds;
+    });
+  }
 }
 
 export const GORE_MAX_GAP = 4.3; // m entre asfaltos hasta los que la isla rellena el hueco

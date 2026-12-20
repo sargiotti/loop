@@ -133,6 +133,25 @@ function overlap(ctx: RoadCtx, own: number, p: V3): number {
   return res;
 }
 
+// ¿Pasa otra carretera (corredor completo con muros) por debajo de este punto, a más de 3 m?
+function roadBelow(ctx: RoadCtx, p: V3): boolean {
+  const cx = Math.floor(p[0] / CELL);
+  const cz = Math.floor(p[2] / CELL);
+  for (let i = cx - 2; i <= cx + 2; i++) {
+    for (let j = cz - 2; j <= cz + 2; j++) {
+      for (const { sm } of ctx.cells.get(`${i},${j}`) ?? []) {
+        if (sm.y > p[1] - 3) continue;
+        const dx = p[0] - sm.x;
+        const dz = p[2] - sm.z;
+        const along = dx * sm.tx + dz * sm.tz;
+        if (along > 1.2 || along < -1.2) continue;
+        if (Math.abs(dx * sm.tz - dz * sm.tx) <= sm.w / 2 + SHOULDER + WALL_T + 1) return true;
+      }
+    }
+  }
+  return false;
+}
+
 // Orientada a lo largo de (tx, tz): caja de largo len, ancho wid y alto h con la base en y.
 function orientedBox(m: Mesher, x: number, y: number, z: number, tx: number, tz: number, len: number, wid: number, h: number, col: THREE.Color): void {
   const nx = tz;
@@ -167,7 +186,7 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, group: THREE.Group, m
     // Faldón exterior: hasta el suelo si la caída es corta (muro de contención), normal si es un viaducto.
     const bot = (side: number): number => {
       const t = surf(br, i, side * (o + WALL_T));
-      if (!ctx.terrain) return t[1] - SKIRT;
+      if (!ctx.terrain || roadBelow(ctx, t)) return t[1] - SKIRT; // sobre otra carretera: faldón corto, nunca un muro que la cruce
       const h = ctx.terrain.heightAt(t[0], t[2]) - 0.6;
       const drop = t[1] - h;
       const k = Math.max(0, Math.min(1, (drop - WALL_FULL) / (WALL_NONE - WALL_FULL)));
@@ -197,8 +216,10 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, group: THREE.Group, m
       const stripe = Math.floor(a.s / STRIPE_LEN) % 2 === 0 ? C.red : C.bone;
       const edgeCol = bi > 0 ? (Math.floor(a.s / STRIPE_LEN) % 2 === 0 ? C.edgeB : C.bone) : stripe; // las rutas B llevan el borde naranja
       // [0] = lado izquierdo (+), [1] = derecho (-)
-      if (ca[0].shoulder < 2 || cb[0].shoulder < 2) strip(w0, o0, w1, o1, C.shoulder);
-      if (ca[1].shoulder < 2 || cb[1].shoulder < 2) strip(-o0, -w0, -o1, -w1, C.shoulder);
+      // Una ruta B no dibuja su banquina sobre la de la principal (en el borde del empalme las losas no coinciden del todo).
+      const keep = bi > 0 ? 1 : 2;
+      if (ca[0].shoulder < keep || cb[0].shoulder < keep) strip(w0, o0, w1, o1, C.shoulder);
+      if (ca[1].shoulder < keep || cb[1].shoulder < keep) strip(-o0, -w0, -o1, -w1, C.shoulder);
       if (ca[0].edge < 2 && cb[0].edge < 2) strip(w0 - STRIPE_W, w0, w1 - STRIPE_W, w1, edgeCol, 0.02);
       if (ca[1].edge < 2 && cb[1].edge < 2) strip(-w0, -w0 + STRIPE_W, -w1, -w1 + STRIPE_W, edgeCol, 0.02);
       for (const side of [1, -1]) {
@@ -263,7 +284,7 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, group: THREE.Group, m
         else m.quad(t0, t1, b1, b0, C.skirt);
       }
     }
-    if (m.triangles > 0) group.add(m.build(mat));
+    if (m.triangles > 0) group.add(Object.assign(m.build(mat), { name: `road:${br.id}` }));
   }
 }
 
@@ -298,7 +319,7 @@ function buildGores(gores: Gore[], group: THREE.Group, mat: THREE.Material): voi
     m.quad(A, B, [B[0], e.yb, B[2]], [A[0], e.ya, A[2]], C.wall);
     m.quad(A, [A[0], e.ya, A[2]], [B[0], e.yb, B[2]], B, C.wall);
   }
-  if (m.triangles > 0) group.add(m.build(mat));
+  if (m.triangles > 0) group.add(Object.assign(m.build(mat), { name: 'gores' }));
 }
 
 // Altura de la superficie de la rama a la que pertenece un punto del plano (muestra más cercana a `hint` ± 40).
@@ -370,7 +391,7 @@ function buildMarks(track: Track, group: THREE.Group, mat: THREE.Material): void
       overlay(m, track.branches[0], 0, sx, sz, s0.tx, s0.tz, cell, width / nC, (k + r) % 2 === 0 ? C.bone : C.black);
     }
   }
-  if (m.triangles > 0) group.add(m.build(mat));
+  if (m.triangles > 0) group.add(Object.assign(m.build(mat), { name: 'marks' }));
 }
 
 // Pilares bajo los tramos elevados de la rama principal (salvo donde pasa otro tramo por debajo); ahí, vigas de hierro bajo la losa.
@@ -414,13 +435,14 @@ function buildPillars(track: Track, terrain: Terrain | undefined, group: THREE.G
     }
     if (!under) continue;
     const half = sm.w / 2 + SHOULDER;
-    const top = sm.y - 0.1;
+    const tb = Math.tan(sm.bank);
     for (const lat of [-half + 0.8, half - 0.8, 0]) {
+      const top = sm.y - lat * tb - 0.1; // bajo la losa peraltada
       orientedBox(m, sm.x + sm.tz * lat, top - 1.5 - 0.5, sm.z - sm.tx * lat, sm.tx, sm.tz, 2.2, 0.55, 0.5, C.iron); // largueros
     }
-    if (i % 8 === 0) orientedBox(m, sm.x, top - 1.1, sm.z, sm.tx, sm.tz, 0.5, half * 2, 0.45, C.iron); // travesaño
+    if (i % 8 === 0) orientedBox(m, sm.x, sm.y - half * Math.abs(tb) - 0.1 - 1.1, sm.z, sm.tx, sm.tz, 0.5, half * 2, 0.45, C.iron); // travesaño, bajo el borde más bajo
   }
-  if (m.triangles > 0) group.add(m.build(mat));
+  if (m.triangles > 0) group.add(Object.assign(m.build(mat), { name: 'pillars' }));
 }
 
 export function createRoadMesh(track: Track, terrain?: Terrain): THREE.Group {
@@ -437,6 +459,7 @@ export function createRoadMesh(track: Track, terrain?: Terrain): THREE.Group {
     new THREE.MeshStandardMaterial({ color: C.floor, roughness: 1 }),
   );
   floor.position.y = FLOOR_Y;
+  floor.name = 'floor';
   group.add(floor);
   group.userData.procedural = true;
   return group;

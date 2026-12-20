@@ -38,6 +38,7 @@ export function createItemsRender(scene: THREE.Scene, initialTrack: Track) {
       track = t;
       buildBoxes();
     },
+    sample: (): THREE.Group => objs.sample(),
     updateObjects(objects: ItemObject[], dt: number, karts: { x: number; z: number }[] = []): void {
       objs.update(objects, dt, time, karts);
     },
@@ -273,6 +274,16 @@ function createObjectsRender(scene: THREE.Scene) {
   }
 
   return {
+    // Muestra de cada objeto (Tuerca con estela, mancha y lata) para precompilar sus shaders al cargar la Pista.
+    sample(): THREE.Group {
+      const g = new THREE.Group();
+      const nut = new THREE.Mesh(nutGeo, [nutFace, nutSide]);
+      const trail = new THREE.Mesh(trailGeo, trailMat);
+      const puddle = new THREE.Mesh(puddleGeo, puddleMat);
+      g.add(nut, trail, puddle);
+      if (canTemplate) g.add(canTemplate.clone());
+      return g;
+    },
     update(objects: ItemObject[], dt: number, time: number, karts: { x: number; z: number }[]): void {
       // Tuercas
       const seenNuts = new Set<number>();
