@@ -1,14 +1,35 @@
 // Único archivo que importa Trystero (ADR 0002).
 import { joinRoom } from 'trystero';
-import type { JsonValue, MessageAction } from 'trystero';
+import type { JsonValue, MessageAction, TurnServerConfig } from 'trystero';
 import type { PeerId, Transport } from './transport';
 
 const APP_ID = 'loop-kart-game';
 
+// Servidores TURN (relevo) del Worker de Cloudflare: /api/turn. En GitHub Pages o en desarrollo no
+// existe y se conecta solo directo (STUN), como antes.
+async function fetchTurn(): Promise<TurnServerConfig[] | undefined> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    const res = await fetch(`${import.meta.env.BASE_URL}api/turn`, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.status !== 200) return undefined;
+    const data = (await res.json()) as { iceServers?: unknown };
+    if (!Array.isArray(data.iceServers)) return undefined;
+    const servers = data.iceServers.filter(
+      (s): s is TurnServerConfig => !!s && typeof s === 'object' && 'urls' in s,
+    );
+    return servers.length ? servers : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // El código de la Sala es el nombre de la sala y también la contraseña.
 export async function createTrysteroTransport(code: string): Promise<Transport> {
+  const turnConfig = await fetchTurn();
   // identity: 'none' permite probar con dos pestañas del mismo navegador.
-  const room = joinRoom({ appId: APP_ID, password: code, identity: 'none' }, code);
+  const room = joinRoom({ appId: APP_ID, password: code, identity: 'none', turnConfig }, code);
   const self = await room.getSelf();
 
   type Action = MessageAction<JsonValue>;
