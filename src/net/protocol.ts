@@ -3,7 +3,7 @@
 import type { KartInput, KartState } from '../sim/kart';
 import type { Race, RacePhase } from '../sim/race';
 import type { SimState } from '../sim/loop';
-import { BOX_COUNT, ITEM_KINDS } from '../sim/items';
+import { BOX_COUNT, ITEM_KINDS, itemConfig, MAX_OBJECTS } from '../sim/items';
 import type { ItemKind, ItemObject } from '../sim/items';
 
 export const SNAP_HZ = 20;
@@ -52,6 +52,7 @@ export interface KartSnap {
   nitro: boolean; // el impulso en curso es Nitro (llama grande)
   item: ItemKind | null;
   itemRoll: number; // s de ruleta restantes
+  spinTime: number; // s de Trompo restantes
 }
 export interface RacerSnap {
   lap: number;
@@ -69,7 +70,7 @@ export interface Snap {
   karts: KartSnap[];
   racers: RacerSnap[];
   boxes: number; // máscara de bits: bit i = caja i activa
-  objects: ItemObject[]; // objetos de Ítem sueltos (H4-02)
+  objects: ItemObject[]; // Tuercas y manchas, máx. MAX_OBJECTS: [kind, x, z, heading, owner, life, speed, id]
 }
 
 const r3 = (n: number): number => Math.round(n * 1000) / 1000;
@@ -102,7 +103,7 @@ function kartToArr(k: KartState): number[] {
   return [
     r3(k.x), r3(k.z), r3(k.heading), r3(k.vx), r3(k.vz), r3(k.steerSmooth), r3(k.driftSlide),
     b(k.drifting), k.driftLevel, b(k.boostTimeLeft > 0), r3(k.yawRate), r3(k.impact), b(k.offTrack),
-    b(k.boostExtra > 0), 0, 0,
+    b(k.boostExtra > 0), 0, 0, r3(k.spinTime),
   ];
 }
 
@@ -122,7 +123,7 @@ export function encodeSnap(sim: SimState, t: number, epoch = 0): unknown {
     }),
     racers: race.racers.map((r) => [r.lap, r3(r.progress), b(r.finished), r3(r.finishTime), r.lapTimes.map(r3)]),
     boxes: sim.boxes.reduce((m, bx, i) => (bx.cooldown <= 0 ? m | (1 << i) : m), 0),
-    objects: sim.objects.map((o) => [itemCode(o.kind), r3(o.x), r3(o.z), r3(o.heading), o.owner, r3(o.life)]),
+    objects: sim.objects.slice(0, MAX_OBJECTS).map((o) => [itemCode(o.kind), r3(o.x), r3(o.z), r3(o.heading), o.owner, r3(o.life), r3(o.speed), o.id]),
   };
 }
 
@@ -138,14 +139,14 @@ export function decodeSnap(data: unknown): Snap | null {
   if (typeof phase !== 'number' || !PHASES[phase]) return null;
   if (!Array.isArray(karts) || !Array.isArray(racers) || karts.length !== racers.length) return null;
   if (typeof boxes !== 'number' || !Number.isSafeInteger(boxes) || boxes < 0 || boxes >= 2 ** BOX_COUNT) return null;
-  if (!Array.isArray(objects) || objects.length > 64) return null;
+  if (!Array.isArray(objects) || objects.length > MAX_OBJECTS) return null;
   const outKarts: KartSnap[] = [];
   for (const k of karts) {
-    if (!isNums(k, 16) || k[14] < 0 || k[14] > ITEM_KINDS.length) return null;
+    if (!isNums(k, 17) || k[14] < 0 || k[14] > ITEM_KINDS.length) return null;
     outKarts.push({
       x: k[0], z: k[1], heading: k[2], vx: k[3], vz: k[4], steerSmooth: k[5], driftSlide: k[6],
       drifting: !!k[7], driftLevel: k[8], boosting: !!k[9], yawRate: k[10], impact: k[11], offTrack: !!k[12],
-      nitro: !!k[13], item: k[14] ? ITEM_KINDS[k[14] - 1] : null, itemRoll: k[15],
+      nitro: !!k[13], item: k[14] ? ITEM_KINDS[k[14] - 1] : null, itemRoll: k[15], spinTime: Math.max(0, Math.min(itemConfig.spinTime * 2, k[16])),
     });
   }
   const outRacers: RacerSnap[] = [];
@@ -155,8 +156,11 @@ export function decodeSnap(data: unknown): Snap | null {
   }
   const outObjects: ItemObject[] = [];
   for (const o of objects) {
-    if (!isNums(o, 6) || o[0] < 1 || o[0] > ITEM_KINDS.length) return null;
-    outObjects.push({ kind: ITEM_KINDS[o[0] - 1], x: o[1], z: o[2], heading: o[3], owner: o[4], life: o[5] });
+    if (!isNums(o, 8) || o[0] < 1 || o[0] > ITEM_KINDS.length || !Number.isSafeInteger(o[7])) return null;
+    const kind = ITEM_KINDS[o[0] - 1];
+    const speed = Math.max(0, Math.min(200, o[6]));
+    if (kind === 'oil' && speed !== 0) continue; // las manchas no se mueven
+    outObjects.push({ kind, x: o[1], z: o[2], heading: o[3], owner: o[4], life: o[5], speed, bounces: 0, id: o[7] });
   }
   return { epoch, t, phase: PHASES[phase], countdownLeft, raceTime, karts: outKarts, racers: outRacers, boxes, objects: outObjects };
 }

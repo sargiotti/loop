@@ -116,6 +116,10 @@ export function createTuningPanel(): void {
   itemsFolder.add(itemConfig, 'nitroTime', 0.2, 6, 0.05);
   itemsFolder.add(itemConfig, 'nitroSpeed', 0, 40, 0.5);
   itemsFolder.add(itemConfig, 'boxCooldown', 0.5, 15, 0.25);
+  itemsFolder.add(itemConfig, 'spinTime', 0.2, 4, 0.05);
+  itemsFolder.add(itemConfig, 'spinDrag', 0, 10, 0.1);
+  itemsFolder.add(itemConfig, 'nutSpeed', 10, 90, 1);
+  itemsFolder.add(itemConfig, 'oilLife', 2, 60, 1);
   const cam = gui.addFolder(t('camera'));
   for (const key of Object.keys(CAMERA_RANGES) as (keyof typeof cameraConfig)[]) {
     const [min, max, step] = CAMERA_RANGES[key];

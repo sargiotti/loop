@@ -1,7 +1,8 @@
 // Manejo arcade del kart. Puro: sin three ni DOM, determinista, solo dt.
 import type { Track } from './track';
-import { queryTrack, START_INDEX } from './track';
+import { queryTrack, START_INDEX, WALL_MARGIN } from './track';
 import type { KartConfig } from './kartConfig';
+import { itemConfig } from './items';
 
 export interface KartInput {
   throttle: 0 | 1;
@@ -31,11 +32,12 @@ export interface KartState {
   impact: number; // m/s de la componente normal del último choque; decae a 0 en ~0.2 s
   accelLong: number; // m/s²: aceleración longitudinal del último paso (para el render)
   offTrack: boolean; // fuera de la Pista en el último paso
+  spinTime: number; // s de Trompo restantes (sin control; el giro es solo visual)
+  spinImmune: number; // s de inmunidad al Trompo tras terminar uno
 }
 
 export const NO_INPUT: KartInput = { throttle: 0, brake: 0, steer: 0, drift: false, item: false };
 
-const WALL_MARGIN = 4; // m más allá del borde de la Pista
 const FULL_STEER_SPEED = 4; // m/s a partir de los que el giro es completo
 const IMPACT_DECAY = 35; // 1/s: el impact llega a ~0 en 0.2 s
 const STOP_EPS = 0.3; // m/s: por debajo, el freno pasa a marcha atrás
@@ -62,6 +64,8 @@ export function createKart(track: Track): KartState {
     impact: 0,
     accelLong: 0,
     offTrack: false,
+    spinTime: 0,
+    spinImmune: 0,
   };
 }
 
@@ -76,7 +80,19 @@ function endDrift(k: KartState): void {
   k.driftLevel = 0;
 }
 
-export function stepKart(k: KartState, input: KartInput, track: Track, cfg: KartConfig, dt: number): void {
+export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: KartConfig, dt: number): void {
+  // Trompo: se ignora el input, se corta Derrape y Mini-turbo; al terminar, inmunidad breve.
+  const spinning = k.spinTime > 0;
+  const input = spinning ? NO_INPUT : rawInput;
+  if (spinning) {
+    endDrift(k);
+    k.boostTimeLeft = 0;
+    k.boostExtra = 0;
+    k.spinTime = Math.max(0, k.spinTime - dt);
+    if (k.spinTime === 0) k.spinImmune = itemConfig.spinImmune;
+  } else if (k.spinImmune > 0) {
+    k.spinImmune = Math.max(0, k.spinImmune - dt);
+  }
   const halfWidth = track.width / 2;
   const q0 = queryTrack(track, k.x, k.z, k.trackHint);
   const offTrack = Math.abs(q0.lateral) > halfWidth;
@@ -133,6 +149,7 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
   // Inercia de giro: el giro real se acerca al pedido (más rápido al crecer que al soltar).
   const growing = Math.abs(yawTarget) > Math.abs(k.yawRate) && yawTarget * k.yawRate >= 0;
   k.yawRate += (yawTarget - k.yawRate) * (1 - Math.exp(-(growing ? cfg.steerResponse : cfg.steerRelease) * dt));
+  if (spinning) k.yawRate = 0; // el rumbo no cambia en Trompo
   k.heading += k.yawRate * dt;
   const slideTarget = k.drifting ? k.driftDir * cfg.driftVisualAngle : 0;
   k.driftSlide += (slideTarget - k.driftSlide) * (1 - Math.exp(-DRIFT_SLIDE_RATE * dt));
@@ -157,7 +174,7 @@ export function stepKart(k: KartState, input: KartInput, track: Track, cfg: Kart
   if (input.throttle) vf += cfg.accel * dt;
   if (input.brake) vf -= (vf > STOP_EPS ? cfg.brake : cfg.accel) * dt;
   // En Derrape el piso frena un poco más (driftDrag se suma al arrastre).
-  vf -= vf * (cfg.drag + (k.drifting ? cfg.driftDrag : 0)) * dt;
+  vf -= vf * (cfg.drag + (k.drifting ? cfg.driftDrag : 0) + (spinning ? itemConfig.spinDrag : 0)) * dt;
 
   // Mini-turbo: empuja hacia maxSpeed + boostSpeed; al acabar, vuelve suave a maxSpeed.
   const boosting = k.boostTimeLeft > 0 && !offTrack;

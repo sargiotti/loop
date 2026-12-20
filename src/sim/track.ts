@@ -21,6 +21,8 @@ export interface Track {
   width: number;
 }
 
+export const WALL_MARGIN = 4; // m más allá del borde de la Pista: la pared invisible (kart y Tuerca)
+
 export interface TrackQuery {
   index: number; // muestra más cercana
   lateral: number; // distancia con signo al centro (+ = izquierda)

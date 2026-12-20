@@ -52,7 +52,7 @@ describe('Carrera en red', () => {
   it('interpola la posición y el rumbo por el camino corto', () => {
     const base: KartSnap = {
       x: 0, z: 0, heading: 0, vx: 0, vz: 0, steerSmooth: 0, driftSlide: 0, drifting: false,
-      driftLevel: 0, boosting: false, yawRate: 0, impact: 0, offTrack: false, nitro: false, item: null, itemRoll: 0,
+      driftLevel: 0, boosting: false, yawRate: 0, impact: 0, offTrack: false, nitro: false, item: null, itemRoll: 0, spinTime: 0,
     };
     const deg = Math.PI / 180;
     const a = { ...base, x: 0, heading: 350 * deg };
@@ -85,6 +85,17 @@ describe('Carrera en red', () => {
     expect(back.karts[1].item).toBe('nitro');
     expect(back.karts[0].itemRoll).toBe(0.5);
     expect(back.objects).toEqual([]);
+  });
+
+  it('snap: lleva Tuercas, manchas y el Trompo de cada kart', () => {
+    const sim = createSimState(track, 2);
+    sim.karts[1].spinTime = 0.7;
+    sim.objects.push({ kind: 'bolt', x: 1, z: 2, heading: 0.5, owner: 0, life: 7, speed: 50, bounces: 0, id: 1 });
+    sim.objects.push({ kind: 'oil', x: 3, z: 4, heading: 0, owner: 1, life: 19, speed: 0, bounces: 0, id: 1 });
+    const back = decodeSnap(JSON.parse(JSON.stringify(encodeSnap(sim, 50))))!;
+    expect(back.karts[1].spinTime).toBe(0.7);
+    expect(back.objects.map((o) => [o.kind, o.x, o.z, o.speed])).toEqual([['bolt', 1, 2, 50], ['oil', 3, 4, 0]]);
+    expect(decodeSnap({ ...(encodeSnap(sim, 50) as object), karts: [[1], [2]] })).toBeNull();
   });
 
   it('un snap viejo que llega después del restart se ignora', async () => {

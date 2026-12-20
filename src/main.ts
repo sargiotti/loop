@@ -1,7 +1,7 @@
 import testLoop from './tracks/test-loop.json';
 import { createFixedStepLoop, createSimState, restartSim, stepSim } from './sim/loop';
 import type { SimState } from './sim/loop';
-import type { ItemKind } from './sim/items';
+import type { ItemKind, ItemObject } from './sim/items';
 import { buildTrack } from './sim/track';
 import { computePositions } from './sim/race';
 import { createScene } from './render/scene';
@@ -27,6 +27,7 @@ interface Source {
   hud(): HudView;
   focus(): number;
   boxes(): boolean[]; // cajas activas
+  objects(): ItemObject[]; // Tuercas y manchas
   extraText(): string;
   restart?(): void;
   dispose(): void;
@@ -78,7 +79,7 @@ function createEngine() {
         f.wheelSpin = wheelSpins[i];
       });
       const focus = source.focus();
-      scene.render(fr, focus, dt / 1000, source.boxes());
+      scene.render(fr, focus, dt / 1000, source.boxes(), source.objects());
       hud.update(source.hud(), dt / 1000);
       const speedText = `${Math.round(Math.abs(fr[focus].speed) * 3.6)} ${t('kmh')}`;
       overlay.textContent = `${t('title')} · ${fpsText}${source.extraText()}\n${speedText}`;
@@ -129,9 +130,10 @@ function startPractice(): void {
   e.run({
     advance: (ms) => loop.advance(ms),
     frames: () => simFrames(state, loop.alpha()),
-    hud: () => ({ race: state.race, raceTime: state.raceTime, names, focus: 0, item: itemView(state, 0) }),
+    hud: () => ({ race: state.race, raceTime: state.raceTime, names, focus: 0, item: itemView(state, 0), spinTime: state.karts[0].spinTime }),
     focus: () => 0,
     boxes: () => boxesOf(state),
+    objects: () => state.objects,
     extraText: () => '',
     restart,
     dispose: () => {},
@@ -162,9 +164,11 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start }) =
         names,
         focus: session.selfIndex,
         item: itemView(session.sim, session.selfIndex),
+        spinTime: session.sim.karts[session.selfIndex]?.spinTime ?? 0,
       }),
       focus: () => session.selfIndex,
       boxes: () => boxesOf(session.sim),
+      objects: () => session.sim.objects,
       extraText: () => '',
       restart,
       dispose: () => session.dispose(),
@@ -196,10 +200,11 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start }) =
     hud: () => {
       const v = session.view()!;
       const f = focus();
-      return { race: v.race, raceTime: v.raceTime, names, focus: f, item: { item: v.karts[f].item, roll: v.karts[f].itemRoll } };
+      return { race: v.race, raceTime: v.raceTime, names, focus: f, item: { item: v.karts[f].item, roll: v.karts[f].itemRoll }, spinTime: v.karts[f].spinTime };
     },
     focus,
     boxes: () => session.view()?.boxes ?? [],
+    objects: () => session.view()?.objects ?? [],
     extraText: () =>
       (session.selfIndex < 0 ? ` · ${t('spectating')}` : '') +
       (session.pingMs !== null ? ` · ${session.pingMs} ${t('ping')}` : ''),

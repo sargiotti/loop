@@ -7,6 +7,7 @@ import { createDriftFx } from './drift-fx';
 import { createKartMotion } from './kart-motion';
 import { createInkPass } from './ink-pass';
 import { createItemsRender } from './items';
+import type { ItemObject } from '../sim/items';
 
 export interface KartFrame {
   x: number;
@@ -27,11 +28,14 @@ export interface KartFrame {
   accelLong: number; // m/s²
   impact: number; // m/s, último choque (decae)
   offTrack: boolean;
+  spinAngle: number; // rad visuales del Trompo (se suman al rumbo de render)
+  spinHop: number; // m de salto visual del Trompo
+  spinning: boolean;
 }
 
 export interface RenderScene {
   // `frames[i]` = kart i, armado desde fuera (sim local o snapshots); `focus` = kart que sigue la cámara.
-  render(frames: KartFrame[], focus: number, dtSeconds: number, boxes?: boolean[]): void;
+  render(frames: KartFrame[], focus: number, dtSeconds: number, boxes?: boolean[], objects?: ItemObject[]): void;
 }
 
 const KART_Y = 0.06; // tope del asfalto de la Pista de Sculta
@@ -95,8 +99,9 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
   });
 
   return {
-    render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = []): void {
+    render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = [], objects: ItemObject[] = []): void {
       itemsFx.update(boxes, dtSeconds);
+      itemsFx.updateObjects(objects, dtSeconds, frames);
       while (slots.length < frames.length) addSlot(slots.length);
       slots.forEach((slot, i) => {
         const f = frames[i];
@@ -108,8 +113,8 @@ export function createScene(parent: HTMLElement, track: Track): RenderScene {
         const hop = slot.hopT < HOP_TIME ? HOP_HEIGHT * Math.sin((Math.PI * slot.hopT) / HOP_TIME) : 0;
         if (!slot.model) return;
         const m = slot.motion.update(f, dtSeconds);
-        slot.root.position.set(f.x, KART_Y + hop, f.z);
-        slot.root.rotation.y = f.heading + f.driftSlide + Math.PI; // el modelo mira a -Z
+        slot.root.position.set(f.x, KART_Y + hop + f.spinHop, f.z);
+        slot.root.rotation.y = f.heading + f.driftSlide + f.spinAngle + Math.PI; // el modelo mira a -Z
         slot.tilt.rotation.set(m.pitch, 0, m.roll);
         slot.tilt.position.y = m.bounce;
         setKartPose(slot.model, { steer: -f.steer, wheelSpin: f.wheelSpin });

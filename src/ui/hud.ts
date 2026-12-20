@@ -22,6 +22,7 @@ export interface HudView {
   names: string[]; // nombre de cada Corredor (mismo índice que race.racers)
   focus: number; // índice del Corredor de este jugador
   item?: { item: ItemKind | null; roll: number }; // Ítem del Corredor (ranura arriba al centro)
+  spinTime?: number; // s de Trompo restantes del Corredor (> 0: aviso rojo)
 }
 
 export interface HudActions {
@@ -47,6 +48,8 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
     'top:12px;left:50%;transform:translateX(-50%);width:120px;height:44px;line-height:44px;text-align:center;' +
       'border:3px solid #fff;border-radius:8px;background:rgba(0,0,0,0.45);font-size:20px;',
   );
+  const spinMsg = el('top:36%;left:0;right:0;text-align:center;font-size:56px;color:#ff3b30;display:none;');
+  spinMsg.textContent = t('spunOut');
   const callout = el('top:64px;left:0;right:0;text-align:center;font-size:28px;');
 
   // Pantalla de resultados: panel centrado sobre el juego.
@@ -128,6 +131,7 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
       if (it && it.roll > 0) slot.textContent = t(ITEM_KINDS[Math.floor(rollClock * 12) % ITEM_KINDS.length]);
       else slot.textContent = it?.item ? t(it.item) : '';
       slot.style.borderColor = it?.item ? '#ffd400' : '#fff';
+      spinMsg.style.display = (view.spinTime ?? 0) > 0 ? 'block' : 'none';
       const racer = race.racers[focus];
       const laps = racer.lapTimes.length;
       const total = raceConfig.laps;

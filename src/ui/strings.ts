@@ -47,6 +47,7 @@ const strings = {
     nitro: 'Nitro',
     bolt: 'Nut',
     oil: 'Oil',
+    spunOut: 'Spun out!',
   },
   es: {
     title: 'Loop',
@@ -96,6 +97,7 @@ const strings = {
     nitro: 'Nitro',
     bolt: 'Tuerca',
     oil: 'Aceite',
+    spunOut: '¡Trompo!',
   },
 };
 

@@ -40,6 +40,7 @@ export function interpolateKart(a: KartSnap, b: KartSnap, u: number): KartSnap {
     nitro: b.nitro,
     item: b.item,
     itemRoll: b.itemRoll,
+    spinTime: b.spinTime,
   };
 }
 
@@ -64,7 +65,7 @@ export function kartStateFromSnap(k: KartSnap, accelLong: number): KartState {
     x: k.x, z: k.z, heading: k.heading, vx: k.vx, vz: k.vz, trackHint: 0,
     drifting: k.drifting, driftDir: 0, driftCharge: 0, driftLevel: k.driftLevel, driftSlide: k.driftSlide,
     driftLocked: false, boostTimeLeft: k.boosting ? 1 : 0, boostExtra: k.nitro ? 1 : 0, yawRate: k.yawRate, steerSmooth: k.steerSmooth,
-    impact: k.impact, accelLong, offTrack: k.offTrack,
+    impact: k.impact, accelLong, offTrack: k.offTrack, spinTime: k.spinTime, spinImmune: 0,
   };
 }
 
@@ -161,8 +162,14 @@ export function createClientSession(
       accel = a.karts.map(() => 0);
     }
     const hud = raceFromSnap(a, race);
+    // Las Tuercas siguen su rumbo entre snaps (el snap lleva su velocidad); las manchas no se mueven.
+    // (decodeSnap ya acota speed a [0, 200])
+    const dtS = Math.max(0, Math.min(MAX_EXTRAPOLATE_MS, hostTime - a.t)) / 1000;
+    const objects = a.objects.map((o) =>
+      o.kind === 'bolt' ? { ...o, x: o.x + Math.sin(o.heading) * o.speed * dtS, z: o.z + Math.cos(o.heading) * o.speed * dtS } : o,
+    );
     const boxes = Array.from({ length: BOX_COUNT }, (_, j) => (a.boxes & (1 << j)) !== 0);
-    return { karts, accelLong: accel, race: hud, raceTime, boxes, objects: a.objects };
+    return { karts, accelLong: accel, race: hud, raceTime, boxes, objects };
   };
 
   return {

@@ -24,7 +24,8 @@ export interface SimState {
   rng: { s: number }; // estado del generador (mulberry32)
   boxes: ItemBox[]; // Cajas de Ítems
   kartItems: KartItem[]; // Ítem de cada Corredor (mismo índice que karts)
-  objects: ItemObject[]; // objetos de Ítem sueltos en la Pista (H4-02: Perno, Aceite)
+  objectIds: { n: number }; // contador de ids de objetos
+  objects: ItemObject[]; // objetos de Ítem sueltos en la Pista (Tuercas y manchas de Aceite)
 }
 
 // `count` karts en la parrilla, con la Carrera lista para la cuenta regresiva.
@@ -52,6 +53,7 @@ export function createSimState(track: Track, count = 1, seed = 1): SimState {
     boxes: createBoxes(track),
     kartItems: karts.map(() => createKartItem()),
     objects: [],
+    objectIds: { n: 1 },
   };
 }
 
@@ -125,7 +127,7 @@ export function stepSim(state: SimState, dt: number): void {
     if (race.phase === 'racing') {
       const order = computePositions(race.racers);
       const positions = race.racers.map((r) => order.indexOf(r));
-      stepItems(karts, state.kartItems, state.boxes, state.inputs, frees, positions, state.rng, dt);
+      stepItems(karts, state.kartItems, state.boxes, state.inputs, frees, positions, state.rng, state.objects, state.objectIds, track, dt);
     }
   }
   stepRace(race, karts.map((k) => queryTrack(track, k.x, k.z, k.trackHint).s), state.raceTime, track);

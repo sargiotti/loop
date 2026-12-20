@@ -4,7 +4,9 @@ import { buildTrack } from './track';
 import { createSimState, stepSim } from './loop';
 import type { SimState } from './loop';
 import { queryTrack } from './track';
-import { BOX_COUNT, itemConfig } from './items';
+import { BOX_COUNT, drawItem, itemConfig, NUT_MAX_BOUNCES } from './items';
+import type { ItemObject } from './items';
+import { forwardSpeed } from './kart';
 
 const DT = 1 / 60;
 const track = buildTrack(testLoop);
@@ -42,7 +44,7 @@ describe('Cajas de Ítems', () => {
     s.boxes[11].cooldown = 99;
     place(s, 0, 11); // se aleja
     run(s, itemConfig.rollTime + 0.1);
-    expect(s.kartItems[0].item).toBe('nitro');
+    expect(s.kartItems[0].item).not.toBeNull();
     run(s, 1.5);
     expect(s.boxes[0].cooldown).toBeGreaterThan(0);
     run(s, 1.0);
@@ -85,5 +87,101 @@ describe('Cajas de Ítems', () => {
       return out;
     };
     expect(play()).toEqual(play());
+  });
+});
+
+const nut = (over: Partial<ItemObject>): ItemObject => ({ kind: 'bolt', x: 0, z: 0, heading: 0, owner: 1, life: 8, speed: 45, bounces: 0, id: 1, ...over });
+
+describe('Tuerca, Aceite y Trompo', () => {
+  it('una Tuerca que viene de atrás le pega a un kart quieto; en Trompo acelerar no lo mueve', () => {
+    const s = racing(2);
+    const k = s.karts[0];
+    s.objects.push(nut({ x: k.x - Math.sin(k.heading) * 10, z: k.z - Math.cos(k.heading) * 10, heading: k.heading }));
+    run(s, 0.5);
+    expect(s.objects).toHaveLength(0);
+    expect(k.spinTime).toBeGreaterThan(0);
+    s.inputs[0] = { ...idle, throttle: 1 };
+    run(s, 0.5);
+    expect(forwardSpeed(k)).toBeLessThan(0.5);
+  });
+
+  it('la Tuerca rebota en la pared (cambia el signo en la normal) y desaparece al 5.º rebote', () => {
+    const s = racing(1);
+    const sm = track.samples[10];
+    const nx = sm.tz;
+    const nz = -sm.tx;
+    const edge = track.width / 2 + 4 - 3;
+    s.karts[0].x = sm.x - sm.tx * 50; // lejos de la Tuerca
+    s.karts[0].z = sm.z - sm.tz * 50;
+    const o = nut({ x: sm.x + nx * edge, z: sm.z + nz * edge, heading: Math.atan2(nx, nz), owner: 0 });
+    s.objects.push(o);
+    run(s, 0.3);
+    expect(s.objects).toHaveLength(1);
+    expect(Math.sin(o.heading) * nx + Math.cos(o.heading) * nz).toBeLessThan(0);
+    expect(o.bounces).toBe(1);
+    // Rebotes sucesivos: se fuerza otro choque hasta el límite.
+    for (let b = 1; b < NUT_MAX_BOUNCES; b++) {
+      o.x = sm.x + nx * edge;
+      o.z = sm.z + nz * edge;
+      o.heading = Math.atan2(nx, nz);
+      run(s, 0.3);
+    }
+    expect(s.objects).toHaveLength(0);
+  });
+
+  it('pisar Aceite da Trompo y borra la mancha; con inmunidad otra mancha no hace nada', () => {
+    const s = racing(1);
+    const k = s.karts[0];
+    s.objects.push({ kind: 'oil', x: k.x, z: k.z, heading: 0, owner: 0, life: 20, speed: 0, bounces: 0, id: 1 });
+    stepSim(s, DT);
+    expect(k.spinTime).toBeGreaterThan(0);
+    expect(s.objects).toHaveLength(0);
+    run(s, itemConfig.spinTime + 0.1);
+    expect(k.spinTime).toBe(0);
+    expect(k.spinImmune).toBeGreaterThan(0);
+    s.objects.push({ kind: 'oil', x: k.x, z: k.z, heading: 0, owner: 0, life: 20, speed: 0, bounces: 0, id: 1 });
+    stepSim(s, DT);
+    expect(k.spinTime).toBe(0);
+    expect(s.objects).toHaveLength(1);
+  });
+
+  it('la Tuerca no le pega a su dueño antes del primer rebote y sí después', () => {
+    const s = racing(1);
+    const k = s.karts[0];
+    const aim = { x: k.x - Math.sin(k.heading) * 3, z: k.z - Math.cos(k.heading) * 3, heading: k.heading, owner: 0 };
+    s.objects.push(nut({ ...aim, bounces: 0, id: 1 }));
+    run(s, 0.2);
+    expect(k.spinTime).toBe(0);
+    s.objects.length = 0;
+    s.objects.push(nut({ ...aim, bounces: 1 }));
+    run(s, 0.2);
+    expect(k.spinTime).toBeGreaterThan(0);
+  });
+
+  it('la Tuerca atraviesa a un kart en Trompo o inmune sin gastarse', () => {
+    const s = racing(1);
+    const k = s.karts[0];
+    const o = nut({ x: k.x - Math.sin(k.heading) * 2, z: k.z - Math.cos(k.heading) * 2, heading: k.heading, owner: 0, bounces: 1 });
+    s.objects.push(o);
+    k.spinTime = 5;
+    run(s, 0.1);
+    expect(s.objects).toHaveLength(1);
+    k.spinTime = 0;
+    k.spinImmune = 5;
+    o.x = k.x - Math.sin(k.heading) * 2;
+    o.z = k.z - Math.cos(k.heading) * 2;
+    o.heading = k.heading;
+    run(s, 0.1);
+    expect(s.objects).toHaveLength(1);
+  });
+
+  it('el sorteo da más Nitro a los últimos que al primero', () => {
+    const count = (pos: number): number => {
+      const rng = { s: 123 };
+      let n = 0;
+      for (let i = 0; i < 2000; i++) if (drawItem(rng, pos, 8) === 'nitro') n++;
+      return n;
+    };
+    expect(count(7)).toBeGreaterThan(count(0) * 2);
   });
 });
