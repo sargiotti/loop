@@ -1,6 +1,6 @@
 // Manejo arcade del kart. Puro: sin three ni DOM, determinista, solo dt.
 import type { Track } from './track';
-import { queryTrack, START_INDEX, WALL_MARGIN } from './track';
+import { kartWallMargin, queryTrack, KART_HALF_W, START_INDEX } from './track';
 import type { KartConfig } from './kartConfig';
 import { itemConfig } from './items';
 
@@ -55,7 +55,7 @@ const STOP_EPS = 0.3; // m/s: por debajo, el freno pasa a marcha atrás
 const DRIFT_STEER_MIN = 0.3; // |steer| mínimo para entrar al Derrape
 const DRIFT_SLIDE_RATE = 10; // 1/s, suavizado de la apertura visual
 const BOOST_FADE = 12; // m/s² de caída suave al terminar el Mini-turbo
-const TAKEOFF_EPS = 0.04; // m: cuánto tiene que caer el suelo bajo la trayectoria para despegar
+const TAKEOFF_EPS = 0.3; // m: cuánto tiene que caer el suelo bajo la trayectoria para despegar
 const MAX_GROUND_STEP = 0.8; // m por paso: más que eso es un escalón, no una pendiente
 const LAND_TOL = 0.8; // m: por debajo del borde de una plataforma que todavía se sube a ella
 const RESPAWN_RUNUP = 1.15; // × velocidad de la puerta
@@ -134,6 +134,27 @@ function respawn(k: KartState, track: Track, cfg: KartConfig): void {
   endDrift(k);
   k.respawnTime = cfg.respawnTime;
   k.respawnSpeed = br.gateSpeed * RESPAWN_RUNUP; // en una ruta con salto, sale ya a la velocidad de la puerta
+}
+
+// Respuesta a un muro: (nx, nz) = normal unitaria que apunta hacia el muro, (tx, tz) = su tangente.
+function wallHit(k: KartState, cfg: KartConfig, nx: number, nz: number, tx: number, tz: number, fx: number, fz: number): void {
+  const vn = k.vx * nx + k.vz * nz;
+  if (vn <= 0) return;
+  const spd = Math.hypot(k.vx, k.vz);
+  const f = (1 + cfg.wallBounce) * vn;
+  k.vx -= nx * f;
+  k.vz -= nz * f;
+  k.impact = Math.max(k.impact, vn);
+  // Pérdida de velocidad ∝ sin²(ángulo): de refilón casi nada, de frente bastante.
+  const sinA = Math.min(1, vn / Math.max(spd, 0.001));
+  const loss = 1 - cfg.wallSpeedLoss * sinA * sinA;
+  k.vx *= loss;
+  k.vz *= loss;
+  // El rumbo gira (poco) hacia la tangente de la pared para resbalar a lo largo; nunca más de 90° hacia ella.
+  const ts = fx * tx + fz * tz >= 0 ? 1 : -1;
+  let d = Math.atan2(ts * tx, ts * tz) - k.heading;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  k.heading += d * cfg.wallAlign;
 }
 
 export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: KartConfig, dt: number): void {
@@ -294,12 +315,12 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
     k.accelLong = dt > 0 ? (vf - vf0) / dt : 0;
   }
 
-  // Pared invisible.
+  // Pared invisible: el borde del kart (no su centro) toca la cara interior del muro visible.
   let q = queryTrack(track, k.x, k.z, q0.index, q0.branch, k.y);
   let pushed = false;
   k.trackHint = q.index;
   k.branch = q.branch;
-  const limit = q.w / 2 + WALL_MARGIN;
+  const limit = q.w / 2 + kartWallMargin(track);
   if (Math.abs(q.lateral) > limit) {
     pushed = true;
     const sm = track.branches[q.branch].samples[q.index];
@@ -309,25 +330,50 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
     const push = (Math.abs(q.lateral) - limit) * sign;
     k.x -= nx * push;
     k.z -= nz * push;
-    const vn = k.vx * nx + k.vz * nz;
-    if (vn * sign > 0) {
-      const spd = Math.hypot(k.vx, k.vz);
-      const f = (1 + cfg.wallBounce) * vn;
-      k.vx -= nx * f;
-      k.vz -= nz * f;
-      k.impact = Math.max(k.impact, Math.abs(vn));
-      // Pérdida de velocidad según el ángulo: de refilón casi nada, de frente bastante.
-      const loss = 1 - cfg.wallSpeedLoss * Math.min(1, Math.abs(vn) / Math.max(spd, 0.001));
-      k.vx *= loss;
-      k.vz *= loss;
-      // El rumbo gira hacia la tangente de la pared para resbalar a lo largo.
-      const ts = fx * sm.tx + fz * sm.tz >= 0 ? 1 : -1;
-      let d = Math.atan2(ts * sm.tx, ts * sm.tz) - k.heading;
-      d = Math.atan2(Math.sin(d), Math.cos(d));
-      k.heading += d * cfg.wallAlign;
-    }
-    q = queryTrack(track, k.x, k.z, q.index, q.branch, k.y); // el suelo bajo la posición ya corregida
+    wallHit(k, cfg, nx * sign, nz * sign, sm.tx, sm.tz, fx, fz);
   }
+  // Separadores (islas) de los empalmes: capsulas con la colisión igual a lo visible.
+  for (const gore of track.gores) {
+    const pts = gore.pts;
+    for (let i = 0; i + 1 < pts.length || (pts.length === 1 && i === 0); i++) {
+      const a = pts[i];
+      const b = pts[Math.min(i + 1, pts.length - 1)];
+      const ex = b.x - a.x;
+      const ez = b.z - a.z;
+      const l2 = ex * ex + ez * ez;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((k.x - a.x) * ex + (k.z - a.z) * ez) / l2)) : 0;
+      const cx = a.x + ex * t;
+      const cz = a.z + ez * t;
+      const dx = k.x - cx;
+      const dz = k.z - cz;
+      const d = Math.hypot(dx, dz);
+      const hw = a.hw + (b.hw - a.hw) * t;
+      // En la punta de una isla el radio crece con su semiancho (sin colisión invisible sobre el asfalto); el poste es entero.
+      const need = hw + (gore.kind === 'post' ? KART_HALF_W : KART_HALF_W * Math.min(1, hw / 0.8));
+      if (d >= need || Math.abs(a.y + (b.y - a.y) * t - k.y) > 2) continue;
+      const ux = d > 1e-6 ? dx / d : 1;
+      const uz = d > 1e-6 ? dz / d : 0;
+      k.x += ux * (need - d);
+      k.z += uz * (need - d);
+      pushed = true;
+      const el = Math.sqrt(l2);
+      // Poste (sin dirección): la tangente es la perpendicular a la normal; el signo lo elige wallHit según el rumbo.
+      wallHit(k, cfg, -ux, -uz, el > 0 ? ex / el : uz, el > 0 ? ez / el : -ux, fx, fz);
+    }
+  }
+  if (pushed) {
+    // Tras empujar contra una isla, vuelve a limitar contra el muro del borde.
+    q = queryTrack(track, k.x, k.z, q.index, q.branch, k.y);
+    const lim2 = q.w / 2 + kartWallMargin(track);
+    if (Math.abs(q.lateral) > lim2) {
+      const sm2 = track.branches[q.branch].samples[q.index];
+      const sg = q.lateral > 0 ? 1 : -1;
+      const pu = (Math.abs(q.lateral) - lim2) * sg;
+      k.x -= sm2.tz * pu;
+      k.z += sm2.tx * pu;
+      q = queryTrack(track, k.x, k.z, q.index, q.branch, k.y);
+    }
+  } // el suelo bajo la posición ya corregida
 
   // Vertical: pegado al suelo, despegue (el suelo cae más rápido que la gravedad, o no hay suelo) y aterrizaje.
   const g = cfg.gravity;

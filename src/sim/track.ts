@@ -34,6 +34,7 @@ export interface TrackData {
   checkpoints?: { s: number; w?: number }[];
   grid?: { firstRow: number; spacing: number; lateral: number[] };
   itemZones?: { id: string; s: number; lateral: number[]; count: number; risky?: { lateral: number }[] }[];
+  landmarks?: { id: string; kind: string; x: number; z: number; r?: number }[];
   boostPads?: { id: string; route?: string; s: number; lateral: number; len: number; w: number }[];
   routes?: RouteData[];
 }
@@ -89,6 +90,26 @@ export interface ItemSpot {
   z: number;
 }
 
+// Separador (isla) entre una ruta B y la principal, desde que sus asfaltos dejan de superponerse hasta que
+// cada una tiene su propio muro. Polilínea con semiancho; el kart choca contra ella como contra un muro.
+export interface GorePoint {
+  x: number;
+  z: number;
+  y: number;
+  hw: number; // semiancho
+  ya: number; // altura del borde del asfalto de la principal / de la ruta (para dibujar la isla)
+  yb: number;
+  ax: number; // borde del lado de la principal (x, z) y de la ruta (para dibujar)
+  az: number;
+  bx: number;
+  bz: number;
+}
+export interface Gore {
+  kind: 'gore' | 'post'; // isla de empalme o poste suelto (brasero): ambos son obstáculos con colisión
+  branch: number; // ruta B a la que acompaña
+  pts: GorePoint[];
+}
+
 export interface Track {
   samples: TrackSample[]; // rama principal (= branches[0].samples)
   length: number;
@@ -99,9 +120,18 @@ export interface Track {
   pads: BoostPad[];
   itemSpots: ItemSpot[] | null; // posiciones de las Cajas (null: por porcentaje de vuelta)
   grid: { firstRow: number; spacing: number; lateral: [number, number]; stagger: number } | null;
+  gores: Gore[];
 }
 
-export const WALL_MARGIN = 4; // m más allá del borde de la Pista: la pared invisible (kart y Tuerca)
+export const SHOULDER_W = 1.5; // m de banquina entre el borde de la Pista y la cara interior del muro
+export const WALL_T = 0.5; // m de espesor del muro visible
+export const KART_HALF_W = 0.8; // m: el borde del kart (no su centro) es el que toca el muro
+export const WALL_MARGIN = SHOULDER_W + WALL_T; // cara exterior del muro
+export const KART_WALL_MARGIN = SHOULDER_W - KART_HALF_W; // el centro del kart llega hasta aquí desde el borde de la Pista
+export const LEGACY_WALL_MARGIN = 4; // Pistas formato 1: su .glb conserva el muro viejo (pared del centro del kart y de la Tuerca)
+// Distancia del borde de la Pista hasta donde llega el centro del kart / de la Tuerca.
+export const kartWallMargin = (t: Track): number => (t.flat ? LEGACY_WALL_MARGIN : KART_WALL_MARGIN);
+export const nutWallMargin = (t: Track): number => (t.flat ? LEGACY_WALL_MARGIN : SHOULDER_W);
 
 export interface TrackQuery {
   index: number; // muestra más cercana (de su rama)
@@ -287,6 +317,7 @@ export function buildTrack(data: TrackData): Track {
     pads: [],
     itemSpots: null,
     grid: null,
+    gores: [],
   };
   if (planar) return track;
 
@@ -295,6 +326,20 @@ export function buildTrack(data: TrackData): Track {
   if (data.grid) {
     const l = data.grid.lateral;
     track.grid = { firstRow: data.grid.firstRow, spacing: data.grid.spacing, lateral: [l[0], l[1]], stagger: 4 };
+  }
+  track.gores = buildGores(track);
+  // Brasero de la Galería: un poste con colisión sobre el centro de la ruta.
+  for (const lm of data.landmarks ?? []) {
+    if (lm.kind !== 'brazier') continue;
+    let best: { bi: number; i: number; d: number } | null = null;
+    branches.forEach((br, bi) => br.samples.forEach((sm, i) => {
+      const d = Math.hypot(sm.x - lm.x, sm.z - lm.z);
+      if (!best || d < best.d) best = { bi, i, d };
+    }));
+    if (!best) continue;
+    const { bi, i } = best as { bi: number; i: number; d: number };
+    const sm = branches[bi].samples[i];
+    track.gores.push({ kind: 'post', branch: bi, pts: [{ x: sm.x, z: sm.z, y: sm.y, hw: 1.1, ya: sm.y, yb: sm.y, ax: sm.x, az: sm.z, bx: sm.x, bz: sm.z }] });
   }
   const surfaceY = (br: Branch, i: number, lateral: number): number => br.samples[i].y - lateral * Math.tan(br.samples[i].bank);
   for (const p of data.boostPads ?? []) {
@@ -322,6 +367,64 @@ export function buildTrack(data: TrackData): Track {
     track.itemSpots = spots;
   }
   return track;
+}
+
+export const GORE_MAX_GAP = 4.3; // m entre asfaltos hasta los que la isla rellena el hueco
+
+// Islas en el arranque y la llegada de cada ruta B: ahí donde el hueco entre los dos asfaltos va de 0 a GORE_MAX_GAP.
+function buildGores(track: Track): Gore[] {
+  const main = track.branches[0];
+  const out: Gore[] = [];
+  const nearestMain = (x: number, z: number, y: number): number => {
+    let best = -1;
+    let bd = Infinity;
+    for (let i = 0; i < main.samples.length; i++) {
+      const m = main.samples[i];
+      if (Math.abs(m.y - y) > 5) continue;
+      const d = (m.x - x) ** 2 + (m.z - z) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    }
+    return best;
+  };
+  track.branches.forEach((br, bi) => {
+    if (br.closed) return;
+    for (const atEnd of [false, true]) {
+      const pts: GorePoint[] = [];
+      let started = false;
+      for (let k = 0; k < Math.min(120, br.samples.length); k++) {
+        const r = br.samples[atEnd ? br.samples.length - 1 - k : k];
+        const mi = nearestMain(r.x, r.z, r.y);
+        if (mi < 0) continue;
+        const m = main.samples[mi];
+        const d = Math.hypot(r.x - m.x, r.z - m.z);
+        if (d < 0.01) continue;
+        const g = d - (m.w + r.w) / 2;
+        if (g <= 0) {
+          if (started) break;
+          continue;
+        }
+        if (g > GORE_MAX_GAP) break;
+        started = true;
+        const ux = (r.x - m.x) / d;
+        const uz = (r.z - m.z) / d;
+        const ea = m.w / 2;
+        const eb = d - r.w / 2;
+        const lat = (r.x - m.x) * m.tz - (r.z - m.z) * m.tx;
+        const ya = m.y - (lat >= 0 ? ea : -ea) * Math.tan(m.bank);
+        const lr = (m.x - r.x) * r.tz - (m.z - r.z) * r.tx;
+        const yb = r.y - (lr >= 0 ? r.w / 2 : -r.w / 2) * Math.tan(r.bank);
+        pts.push({
+          x: m.x + ux * (ea + eb) / 2, z: m.z + uz * (ea + eb) / 2, y: (ya + yb) / 2, hw: g / 2, ya, yb,
+          ax: m.x + ux * ea, az: m.z + uz * ea, bx: m.x + ux * eb, bz: m.z + uz * eb,
+        });
+      }
+      if (pts.length >= 2) out.push({ kind: 'gore', branch: bi, pts });
+    }
+  });
+  return out;
 }
 
 // s de la rama -> s de la ruta principal (las rutas B se mapean proporcionalmente entre from y to).

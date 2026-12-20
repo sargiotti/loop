@@ -44,7 +44,7 @@ describe('Pista formato 2', () => {
   it('arma la rama principal, las dos rutas B, los pads y las Cajas de las zonas', () => {
     expect(track.branches.map((b) => b.id)).toEqual(['main', 'roseton', 'galeria']);
     expect(track.length).toBeCloseTo(1961.7, 0);
-    expect(track.pads).toHaveLength(5);
+    expect(track.pads).toHaveLength(6);
     expect(track.itemSpots).toHaveLength(21); // 4 zonas de 5 + la caja arriesgada
     expect(track.checkpoints).toHaveLength(9);
     expect(Math.max(...track.samples.map((s) => s.y))).toBeCloseTo(21.5, 0);

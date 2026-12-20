@@ -52,19 +52,19 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   steerRate: 1.4, // era 2: mismos radios de giro a 0.7× la velocidad
   steerAtMax: 0.06,
   grip: 8,
-  offTrackMaxSpeed: 8.4, // era 12
+  offTrackMaxSpeed: 22, // ~78 % del crucero (28 m/s): fuera de la Pista solo frena un poco
   wallBounce: 0.3,
   kartBounce: 0.3,
   steerResponse: 8,
   steerRelease: 10,
   steerInputRate: 10,
-  wallAlign: 0.5,
+  wallAlign: 0.2, // era 0.5
   wallSpeedLoss: 0.5,
-  offTrackDecel: 4.9, // era 7
+  offTrackDecel: 4.9, // frenada suave
   // Valores ajustados por el usuario jugando (H1-03). Ojo: con drag lineal, la velocidad de crucero ronda accel/drag = 40 m/s,
   // por debajo de maxSpeed.
   driftMinSpeed: 11.5, // era 16.5
-  driftMinSpeedOffTrack: 5.6, // era 8; debajo de offTrackMaxSpeed (8.4)
+  driftMinSpeedOffTrack: 5.6, // era 8; debajo de offTrackMaxSpeed
   driftTurnMax: 1.12, // era 1.6
   driftTurnMin: 0.42, // era 0.6
   driftVisualAngle: 0.26,

@@ -30,7 +30,7 @@ export const botConfig = {
   brakeDecel: 15.4, // m/s² con los que planea frenar
   rubberBand: 0.03, // +3 % de velocidad tope si va muy atrás
   rubberGap: 60, // m detrás del líder para activarlo
-  driftYawMin: 0.8, // rad/s: deriva si la curva pide más giro que eso (el Derrape gira como mínimo ~0.6)
+  driftYawMin: 0.4, // rad/s: deriva si la curva pide más giro que eso (sin derrapar, a crucero el kart gira ~0.35)
   difficulties: {
     easy: { speedScale: 0.92, lineError: 2.2, steerGain: 1.6, driftLevel: 1, cornerSafety: 0.78 },
     normal: { speedScale: 0.97, lineError: 1.0, steerGain: 2.0, driftLevel: 2, cornerSafety: 0.85 },
@@ -61,11 +61,12 @@ export interface BotState {
   itemHold: number; // s con el mismo Ítem en mano
   take: number; // rama que eligió para la bifurcación que viene (0 = seguir por la principal)
   abort: boolean; // sale de la ruta B (arrancó sin la velocidad del salto)
+  bias: number; // m: empuje lateral hacia el interior de la curva que viene (para no rozar el muro exterior)
   decidedFor: number; // rama de la bifurcación ya sorteada en esta aproximación (0 = ninguna)
 }
 
 export function createBotState(index: number): BotState {
-  return { lane: 0, laneTarget: 0, laneTimer: 0.5 + index * 0.6, stuckTime: 0, reverseTime: 0, reverseSteer: 0, itemHold: 0, take: 0, abort: false, decidedFor: 0 };
+  return { lane: 0, laneTarget: 0, laneTimer: 0.5 + index * 0.6, stuckTime: 0, reverseTime: 0, reverseSteer: 0, itemHold: 0, take: 0, abort: false, bias: 0, decidedFor: 0 };
 }
 
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
@@ -141,8 +142,9 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
   // Línea: punto de la Pista `lookAhead` m adelante, sobre el carril.
   const look = cfg.lookAhead + cfg.lookAheadSpeed * speed;
   const tp = ahead(look);
-  const tx = tp.x + tp.tz * bot.lane;
-  const tz = tp.z - tp.tx * bot.lane;
+  const lane = bot.lane + bot.bias;
+  const tx = tp.x + tp.tz * lane;
+  const tz = tp.z - tp.tx * lane;
   const delta = wrap(Math.atan2(tx - kart.x, tz - kart.z) - kart.heading);
   // A mayor velocidad el kart gira menos por unidad de steer: se compensa con más ganancia.
   let steer = clamp(delta * dp.steerGain * (0.5 + speed / 40), -1, 1);
@@ -172,6 +174,10 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
       allowed = Math.min(allowed, Math.sqrt(vc * vc + 2 * cfg.brakeDecel * d));
     }
   }
+
+  // En una curva apunta hacia el lado interior (el kart se abre hacia afuera): menos roces con el muro y fuera de la Pista.
+  const biasTarget = kappaMid > 0.006 && cur.gateSpeed === 0 ? midSign * Math.min(1, kappaMid * 120) * Math.max(0, Math.min(2.2, here.w / 2 - 3.5)) : 0;
+  bot.bias += (biasTarget - bot.bias) * Math.min(1, 2.5 * dt);
 
   // Tope de velocidad por dificultad (+3 % si va muy atrás).
   const leader = race.racers.reduce((m, r) => Math.max(m, r.progress), -Infinity);

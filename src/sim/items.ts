@@ -1,7 +1,7 @@
 // Ítems: Cajas de Ítems, sorteo, ruleta y uso (H4-01). Sin three ni DOM, determinista.
 import type { KartState } from './kart';
 import type { Track } from './track';
-import { queryTrack, WALL_MARGIN } from './track';
+import { nutWallMargin, queryTrack } from './track';
 
 export type ItemKind = 'nitro' | 'bolt' | 'oil';
 export const ITEM_KINDS: ItemKind[] = ['nitro', 'bolt', 'oil'];
@@ -197,7 +197,7 @@ function stepObjects(karts: KartState[], objects: ItemObject[], track: Track, dt
       o.branch = q.branch;
       o.index = q.index;
       o.y = q.y + NUT_HEIGHT; // la Tuerca va siempre a la misma altura sobre la Pista
-      const limit = q.w / 2 + WALL_MARGIN;
+      const limit = q.w / 2 + nutWallMargin(track);
       if (Math.abs(q.lateral) > limit) {
         const sm = track.branches[q.branch].samples[q.index];
         const nx = sm.tz; // normal izquierda
