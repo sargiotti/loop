@@ -15,6 +15,7 @@ export const KINDS = {
   snap: 'snap',
   restart: 'restart',
   tournament: 'tournament',
+  slotBot: 'slotBot',
   ping: 'ping',
   pong: 'pong',
 } as const;
@@ -210,6 +211,12 @@ export function decodeSnap(data: unknown): Snap | null {
     outObjects.push({ kind, x: o[1], z: o[2], heading: o[3], owner: o[4], life: o[5], speed, bounces: 0, id: o[7] });
   }
   return { epoch, t, phase: PHASES[phase], countdownLeft, raceTime, karts: outKarts, racers: outRacers, boxes, objects: outObjects };
+}
+
+// `slotBot { slot }`: el kart `slot` pasó a manos de un Bot de reemplazo. Devuelve el slot o null.
+export function decodeSlotBot(data: unknown, slotCount: number): number | null {
+  const s = (data as { slot?: unknown } | null)?.slot;
+  return typeof s === 'number' && Number.isSafeInteger(s) && s >= 0 && s < slotCount ? s : null;
 }
 
 export function decodeStart(data: unknown): StartMsg | null {

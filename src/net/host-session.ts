@@ -2,6 +2,7 @@
 // por red y difunde snapshots a 20 Hz. ADR 0002.
 import { createFixedStepLoop, createSimState, restartSim, stepSim, STEP_SECONDS } from '../sim/loop';
 import type { SimState } from '../sim/loop';
+import { createBotState } from '../sim/bot';
 import { NO_INPUT } from '../sim/kart';
 import type { KartInput } from '../sim/kart';
 import type { Track } from '../sim/track';
@@ -23,6 +24,7 @@ export interface HostSession {
   alpha(): number;
   begin(): void; // difunde `start` a todos
   restart(): void; // Carrera nueva (solo Anfitrión): difunde `restart`. En Torneo: la siguiente Carrera, o Torneo nuevo si terminó
+  onBotTakeover(cb: (slot: number) => void): void; // un Invitado se fue y un Bot tomó su kart
   dispose(): void;
 }
 
@@ -60,6 +62,7 @@ export function createHostSession(
   let epoch = 0; // sube en cada restart
   let steps = 0; // pasos desde la parrilla
   let closed = false;
+  const takeoverCbs: ((slot: number) => void)[] = [];
 
   transport.on(KINDS.input, (data, from) => {
     if (closed) return;
@@ -89,7 +92,14 @@ export function createHostSession(
     if (closed || i === undefined) return;
     gone.add(id);
     lastSeq.delete(id);
-    sim.inputs[i] = { ...NO_INPUT }; // el Bot de reemplazo llega en H5
+    indexOf.delete(id); // no vuelve a tomar su kart
+    itemLatch[i] = false;
+    sim.inputs[i] = { ...NO_INPUT };
+    // Bot de reemplazo: mismo kart, Ítem, Puntos y nombre; la IA corre acá con la dificultad de la Sala.
+    slots[i] = { ...slots[i], id: `bot:left${i}`, bot: true };
+    sim.bots[i] = createBotState(i);
+    transport.send(KINDS.slotBot, { slot: i });
+    takeoverCbs.forEach((cb) => cb(i));
   });
 
   const loop = createFixedStepLoop((dt) => {
@@ -139,6 +149,7 @@ export function createHostSession(
       epoch++;
       transport.send(KINDS.restart, tournament ? { epoch, race: tournament.raceIndex + 1, points: tournament.points } : { epoch });
     },
+    onBotTakeover: (cb) => void takeoverCbs.push(cb),
     dispose() {
       closed = true;
     },

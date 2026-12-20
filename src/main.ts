@@ -165,7 +165,15 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     const botSlots = Array.from({ length: Math.max(0, Math.min(bots.count, 8 - players.length)) }, (_, i) => ({ id: `bot:${i}`, name: botName(i) }));
     botConfig.difficulty = bots.difficulty;
     const session = createHostSession(transport, { track, slots: players, bots: botSlots, localInput: () => e.keyboard.read(), mode });
-    const names = [...players.map((p) => p.name), ...botSlots.map((b) => botLabel(b.name))];
+    const names: string[] = [];
+    const refreshNames = (): void => {
+      session.slots.forEach((s, i) => (names[i] = s.bot ? botLabel(s.name) : s.name));
+    };
+    refreshNames();
+    session.onBotTakeover((i) => {
+      refreshNames();
+      e.hud.notify(t('botTakesOver').replace('{name}', session.slots[i].name));
+    });
     const restart = (): void => {
       if (session.sim.race.phase === 'finished') session.restart();
     };
@@ -196,7 +204,15 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
   // Invitado o Espectador
   const hostId = room.state?.hostId ?? '';
   const session = createClientSession(transport, { hostId, slots: start?.slots ?? [], start: start ?? undefined });
-  const names = session.slots.map((s) => (s.bot ? botLabel(s.name) : s.name));
+  const names: string[] = [];
+  const refreshNames = (): void => {
+    session.slots.forEach((s, i) => (names[i] = s.bot ? botLabel(s.name) : s.name));
+  };
+  refreshNames();
+  session.onBotTakeover((i) => {
+    refreshNames();
+    e.hud.notify(t('botTakesOver').replace('{name}', session.slots[i].name));
+  });
   e.hud.configure({ waitingHost: true });
   const inputLoop = createFixedStepLoop(() => session.sendInput(e.keyboard.read()));
   const leader = (): number => {

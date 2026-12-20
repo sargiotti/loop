@@ -5,7 +5,7 @@ import { NO_INPUT } from '../sim/kart';
 import { createMemoryNetwork } from './memory-transport';
 import { createHostSession } from './host-session';
 import { createClientSession, interpolateKart, lerpAngle } from './client-session';
-import { decodeSnap, decodeStart, encodeSnap } from './protocol';
+import { decodeSlotBot, decodeSnap, decodeStart, encodeSnap } from './protocol';
 import type { KartSnap } from './protocol';
 import { createSimState } from '../sim/loop';
 
@@ -150,5 +150,36 @@ describe('Carrera en red', () => {
     expect(msg!.slots[1]).toEqual({ id: 'bot:0', name: 'Rivet', bot: true });
     for (let i = 0; i < 100; i++) host.advance(100);
     expect(Math.hypot(host.sim.karts[1].vx, host.sim.karts[1].vz)).toBeGreaterThan(5);
+  });
+
+  it('un Invitado que se va a mitad de Carrera deja un Bot que sigue corriendo y suma Puntos', async () => {
+    const net = createMemoryNetwork();
+    const ht = net.join('host');
+    const gt = net.join('guest');
+    const slots = [{ id: 'host', name: 'H' }, { id: 'guest', name: 'G' }];
+    const host = createHostSession(ht, { track, slots, localInput: () => NO_INPUT, mode: 'tournament' });
+    const other = net.join('spec');
+    const watcher = createClientSession(other, { hostId: 'host', slots: [{ id: 'host', name: 'H' }, { id: 'guest', name: 'G' }] });
+    const got: number[] = [];
+    watcher.onBotTakeover((i) => got.push(i));
+    createClientSession(gt, { hostId: 'host', slots });
+    for (let i = 0; i < 30; i++) host.advance(200); // cuenta y arranque
+    const before = host.sim.race.racers[1].progress;
+    gt.leave();
+    await tick();
+    expect(host.slots[1]).toMatchObject({ name: 'G', bot: true });
+    expect(host.sim.bots[1]).not.toBeNull();
+    expect(got).toEqual([1]);
+    expect(watcher.slots[1].bot).toBe(true);
+    for (let i = 0; i < 3000 && host.sim.race.phase !== 'finished'; i++) host.advance(200);
+    expect(host.sim.race.racers[1].progress).toBeGreaterThan(before);
+    expect(host.sim.race.racers[1].finished).toBe(true);
+    expect(host.tournament!.gained).not.toBeNull();
+    expect(host.tournament!.points[1]).toBeGreaterThan(0);
+  });
+
+  it('slotBot con un slot inválido se rechaza', () => {
+    expect(decodeSlotBot({ slot: 1 }, 2)).toBe(1);
+    for (const bad of [{ slot: 2 }, { slot: -1 }, { slot: 0.5 }, { slot: '1' }, {}, null]) expect(decodeSlotBot(bad, 2)).toBeNull();
   });
 });

@@ -6,7 +6,7 @@ import { createRace } from '../sim/race';
 import type { Race } from '../sim/race';
 import type { KartInput, KartState } from '../sim/kart';
 import type { PeerId, Transport } from './transport';
-import { isPoints, decodeSnap, decodeTournament, encodeInput, KINDS, raceFromSnap } from './protocol';
+import { isPoints, decodeSlotBot, decodeSnap, decodeTournament, encodeInput, KINDS, raceFromSnap } from './protocol';
 import type { KartSnap, SlotInfo, Snap, StartMsg, TournamentView } from './protocol';
 
 export const INTERP_DELAY_MS = 100;
@@ -75,6 +75,7 @@ export interface ClientSession {
   readonly pingMs: number | null;
   readonly snapCount: number;
   tournament(): TournamentView | null; // null en Carrera única
+  onBotTakeover(cb: (slot: number) => void): void; // un Jugador se fue y un Bot tomó su kart (ya está en `slots`)
   sendInput(input: KartInput): void; // llamar cada paso de simulación; solo envía si cambia o pasan 100 ms
   view(): ClientView | null; // según el reloj estimado del Anfitrión
   viewAt(hostTime: number): ClientView | null;
@@ -144,6 +145,14 @@ export function createClientSession(
     const m = decodeTournament(data, opts.slots.length);
     if (m) tview = { race: m.race, total: m.total, points: m.points, gained: m.gained, lastOrder: m.lastOrder, done: m.done };
   });
+  const takeoverCbs: ((slot: number) => void)[] = [];
+  transport.on(KINDS.slotBot, (data, from) => {
+    if (closed || from !== opts.hostId) return;
+    const i = decodeSlotBot(data, opts.slots.length);
+    if (i === null || i === selfIndex || opts.slots[i].bot) return;
+    opts.slots[i] = { ...opts.slots[i], id: `bot:left${i}`, bot: true };
+    takeoverCbs.forEach((cb) => cb(i));
+  });
   transport.on(KINDS.pong, (data, from) => {
     if (from !== opts.hostId) return;
     const t0 = (data as { t?: unknown } | null)?.t;
@@ -198,6 +207,7 @@ export function createClientSession(
       return snaps.length;
     },
     tournament: () => tview,
+    onBotTakeover: (cb) => void takeoverCbs.push(cb),
     sendInput(input) {
       if (closed || selfIndex < 0) return;
       const t = now();

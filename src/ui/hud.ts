@@ -55,6 +55,8 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
   const raceLabel = el('top:calc(30% + 130px);left:0;right:0;text-align:center;font-size:32px;');
   const spinMsg = el('top:36%;left:0;right:0;text-align:center;font-size:56px;color:#ff3b30;display:none;');
   spinMsg.textContent = t('spunOut');
+  const notice = el('top:104px;left:0;right:0;text-align:center;font-size:24px;color:#ffd400;display:none;');
+  let noticeLeft = 0;
   const callout = el('top:64px;left:0;right:0;text-align:center;font-size:28px;');
 
   // Pantalla de resultados: panel centrado sobre el juego.
@@ -151,7 +153,17 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
       seenLaps = 0;
       calloutLeft = 0;
     },
+    // Aviso de 3 s arriba (p. ej. un Bot toma el kart de un Jugador que se fue).
+    notify(text: string): void {
+      notice.textContent = text;
+      noticeLeft = 3;
+      notice.style.display = 'block';
+    },
     update(view: HudView, dt: number): void {
+      if (noticeLeft > 0) {
+        noticeLeft -= dt;
+        if (noticeLeft <= 0) notice.style.display = 'none';
+      }
       const { race, raceTime, names, focus } = view;
       rollClock += dt;
       const it = view.item;
