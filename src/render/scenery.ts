@@ -103,7 +103,12 @@ function loadPiece(name: string): Promise<Piece> {
       const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
       const hullGeo = hull.geometry.clone().applyMatrix4(mesh.matrixWorld);
       geo.computeBoundingBox();
-      return { name, geo, hullGeo, mat: mesh.material as THREE.Material, hullMat: hull.material as THREE.Material, minY: geo.boundingBox?.min.y ?? 0 };
+      // Las mallas de 3DAIStudio son cáscaras abiertas (láminas de una sola cara): de espaldas se veían huecos o, con
+      // contorno, el negro del casco. Doble cara; la sombra sigue proyectándose con las caras traseras (sin acné).
+      const mat = mesh.material as THREE.Material;
+      mat.side = THREE.DoubleSide;
+      mat.shadowSide = THREE.BackSide;
+      return { name, geo, hullGeo, mat, hullMat: hull.material as THREE.Material, minY: geo.boundingBox?.min.y ?? 0 };
     });
     pieces.set(name, p);
   }
@@ -212,7 +217,7 @@ function lodSet(p: Piece): LodSet {
   }
   return s;
 }
-const flatMat = new THREE.MeshLambertMaterial({ color: 0x4a3f33 });
+const flatMat = new THREE.MeshLambertMaterial({ color: 0x4a3f33, side: THREE.DoubleSide, shadowSide: THREE.BackSide });
 
 interface ChunkGroup { obj: THREE.Group; lo: number; hi: number }
 interface Chunk { groups: ChunkGroup[]; cx: number; cz: number; r: number }
@@ -1151,7 +1156,9 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
   sc2.far = 260;
   sc2.updateProjectionMatrix();
   sun.shadow.bias = -0.0008;
-  sun.shadow.normalBias = 0.08;
+  // ~2,5 texeles del mapa (96 m / 1024): con menos, las caras que no miran al sol (bajo puentes, rosetón, vigas) se
+  // rayaban de acné; el toon les da luz directa (banda de 70/255) y el acné quedaba a la vista en superficies grandes.
+  sun.shadow.normalBias = 0.25;
   scene.add(sun.target);
 
   let clock = 0;

@@ -104,7 +104,11 @@ export function createInkPass(
   depthTexture.type = THREE.UnsignedIntType;
   const normalTarget = new THREE.WebGLRenderTarget(scaled(size.x), scaled(size.y), { depthTexture });
 
-  const normalMaterial = new THREE.MeshNormalMaterial();
+  // Un material de normales por cara (Front/Back/Double): cada malla usa el de su propio material, así el pase de
+  // normales dibuja exactamente las mismas caras que el de color (las mallas abiertas de doble cara de la ambientación
+  // escriben normal y profundidad también de espaldas, y las de una cara no aparecen donde el color no las muestra).
+  const normalMaterials = [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide].map((side) => new THREE.MeshNormalMaterial({ side }));
+  const toNormal = (m: THREE.Material): THREE.Material => normalMaterials[m.side];
   const quadMaterial = new THREE.ShaderMaterial({
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -131,6 +135,8 @@ export function createInkPass(
   const quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   const hidden: THREE.Object3D[] = [];
+  const swapped: THREE.Mesh[] = [];
+  const original: (THREE.Material | THREE.Material[])[] = [];
   const clear = new THREE.Color();
 
   function resize(): void {
@@ -155,6 +161,8 @@ export function createInkPass(
 
       // 2) Normales + profundidad, sin contornos de casco, partículas ni transparentes.
       hidden.length = 0;
+      swapped.length = 0;
+      original.length = 0;
       scene.traverse((o) => {
         const m = o as THREE.Mesh;
         const mat = m.material as THREE.Material | undefined;
@@ -164,9 +172,15 @@ export function createInkPass(
           (o as THREE.Sprite).isSprite ||
           (o as THREE.Line).isLine ||
           (mat !== undefined && !Array.isArray(mat) && mat.transparent);
-        if (skip && o.visible) {
-          o.visible = false;
-          hidden.push(o);
+        if (skip) {
+          if (o.visible) {
+            o.visible = false;
+            hidden.push(o);
+          }
+        } else if (m.isMesh) {
+          swapped.push(m);
+          original.push(m.material);
+          m.material = Array.isArray(m.material) ? m.material.map(toNormal) : toNormal(m.material);
         }
       });
       const bg = scene.background;
@@ -174,11 +188,15 @@ export function createInkPass(
       const clearAlpha = renderer.getClearAlpha();
       scene.background = null;
       renderer.setClearColor(0x8080ff, 1);
-      scene.overrideMaterial = normalMaterial;
+      // El mapa de sombras ya se dibujó en el pase de color: sin esto se redibujaba con los materiales de normales
+      // (otro pase de sombras por frame y programas de profundidad nuevos en plena Carrera).
+      const shadowAuto = renderer.shadowMap.autoUpdate;
+      renderer.shadowMap.autoUpdate = false;
       renderer.setRenderTarget(normalTarget);
       renderer.clear();
       renderer.render(scene, camera);
-      scene.overrideMaterial = null;
+      renderer.shadowMap.autoUpdate = shadowAuto;
+      swapped.forEach((m, i) => (m.material = original[i]));
       scene.background = bg;
       renderer.setClearColor(clear, clearAlpha);
       for (const o of hidden) o.visible = true;

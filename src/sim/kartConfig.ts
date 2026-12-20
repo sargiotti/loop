@@ -50,7 +50,7 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   reverseMax: 5.6, // era 8
   drag: 0.4,
   steerRate: 1.4, // era 2: mismos radios de giro a 0.7× la velocidad
-  steerAtMax: 0.06,
+  steerAtMax: 0.3, // era 0.06: a tope casi no doblaba (radio ~400 m); ahora ~80 m
   grip: 8,
   offTrackMaxSpeed: 22, // ~78 % del crucero (28 m/s): fuera de la Pista solo frena un poco
   wallBounce: 0.3,
