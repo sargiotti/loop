@@ -8,6 +8,8 @@ import { createDriftFx } from './drift-fx';
 import { createKartMotion } from './kart-motion';
 import { createInkPass } from './ink-pass';
 import { createItemsRender } from './items';
+import { createScenery, dressRoad } from './scenery';
+import type { Scenery } from './scenery';
 import type { ItemObject } from '../sim/items';
 
 export interface KartFrame {
@@ -88,7 +90,8 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   const chase = createChaseCamera(camera, floorAt);
   const ink = createInkPass(renderer, scene, camera);
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+  const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+  scene.add(ambient);
   const sun = new THREE.DirectionalLight(0xffffff, 1.2);
   sun.position.set(5, 10, 7);
   scene.add(sun);
@@ -96,8 +99,14 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   const itemsFx = createItemsRender(scene, track);
   let trackMesh: THREE.Group | null = null;
   let trackToken = 0;
+  let scenery: Scenery | null = null;
   const loadTrack = (id: string): void => {
     const token = ++trackToken;
+    if (scenery) {
+      scene.remove(scenery.group);
+      scenery.dispose(); // vuelve las luces y la niebla a los valores por defecto
+      scenery = null;
+    }
     if (trackMesh) {
       scene.remove(trackMesh);
       if (trackMesh.userData.procedural) disposeTree(trackMesh); // el GLB cacheado no se libera
@@ -108,6 +117,16 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       if (token !== trackToken) return; // se cambió de Pista mientras cargaba
       trackMesh = mesh;
       scene.add(mesh);
+      if (id !== 'nave-quemada') return;
+      dressRoad(mesh);
+      void createScenery(track, { scene, ambient, sun, renderer }).then((sc) => {
+        if (token !== trackToken) {
+          sc.dispose();
+          return;
+        }
+        scenery = sc;
+        scene.add(sc.group);
+      });
     });
   };
   loadTrack(trackId);
@@ -181,6 +200,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       const fo = frames[focus];
       focusFrame = fo ?? null;
       if (fo) chase.update(fo, dtSeconds);
+      if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z);
       ink.render();
     },
   };
