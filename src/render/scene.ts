@@ -7,7 +7,9 @@ import type { KartPose } from './kart-model';
 import { createContactShadow, KART_ORDER } from './contact-shadow';
 import { createRoadPoint, createRoadSurface } from './road-surface';
 import { createChaseCamera } from './camera';
-import { createDriftFx } from './drift-fx';
+import { createFlame } from './drift-fx';
+import { createWheelFx, createWheelTrail } from './wheel-fx';
+import type { WheelTrail } from './wheel-fx';
 import { createKartMotion } from './kart-motion';
 import { createInkPass } from './ink-pass';
 import { createItemsRender } from './items';
@@ -55,6 +57,8 @@ export interface RenderScene {
   render(frames: KartFrame[], focus: number, dtSeconds: number, boxes?: boolean[], objects?: ItemObject[]): void;
   // Cambia de Pista (Torneo con varias Pistas): reemplaza la malla de la carretera y las Cajas.
   setTrack(id: string, track: Track): void;
+  // Empieza otra Carrera: borra lo que quedó en el piso.
+  restart(): void;
 }
 
 const TILT_RATE = 25; // 1/s: el kart copia la inclinación del suelo
@@ -110,6 +114,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   scene.add(sun);
 
   const itemsFx = createItemsRender(scene, track);
+  const wheelFx = createWheelFx(scene);
   let trackMesh: THREE.Group | null = null;
   let trackToken = 0;
   let scenery: Scenery | null = null;
@@ -155,7 +160,8 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     tilt: THREE.Group;
     motion: ReturnType<typeof createKartMotion>;
     model: THREE.Group | null;
-    fx: ReturnType<typeof createDriftFx> | null;
+    flame: ReturnType<typeof createFlame> | null;
+    rear: { node: THREE.Object3D; trail: WheelTrail }[]; // ruedas traseras
     wasDrifting: boolean;
     hopT: number; // >= HOP_TIME: sin salto
     shadow: boolean; // el modelo proyecta sombra
@@ -176,14 +182,15 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     root.add(tilt);
     scene.add(root);
     const slot: KartSlot = {
-      root, tilt, motion: createKartMotion(), model: null, fx: null, wasDrifting: false, hopT: HOP_TIME, shadow: true, pitch: 0, roll: 0,
+      root, tilt, motion: createKartMotion(), model: null, flame: null, rear: [], wasDrifting: false, hopT: HOP_TIME, shadow: true, pitch: 0, roll: 0,
       lift: NaN, contact: createContactShadow(scene), wheels: [], ground: [0, 0, 0, 0], pose: { steer: 0, wheelSpin: 0 },
     };
     slots.push(slot);
     void createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length] }).then((k) => {
       slot.model = k;
       tilt.add(k);
-      slot.fx = createDriftFx(scene, k);
+      slot.flame = createFlame(k);
+      for (const name of ['wheel_rl', 'wheel_rr']) slot.rear.push({ node: k.getObjectByName(name)!, trail: createWheelTrail() });
       for (const name of WHEEL_NAMES) {
         const p = k.getObjectByName(name)!.position;
         slot.wheels.push(p.x, p.z);
@@ -228,7 +235,11 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       itemsFx.setTrack(t);
       road = createRoadSurface(id, t);
       for (const slot of slots) slot.lift = NaN;
+      wheelFx.clear();
       loadTrack(id);
+    },
+    restart(): void {
+      wheelFx.clear();
     },
     render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = [], objects: ItemObject[] = []): void {
       clock += dtSeconds;
@@ -314,13 +325,18 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
           slot.contact.update(f.x, f.z, here, height, facing + Math.PI, slopeX, slopeZ);
         }
         slot.root.updateMatrixWorld(true);
-        slot.fx?.update(f.drifting, f.driftLevel, f.boosting, dtSeconds, f.nitro);
+        for (let r = 0; r < slot.rear.length; r++) {
+          const { node, trail } = slot.rear[r];
+          wheelFx.wheel(trail, f, road, node, slot.tilt.matrixWorld.elements, grounded && hop < 0.03, dtSeconds);
+        }
+        slot.flame?.update(f.boosting, dtSeconds, f.nitro);
       });
+      wheelFx.update(dtSeconds);
       const fo = frames[focus];
       focusFrame = fo ?? null;
       if (fo) chase.update(fo, dtSeconds, land);
       if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z);
-      if (!warmed && trackMesh && !sceneryPending && slots.length > 0 && slots.every((sl) => sl.model && sl.fx)) {
+      if (!warmed && trackMesh && !sceneryPending && slots.length > 0 && slots.every((sl) => sl.model && sl.flame)) {
         warmed = true;
         warmUp();
         probe?.mark('warm');

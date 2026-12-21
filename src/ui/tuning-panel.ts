@@ -5,6 +5,7 @@ import type { KartConfig } from '../sim/kartConfig';
 import { t } from './strings';
 import { BOT_DIFFICULTIES, botConfig } from '../sim/bot';
 import { cameraConfig, defaultCameraConfig } from '../render/camera';
+import { defaultFxConfig, fxConfig } from '../render/fx-config';
 import { defaultInkConfig, inkConfig } from '../render/ink-pass';
 import { defaultMotionConfig, motionConfig } from '../render/kart-motion';
 
@@ -57,6 +58,15 @@ const MOTION_RANGES: Record<keyof typeof motionConfig, [number, number, number]>
   shadowOpacity: [0, 1, 0.01],
   shadowSpread: [0, 1, 0.01],
   shadowFade: [0, 3, 0.05],
+};
+
+const FX_RANGES: Record<keyof typeof fxConfig, [number, number, number]> = {
+  sparkRate: [0, 90, 1],
+  sparkSize: [0, 0.4, 0.01],
+  markOpacity: [0, 1, 0.01],
+  markLife: [0, 40, 1],
+  markFade: [0, 10, 0.5],
+  markWidth: [0.05, 0.5, 0.01],
 };
 
 type ScalarKey = Exclude<keyof KartConfig, 'driftLevels' | 'boostTime'>;
@@ -149,6 +159,11 @@ export function createTuningPanel(): void {
     const [min, max, step] = MOTION_RANGES[key];
     feel.add(motionConfig, key, min, max, step);
   }
+  const effects = gui.addFolder(t('effects'));
+  for (const key of Object.keys(FX_RANGES) as (keyof typeof fxConfig)[]) {
+    const [min, max, step] = FX_RANGES[key];
+    effects.add(fxConfig, key, min, max, step);
+  }
   const itemsFolder = gui.addFolder(t('items'));
   itemsFolder.add(itemConfig, 'nitroTime', 0.2, 6, 0.05);
   itemsFolder.add(itemConfig, 'nitroSpeed', 0, 40, 0.5);
@@ -174,7 +189,7 @@ export function createTuningPanel(): void {
   inkFolder.add(inkConfig, 'fadeDistance', 10, 300, 1);
   gui.add(
     {
-      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, items: itemConfig, camera: cameraConfig, ink: inkConfig, motion: motionConfig }, null, 2)),
+      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, items: itemConfig, camera: cameraConfig, ink: inkConfig, motion: motionConfig, effects: fxConfig }, null, 2)),
     },
     'copy',
   ).name(t('copyConfig'));
@@ -189,6 +204,7 @@ export function createTuningPanel(): void {
         Object.assign(itemConfig, defaultItemConfig);
         Object.assign(cameraConfig, defaultCameraConfig);
         Object.assign(motionConfig, defaultMotionConfig);
+        Object.assign(fxConfig, defaultFxConfig);
         Object.assign(inkConfig, defaultInkConfig);
         gui.controllersRecursive().forEach((c) => c.updateDisplay());
       },

@@ -76,6 +76,7 @@ function createEngine(firstTrack: string) {
   let fpsWindow = 0;
   let fpsText = '';
   let raf = 0;
+  let lastPhase = '';
 
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyR') source?.restart?.();
@@ -98,8 +99,10 @@ function createEngine(firstTrack: string) {
         f.wheelSpin = wheelSpins[i];
       });
       const focus = source.focus();
-      scene.render(fr, focus, dt / 1000, source.boxes(), source.objects());
       const view = source.hud();
+      if (view.race.phase === 'countdown' && lastPhase !== 'countdown') scene.restart(); // Carrera nueva, también en la misma Pista
+      lastPhase = view.race.phase;
+      scene.render(fr, focus, dt / 1000, source.boxes(), source.objects());
       hud.update(view, dt / 1000);
       input.touch.setGameActive(view.race.phase !== 'finished');
       rollClock += dt / 1000;
@@ -128,6 +131,7 @@ function createEngine(firstTrack: string) {
       source = s;
       input.touch.requestFullscreen();
       wheelSpins = [];
+      lastPhase = '';
       last = performance.now();
       raf = requestAnimationFrame(frame);
     },

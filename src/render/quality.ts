@@ -17,5 +17,7 @@ export const quality = {
   maxPixelRatio: low ? 1.5 : 2,
   sceneryScale: low ? 0.6 : 1, // multiplica las distancias de dibujo de la ambientación
   inkScale: low ? 0.5 : 1, // resolución del pase de tinta
+  particleScale: low ? 0.5 : 1, // multiplica la cantidad de partículas
+  markLifeScale: low ? 0.4 : 1, // multiplica la duración de las marcas de Derrape (20 s -> 8 s)
   ownShadowsOnly: low, // solo el kart propio proyecta sombra
 };
