@@ -6,7 +6,9 @@ export type QualityLevel = 'low' | 'high';
 export type QualityChoice = 'auto' | QualityLevel;
 
 const KEY = 'loop.quality';
-export const qualityForced = (): boolean => ['low', 'high'].includes(new URLSearchParams(location.search).get('quality') ?? '');
+// En los tests no hay página.
+const queryQuality = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('quality'));
+export const qualityForced = (): boolean => ['low', 'high'].includes(queryQuality() ?? '');
 export function getQualityChoice(): QualityChoice {
   const v = readPref(KEY);
   return v === 'low' || v === 'high' ? v : 'auto';
@@ -14,8 +16,9 @@ export function getQualityChoice(): QualityChoice {
 export const setQualityChoice = (v: QualityChoice): void => writePref(KEY, v);
 
 export function detectQuality(): QualityLevel {
-  const forced = new URLSearchParams(location.search).get('quality');
+  const forced = queryQuality();
   if (forced === 'low' || forced === 'high') return forced;
+  if (typeof window === 'undefined') return 'high';
   const chosen = getQualityChoice();
   if (chosen !== 'auto') return chosen;
   const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
