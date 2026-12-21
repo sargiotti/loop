@@ -1,0 +1,40 @@
+// Valores del audio de manejo (S-01). El panel de ajuste los edita en vivo; un volumen en 0 apaga ese sonido.
+export const audioConfig = {
+  // Volumen de cada capa.
+  engine: 0.24,
+  road: 0.2,
+  gravel: 0.24, // fuera de la Pista
+  squeal: 0.16, // chirrido del Derrape
+  chime: 0.26, // aviso de nivel del Derrape
+  turbo: 0.42, // Mini-turbo
+  nitro: 0.6,
+  scrape: 0.3, // roce contra un muro u otro kart
+  hit: 0.95, // choque
+  land: 0.75, // aterrizaje
+  spin: 0.3, // Trompo
+  rivals: 0.75, // los otros karts, respecto de lo mismo en el propio
+  // Motor.
+  idleHz: 48, // explosiones por segundo en ralentí
+  topHz: 172, // y a tope de cada marcha
+  gear1: 8, // m/s en los que termina cada marcha
+  gear2: 15,
+  gear3: 22.5,
+  gear4: 36,
+  gearDrop: 0.66, // 0..1: giro al entrar en una marcha nueva (1 = sin caída)
+  gearHysteresis: 0.16, // baja de marcha a esta fracción por debajo de donde subió
+  offLoad: 0.5, // volumen del motor al soltar, respecto de acelerando
+  airPitch: 1.08,
+  boostPitch: 1.05,
+  nitroPitch: 1.1,
+  // Golpes (m/s contra el obstáculo).
+  hitMin: 1.5, // por debajo no es un choque
+  scrapeMax: 6, // hasta acá suena a raspón
+  hitFull: 24, // golpe completo
+  landMin: 2.5, // m/s de caída
+  landFull: 13,
+  // Otros karts.
+  rivalRange: 60, // m a los que ya no se oyen
+  doppler: 0.5, // 1 = real
+};
+export type AudioConfig = typeof audioConfig;
+export const defaultAudioConfig: Readonly<AudioConfig> = Object.freeze({ ...audioConfig });

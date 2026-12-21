@@ -5,6 +5,7 @@ import type { KartConfig } from '../sim/kartConfig';
 import { t } from './strings';
 import { BOT_DIFFICULTIES, botConfig } from '../sim/bot';
 import { cameraConfig, defaultCameraConfig } from '../render/camera';
+import { audioConfig, defaultAudioConfig } from '../audio/audio-config';
 import { defaultFxConfig, fxConfig } from '../render/fx-config';
 import { defaultInkConfig, inkConfig } from '../render/ink-pass';
 import { defaultMotionConfig, motionConfig } from '../render/kart-motion';
@@ -67,6 +68,40 @@ const FX_RANGES: Record<keyof typeof fxConfig, [number, number, number]> = {
   markLife: [0, 40, 1],
   markFade: [0, 10, 0.5],
   markWidth: [0.05, 0.5, 0.01],
+};
+
+const AUDIO_RANGES: Record<keyof typeof audioConfig, [number, number, number]> = {
+  engine: [0, 1, 0.01],
+  road: [0, 1, 0.01],
+  gravel: [0, 1, 0.01],
+  squeal: [0, 1, 0.01],
+  chime: [0, 1, 0.01],
+  turbo: [0, 1, 0.01],
+  nitro: [0, 1, 0.01],
+  scrape: [0, 1, 0.01],
+  hit: [0, 1.5, 0.01],
+  land: [0, 1.5, 0.01],
+  spin: [0, 1, 0.01],
+  rivals: [0, 1, 0.01],
+  idleHz: [20, 100, 1],
+  topHz: [80, 300, 1],
+  gear1: [3, 15, 0.5],
+  gear2: [8, 25, 0.5],
+  gear3: [12, 32, 0.5],
+  gear4: [20, 60, 0.5],
+  gearDrop: [0.3, 1, 0.01],
+  gearHysteresis: [0.05, 0.5, 0.01],
+  offLoad: [0, 1, 0.01],
+  airPitch: [1, 1.5, 0.01],
+  boostPitch: [1, 1.5, 0.01],
+  nitroPitch: [1, 1.5, 0.01],
+  hitMin: [0.5, 5, 0.1],
+  scrapeMax: [2, 15, 0.5],
+  hitFull: [10, 40, 0.5],
+  landMin: [0.5, 8, 0.1],
+  landFull: [4, 25, 0.5],
+  rivalRange: [10, 150, 1],
+  doppler: [0, 2, 0.05],
 };
 
 type ScalarKey = Exclude<keyof KartConfig, 'driftLevels' | 'boostTime'>;
@@ -171,6 +206,11 @@ export function createTuningPanel(): void {
     const [min, max, step] = FX_RANGES[key];
     effects.add(fxConfig, key, min, max, step);
   }
+  const sound = gui.addFolder(t('sound'));
+  for (const key of Object.keys(AUDIO_RANGES) as (keyof typeof audioConfig)[]) {
+    const [min, max, step] = AUDIO_RANGES[key];
+    sound.add(audioConfig, key, min, max, step);
+  }
   const itemsFolder = gui.addFolder(t('items'));
   itemsFolder.add(itemConfig, 'nitroTime', 0.2, 6, 0.05);
   itemsFolder.add(itemConfig, 'nitroSpeed', 0, 40, 0.5);
@@ -196,7 +236,7 @@ export function createTuningPanel(): void {
   inkFolder.add(inkConfig, 'fadeDistance', 10, 300, 1);
   gui.add(
     {
-      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, items: itemConfig, camera: cameraConfig, ink: inkConfig, motion: motionConfig, effects: fxConfig }, null, 2)),
+      copy: () => void navigator.clipboard.writeText(JSON.stringify({ ...kartConfig, items: itemConfig, camera: cameraConfig, ink: inkConfig, motion: motionConfig, effects: fxConfig, audio: audioConfig }, null, 2)),
     },
     'copy',
   ).name(t('copyConfig'));
@@ -212,6 +252,7 @@ export function createTuningPanel(): void {
         Object.assign(cameraConfig, defaultCameraConfig);
         Object.assign(motionConfig, defaultMotionConfig);
         Object.assign(fxConfig, defaultFxConfig);
+        Object.assign(audioConfig, defaultAudioConfig);
         Object.assign(inkConfig, defaultInkConfig);
         gui.controllersRecursive().forEach((c) => c.updateDisplay());
       },

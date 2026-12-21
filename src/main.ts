@@ -20,6 +20,8 @@ import { botConfig } from './sim/bot';
 import { createHud } from './ui/hud';
 import type { HudView } from './ui/hud';
 import { createLoadingScreen } from './ui/loading';
+import { createSoundControl } from './ui/sound-control';
+import { gameAudio } from './audio';
 import { showLobby } from './ui/lobby';
 import type { BotChoice, LobbyHandlers } from './ui/lobby';
 import { createHostSession } from './net/host-session';
@@ -63,6 +65,9 @@ const itemView = (sim: SimState, i: number): { item: ItemKind | null; roll: numb
 // Lo que muestra la pantalla de carga de lo que espera la sesión (sin el Jugador de esta pantalla).
 const waitView = (w: { slots: number[]; left: number | null } | null, names: string[], self: number) =>
   w && { names: w.slots.filter((i) => i !== self).map((i) => names[i]), seconds: w.left === null ? null : Math.ceil(w.left / 1000) };
+
+// Botón de sonido: del lobby a la Carrera y de vuelta. Las herramientas (`?kart`, `?nettest`) no lo llevan.
+const soundControl = params.has('kart') || params.has('nettest') ? null : createSoundControl(document.body, gameAudio);
 
 // Motor único: escena, HUD, teclado y bucle de frames. Se crea al primer uso y se reutiliza entre Carreras.
 let engine: ReturnType<typeof createEngine> | null = null;
@@ -117,11 +122,15 @@ function createEngine(firstTrack: string) {
       });
       const focus = source.focus();
       const view = source.hud();
-      if (view.race.phase === 'countdown' && lastPhase !== 'countdown') scene.restart(); // Carrera nueva, también en la misma Pista
+      if (view.race.phase === 'countdown' && lastPhase !== 'countdown') {
+        scene.restart(); // Carrera nueva, también en la misma Pista
+        gameAudio.restart();
+      }
       lastPhase = view.race.phase;
       scene.render(fr, focus, dt / 1000, source.boxes(), source.objects());
       drawn = true;
       hud.update(view, dt / 1000);
+      gameAudio.frame(fr, focus, dt / 1000, !loading.covering);
       input.touch.setGameActive(!loading.covering && view.race.phase !== 'finished');
       rollClock += dt / 1000;
       const it = view.item;
@@ -148,6 +157,7 @@ function createEngine(firstTrack: string) {
     run(s: Source): void {
       this.stop();
       source = s;
+      soundControl?.setPlace('race');
       input.touch.requestFullscreen();
       wheelSpins = [];
       lastPhase = '';
@@ -162,6 +172,8 @@ function createEngine(firstTrack: string) {
       source?.dispose();
       source = null;
       loading.hide();
+      gameAudio.stop();
+      soundControl?.setPlace('lobby');
     },
   };
 }
