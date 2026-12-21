@@ -4,6 +4,8 @@ import type { Branch, Gore, Track } from '../sim/track';
 import type { Terrain } from './terrain';
 import { CELL, buildRoadIndex, edgeCover, freeBeyond, overlap, STRIPE_RAISE, stripeLift, stripeSpans, surf, tipSpan } from './road-overlap';
 import type { RoadIndex } from './road-overlap';
+import { createFloorCoords, FLOOR } from './road-floor';
+import type { FloorCoord } from './road-floor';
 import { MARK_RAISE, START_CELL, STRIPE_W, SEAM_W, branchRaise, createRoadPoint, createRoadSurface } from './road-surface';
 
 // Malla de la carretera de una Pista 3D (formato 2) armada desde las mismas muestras que la simulación:
@@ -49,13 +51,23 @@ const C = {
 
 type V3 = [number, number, number];
 
-// Acumula triángulos con color plano por cara.
+// Acumula triángulos con color plano por cara. `floor` y `coord`: clase de piso y coordenadas de Pista de lo que se agrega
+// (ver road-floor); sin `coord`, el piso no lleva dibujo de zona.
 class Mesher {
   pos: number[] = [];
   col: number[] = [];
+  road: number[] = [];
+  zone: number[] = [];
+  floor = FLOOR.none;
+  coord: ((p: V3) => FloorCoord) | null = null;
   tri(a: V3, b: V3, c: V3, color: THREE.Color): void {
     this.pos.push(...a, ...b, ...c);
     for (let i = 0; i < 3; i++) this.col.push(color.r, color.g, color.b);
+    for (const p of [a, b, c]) {
+      const q = this.floor !== FLOOR.none && this.coord ? this.coord(p) : null;
+      this.road.push(q?.s ?? 0, q?.lat ?? 0, this.floor, q?.edge ?? 0);
+      for (let k = 0; k < 4; k++) this.zone.push(Math.round((q?.zone[k] ?? 0) * 255));
+    }
   }
   // Cuadrilátero a-b-c-d en sentido antihorario visto desde afuera.
   quad(a: V3, b: V3, c: V3, d: V3, color: THREE.Color): void {
@@ -69,6 +81,8 @@ class Mesher {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('road', new THREE.Float32BufferAttribute(this.road, 4));
+    g.setAttribute('zone', new THREE.BufferAttribute(new Uint8Array(this.zone), 4, true));
     g.computeVertexNormals();
     g.computeBoundingSphere();
     return new THREE.Mesh(g, material);
@@ -89,6 +103,7 @@ function asphaltColor(br: Branch, s: number): THREE.Color {
 
 interface RoadCtx extends RoadIndex {
   terrain?: Terrain;
+  coords: ReturnType<typeof createFloorCoords>;
 }
 
 // ¿Pasa otra carretera (corredor completo con muros) por debajo de este punto, a más de 3 m?
@@ -357,6 +372,9 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
       const strip = (l0a: number, l0b: number, l1a: number, l1b: number, col: THREE.Color, up = 0): void =>
         m.quad(surf(br, i, l0a, up + raise), surf(br, j, l1a, up + raise), surf(br, j, l1b, up + raise), surf(br, i, l0b, up + raise), col);
       const road = asphaltColor(br, a.s);
+      m.coord = (p) => ctx.coords(bi, i, p);
+      const roadKind = road === C.asphalt || road === C.asphaltAlt ? FLOOR.road : FLOOR.painted;
+      m.floor = roadKind;
       strip(-w0, w0, -w1, w1, road);
       const stripe = Math.floor(a.s / STRIPE_LEN) % 2 === 0 ? C.red : C.bone;
       const edgeCol = bi > 0 ? (Math.floor(a.s / STRIPE_LEN) % 2 === 0 ? C.edgeB : C.bone) : stripe; // las rutas B llevan el borde naranja
@@ -366,7 +384,9 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
         // De adentro hacia afuera; `l` y `h` se ordenan para que la cara mire hacia arriba.
         const band = (l0: number, h0: number, l1: number, h1: number, col: THREE.Color, up = 0): void =>
           side > 0 ? strip(l0, h0, l1, h1, col, up) : strip(-h0, -l0, -h1, -l1, col, up);
+        m.floor = FLOOR.painted;
         if (plan.shoulder[k][i] < keep || plan.shoulder[k][j] < keep) band(w0, o0, w1, o1, C.shoulder);
+        m.floor = FLOOR.clean;
         const [t0, t1] = [plan.stripe[k][i * 2], plan.stripe[k][i * 2 + 1]];
         if (t1 > t0) {
           const up = plan.stripeUp[k];
@@ -376,12 +396,14 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
           else m.quad(p[3], p[2], p[1], p[0], edgeCol);
         }
         if (bi > 0 && plan.edge[k][i] === 2 && plan.edge[k][j] === 2) {
+          m.floor = roadKind;
           // La rampa termina antes de la raya de la principal: donde los bordes se juntan, la tapaba.
           const seam = (q: number): number => Math.max(0.02, Math.min(SEAM_W, freeBeyond(ctx, br, bi, q, side, SEAM_W + STRIPE_W) - STRIPE_W));
           const p = [surf(br, i, side * w0, raise), surf(br, j, side * w1, raise), surf(br, j, side * (w1 + seam(j)), -0.02), surf(br, i, side * (w0 + seam(i)), -0.02)];
           if (side > 0) m.quad(p[0], p[1], p[2], p[3], road);
           else m.quad(p[0], p[3], p[2], p[1], road);
         }
+        m.floor = FLOOR.none;
         if (!plan.wall[k][i]) return; // ahí cruza otra rama: sin muro ni faldón (lo cubre la isla)
         wallPiece(m, wallEnd(br, plan, i, k), wallEnd(br, plan, j, k), side);
         // Baranda de hierro en los tramos elevados: un poste cada 4 m.
@@ -399,6 +421,7 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
         m.quad(low(i, 0, o0), low(j, 0, o1), low(j, 1, o1), low(i, 1, o0), C.skirt);
       }
       // Raya transversal en la punta de la ruta, donde sobresale de la principal.
+      m.floor = FLOOR.clean;
       if (bi > 0 && (i === 0 || i === last - 1)) {
         const [lo, hi] = tipSpan(ctx, br, bi, i > 0);
         const [t, q] = i === 0 ? [i, j] : [j, i]; // la punta y la muestra de adentro
@@ -412,6 +435,7 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
         }
       }
       // Punta de la ruta sobre el asfalto de la principal: la misma rampa, a lo largo.
+      m.floor = roadKind;
       if (bi > 0 && (i === 0 || i === last - 1)) {
         const t = i === 0 ? 0 : n - 1;
         const out = i === 0 ? -SEAM_W : SEAM_W;
@@ -430,6 +454,7 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
         }
       }
     }
+    m.floor = FLOOR.none;
     // Remate del suelo en los bordes de un foso (cara frontal de la rampa y de la plataforma de aterrizaje).
     for (const [h0, h1] of br.holes) {
       for (const sEdge of [h0, h1]) {
@@ -508,6 +533,7 @@ function overlay(m: Mesher, height: HeightAt, bi: number, hint: number, x: numbe
 
 function buildMarks(track: Track, group: THREE.Group, mat: THREE.Material): void {
   const m = new Mesher();
+  m.floor = FLOOR.clean;
   const surface = createRoadSurface('nave', track);
   const point = createRoadPoint();
   const height: HeightAt = (bi, hint, x, z) => {
@@ -613,7 +639,8 @@ function buildPillars(track: Track, terrain: Terrain | undefined, group: THREE.G
 export function createRoadMesh(track: Track, terrain?: Terrain): THREE.Group {
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
-  const ctx: RoadCtx = { ...buildRoadIndex(track), terrain };
+  const index = buildRoadIndex(track);
+  const ctx: RoadCtx = { ...index, terrain, coords: createFloorCoords(index) };
   const plans = track.branches.map((br, bi) => planBranch(br, bi, ctx));
   closeGores(track, plans, ctx, group, mat);
   track.branches.forEach((br, bi) => buildBranch(br, bi, ctx, plans[bi], group, mat));

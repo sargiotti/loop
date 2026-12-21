@@ -13,7 +13,9 @@ import type { WheelTrail } from './wheel-fx';
 import { createKartMotion } from './kart-motion';
 import { createInkPass } from './ink-pass';
 import { createItemsRender } from './items';
-import { createScenery, dressRoad } from './scenery';
+import { createScenery } from './scenery';
+import { dressRoad } from './road-floor';
+import { cryptLayout } from './crypt-vault';
 import type { Scenery } from './scenery';
 import type { ItemObject } from '../sim/items';
 import { quality } from './quality';
@@ -154,7 +156,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       if (!current()) return;
       trackMesh = mesh;
       scene.add(mesh);
-      if (hasScenery) dressRoad(mesh);
+      if (hasScenery) dressRoad(mesh, cryptLayout(track).candles);
     };
     const loadScenery = async (): Promise<void> => {
       const sc = await createScenery(track, { scene, ambient, sun, renderer }, (k) => {
@@ -289,7 +291,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     },
     render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = [], objects: ItemObject[] = []): void {
       clock += dtSeconds;
-      itemsFx.update(boxes, dtSeconds);
+      itemsFx.update(boxes, dtSeconds, camera);
       itemsFx.updateObjects(objects, dtSeconds, frames);
       while (slots.length < frames.length) addSlot(slots.length);
       let land = 0; // aterrizaje del kart que sigue la cámara

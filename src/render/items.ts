@@ -1,56 +1,203 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createBoxes, OIL_RADIUS } from '../sim/items';
 import type { ItemObject } from '../sim/items';
 import { loadModel } from './models';
+import { loadBaked, paintGeometry } from './baked-model';
+import type { BakedModel } from './baked-model';
 import { applyKartLook } from './kart-look';
 import type { Track } from '../sim/track';
 
-const BOX_SIZE = 1.1; // m de lado
 const FLOAT_HEIGHT = 1.0; // m sobre el asfalto
 const SPIN_RATE = 1.6; // rad/s
+const BOX_TILT = 0.22; // rad: de atrás se ven la cara de arriba y dos costados
+const BOX_NEAR = 3; // m delante de la cámara: ahí la Caja ya desapareció, así no tapa la Pista
+const BOX_FAR = 7; // m: a partir de acá se ve entera
+const POP_TIME = 0.16; // s que tarda en hincharse y apagarse al tomarla
+const SHARDS = 10; // astillas por estallido
+const BURSTS = 6; // estallidos a la vez
+const SHARD_LIFE = 0.45; // s
 
-// Cajas de Ítems: cubos biselados ámbar emisivos, girando y flotando; apagadas, invisibles.
+// Versión procedural de la Caja: marco de hierro, esquineras de bronce, núcleo de brasa y dos aros en cada costado.
+function simpleBox(): BakedModel {
+  const solid: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, hex: number): void => {
+    solid.push(paintGeometry(g, new THREE.Color(hex)));
+    g.dispose();
+  };
+  const e = 0.46;
+  for (const a of [-e, e]) {
+    for (const b of [-e, e]) {
+      add(new THREE.BoxGeometry(1.0, 0.15, 0.15).translate(0, a, b), 0x7c7169);
+      add(new THREE.BoxGeometry(0.15, 1.0, 0.15).translate(a, 0, b), 0x7c7169);
+      add(new THREE.BoxGeometry(0.15, 0.15, 1.0).translate(a, b, 0), 0x7c7169);
+      for (const c of [-e, e]) add(new THREE.BoxGeometry(0.24, 0.24, 0.24).translate(a, b, c), 0xbd9c5e);
+    }
+  }
+  for (let k = 0; k < 4; k++) {
+    for (const x of [-0.15, 0.15]) add(new THREE.TorusGeometry(0.14, 0.045, 4, 10).translate(x, 0, 0.44).rotateY((k * Math.PI) / 2), 0xf8ecce);
+  }
+  const core = new THREE.BoxGeometry(0.86, 0.86, 0.86);
+  const glow = paintGeometry(core, new THREE.Color(1, 0.5, 0.08));
+  core.dispose();
+  const out = { solid: mergeGeometries(solid), glow };
+  solid.forEach((g) => g.dispose());
+  return out;
+}
+
+// Vidrio con brasa adentro: claro en el centro de cada cara y más oscuro hacia el marco, en tres tonos, con un pulso lento.
+function glowMaterial(time: { value: number }): THREE.MeshBasicMaterial {
+  const m = new THREE.MeshBasicMaterial({ vertexColors: true });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = time;
+    shader.vertexShader = 'varying vec3 vBox;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBox = position;');
+    shader.fragmentShader =
+      'uniform float uTime;\nvarying vec3 vBox;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `{
+  vec3 q = abs(vBox) / 0.43;
+  float top = max(q.x, max(q.y, q.z));
+  vec2 f = q.x >= top ? vBox.yz : q.y >= top ? vBox.xz : vBox.xy; // posición en la cara
+  float ang = atan(f.y, f.x + 1e-5);
+  float r = length(f) / 0.43 + 0.07 * sin(ang * 5.0 + uTime * 1.7) + 0.05 * sin(ang * 3.0 - uTime * 2.3) - 0.06 * sin(uTime * 3.0);
+  float aa = fwidth(r) + 0.01;
+  vec3 c = mix(vec3(1.0, 0.5, 0.06), vec3(0.95, 0.27, 0.015), smoothstep(0.42 - aa, 0.42 + aa, r));
+  diffuseColor.rgb = mix(c, vec3(0.62, 0.13, 0.012), smoothstep(0.98 - aa, 0.98 + aa, r));
+}`,
+      );
+  };
+  m.customProgramCacheKey = () => 'item-box-glow';
+  return m;
+}
+
+interface Shard {
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  spin: number;
+  life: number;
+}
+
+// Cajas de Ítems: giran y flotan; las tomadas se hinchan, se apagan y sueltan astillas. Todas las de la Pista son dos
+// InstancedMesh (marco y brasa), más uno de astillas.
 export function createItemsRender(scene: THREE.Scene, initialTrack: Track) {
   let track = initialTrack;
-  const geo = new RoundedBoxGeometry(BOX_SIZE, BOX_SIZE, BOX_SIZE, 3, 0.15);
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffb020, emissive: 0xff8a00, emissiveIntensity: 0.9, roughness: 0.4 });
-  const boxGroup = new THREE.Group();
-  scene.add(boxGroup);
-  let boxY: number[] = [];
-  let meshes: THREE.Mesh[] = [];
+  const uTime = { value: 0 };
+  const solidMat = new THREE.MeshToonMaterial({ vertexColors: true });
+  const glowMat = glowMaterial(uTime);
+  let model = simpleBox();
+  let settled = false;
+  let boxes: { x: number; y: number; z: number }[] = [];
+  let pop: number[] = []; // s desde que la tomaron (Infinity: sin estallido)
+  let was: boolean[] = [];
+  let meshes: THREE.InstancedMesh[] = [];
   const buildBoxes = (): void => {
-    boxGroup.clear();
-    const boxes = createBoxes(track);
-    boxY = boxes.map((b) => b.y);
-    meshes = boxes.map((b) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(b.x, b.y + FLOAT_HEIGHT, b.z);
-      boxGroup.add(m);
-      return m;
-    });
+    for (const m of meshes) {
+      scene.remove(m);
+      m.dispose();
+    }
+    boxes = createBoxes(track);
+    pop = boxes.map(() => Infinity);
+    was = boxes.map(() => false);
+    meshes = [];
+    if (!boxes.length) return;
+    for (const [geo, mat] of [[model.solid, solidMat], [model.glow, glowMat]] as const) {
+      if (!geo) continue;
+      const im = new THREE.InstancedMesh(geo, mat, boxes.length);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.frustumCulled = false;
+      im.name = 'item-boxes';
+      scene.add(im);
+      meshes.push(im);
+    }
   };
   buildBoxes();
+  loadBaked('item_box.glb')
+    .then((m) => {
+      if (!m) return;
+      model = m;
+      buildBoxes();
+    })
+    .finally(() => (settled = true));
+
+  const shardGeo = new THREE.TetrahedronGeometry(0.13);
+  const shardMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const shardMesh = new THREE.InstancedMesh(shardGeo, shardMat, SHARDS * BURSTS);
+  shardMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  shardMesh.frustumCulled = false;
+  const ember = new THREE.Color(1, 0.42, 0.05);
+  const metal = new THREE.Color(0.5, 0.33, 0.11);
+  const shards: Shard[] = Array.from({ length: SHARDS * BURSTS }, (_, i) => {
+    shardMesh.setColorAt(i, i % 3 === 0 ? metal : ember);
+    return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, life: 0 };
+  });
+  scene.add(shardMesh);
+  let nextShard = 0;
+  let flying = true; // hay astillas que mover (la primera vez, para dejarlas en cero)
+  const burst = (x: number, y: number, z: number): void => {
+    for (let k = 0; k < SHARDS; k++) {
+      const s = shards[nextShard++ % shards.length];
+      const a = ((k + Math.random()) / SHARDS) * Math.PI * 2;
+      const v = 2.5 + Math.random() * 3;
+      Object.assign(s, { x, y, z, vx: Math.cos(a) * v, vy: 1.5 + Math.random() * 3.5, vz: Math.sin(a) * v, spin: 6 + Math.random() * 10, life: SHARD_LIFE });
+    }
+    flying = true;
+  };
+
   let time = 0;
   const objs = createObjectsRender(scene);
+  const m4 = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const size = new THREE.Vector3();
+  const view = new THREE.Vector3();
   return {
     setTrack(t: Track): void {
       track = t;
       buildBoxes();
     },
     sample: (): THREE.Group => objs.sample(),
-    loaded: (): boolean => objs.loaded(), // la lata cargó (o falló)
+    loaded: (): boolean => settled && objs.loaded(), // la Caja y la lata cargaron (o fallaron)
     updateObjects(objects: ItemObject[], dt: number, karts: { x: number; z: number }[] = []): void {
       objs.update(objects, dt, time, karts);
     },
-    update(active: boolean[], dt: number): void {
+    update(active: boolean[], dt: number, camera: THREE.Camera): void {
       time += dt;
-      meshes.forEach((m, i) => {
-        m.visible = active[i] === true;
-        m.rotation.y = time * SPIN_RATE + i;
-        m.rotation.x = 0.4;
-        m.position.y = boxY[i] + FLOAT_HEIGHT + 0.15 * Math.sin(time * 2.2 + i);
+      uTime.value = time;
+      camera.getWorldDirection(view);
+      boxes.forEach((b, i) => {
+        const on = active[i] === true;
+        const y = b.y + FLOAT_HEIGHT + 0.15 * Math.sin(time * 2.2 + i);
+        const depth = (b.x - camera.position.x) * view.x + (y - camera.position.y) * view.y + (b.z - camera.position.z) * view.z;
+        const near = THREE.MathUtils.smoothstep(depth, BOX_NEAR, BOX_FAR); // detrás de la cámara también es 0
+        if (was[i] && !on) {
+          pop[i] = 0;
+          if (depth > 0) burst(b.x, y, b.z);
+        }
+        was[i] = on;
+        pop[i] = on ? Infinity : pop[i] + dt;
+        const k = on ? 1 : pop[i] < POP_TIME ? (1 + 0.6 * (pop[i] / POP_TIME)) * (1 - (pop[i] / POP_TIME) ** 2) : 0;
+        pos.set(b.x, y, b.z);
+        quat.setFromEuler(euler.set(BOX_TILT, time * SPIN_RATE + i, 0));
+        m4.compose(pos, quat, size.setScalar(k * near));
+        for (const m of meshes) m.setMatrixAt(i, m4);
       });
+      for (const m of meshes) m.instanceMatrix.needsUpdate = true;
+      if (!flying) return;
+      flying = false;
+      shards.forEach((s, i) => {
+        s.life = Math.max(0, s.life - dt);
+        if (s.life > 0) flying = true;
+        s.vy -= 14 * dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+        pos.set(s.x, s.y, s.z);
+        quat.setFromEuler(euler.set(s.spin * s.life, s.spin * s.life * 1.3, i));
+        shardMesh.setMatrixAt(i, m4.compose(pos, quat, size.setScalar(s.life / SHARD_LIFE)));
+      });
+      shardMesh.instanceMatrix.needsUpdate = true;
     },
   };
 }

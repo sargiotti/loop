@@ -33,14 +33,34 @@ uniform vec3 uHaze;
 varying vec3 vDir;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vnoise(vec2 p) {
+// Ruido y copos que se repiten cada per celdas en x: envuelven el horizonte sin costura.
+float vnoise(vec2 p, float per) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+  float x0 = mod(i.x, per), x1 = mod(i.x + 1.0, per);
+  return mix(mix(hash(vec2(x0, i.y)), hash(vec2(x1, i.y)), f.x), mix(hash(vec2(x0, i.y + 1.0)), hash(vec2(x1, i.y + 1.0)), f.x), f.y);
 }
-float fbm(vec2 p) {
-  float a = 0.5, s = 0.0;
-  for (int i = 0; i < OCTAVES; i++) { s += a * vnoise(p); p = p * 2.03 + 17.0; a *= 0.5; }
+// Cerca del centro de un copo da 1 y baja hacia los bordes: al cortarlo quedan lóbulos redondos.
+float puffs(vec2 p, float per) {
+  vec2 i = floor(p), f = fract(p);
+  float m = 1.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 c = vec2(float(x), float(y));
+    float h = hash(vec2(mod(i.x + c.x, per), i.y + c.y));
+    vec2 o = c + 0.5 + 0.38 * vec2(cos(h * 6.283), sin(h * 6.283)) - f;
+    m = min(m, dot(o, o));
+  }
+  return 1.0 - sqrt(m);
+}
+// Densidad de las nubes en (vuelta 0..1, altura): bancos anchos con el borde en copos de dos tamaños.
+float clouds(vec2 q) {
+  float s = 0.72 * vnoise(vec2(q.x * 11.0, q.y * 4.2 + 2.0), 11.0) + 0.24 * vnoise(vec2(q.x * 27.0, q.y * 9.0), 27.0);
+  s += 0.2 * puffs(vec2(q.x * 46.0, q.y * 8.5), 46.0);
+#if OCTAVES > 2
+  s += 0.09 * puffs(vec2(q.x * 118.0, q.y * 21.0), 118.0);
+#else
+  s += 0.045;
+#endif
   return s;
 }
 
@@ -68,24 +88,24 @@ void main() {
   col += sunCol * pow(sd, 6.0) * 0.28;
   float disc = smoothstep(0.9965, 0.9985, sd);
 
-  // Nubes de humo bajas: ruido que se desliza lento, 2 tonos y borde entintado.
-  vec2 uv = d.xz / (h + 0.32) * 1.5 + vec2(uTime * 0.006, uTime * 0.0035);
-  float n = fbm(vec2(uv.x * 0.6, uv.y * 1.5));
-  float th = mix(0.6, 0.45, smoothstep(0.05, 0.5, h));
-  float mask = smoothstep(0.015, 0.1, h);
-  // El borde sale del ruido solo y la máscara apaga la nube: multiplicar antes dejaba densidad ~0 (borde entintado)
-  // en toda la franja del horizonte y se veía una banda negra detrás de la ciudad.
-  float edge = n - th;
-  float dens = edge * mask;
-  float cloud = smoothstep(0.0, 0.012, edge) * mask;
-  // Sombreado en 3 escalones: más claro hacia el sol y la fundición, más oscuro arriba.
-  float lit = clamp(pow(sd, 2.0) * 1.6 + lobe * 0.9 + (1.0 - h) * 0.2 - smoothstep(0.0, 0.5, dens) * 0.5, 0.0, 1.0);
-  lit = floor(lit * 3.0) / 3.0;
-  vec3 smoke = mix(vec3(0.12, 0.11, 0.105), vec3(0.5, 0.3, 0.17), lit);
-  float inkBand = smoothstep(-0.004, 0.0, edge) * (1.0 - smoothstep(0.002, 0.007, edge)) * mask;
-  col = mix(col, vec3(1.0, 0.3, 0.14) * 0.55, disc * (1.0 - cloud) * 0.9);
-  col = mix(col, smoke, cloud * 0.92);
-  col = mix(col, vec3(0.102, 0.09, 0.08), inkBand * 0.9 * step(0.0, h));
+  // Bancos de nubes de cómic: borde irregular de copos y tres tonos sacados del propio cielo, así acompañan sin competir con
+  // la Pista. Son anchos y pegados entre sí: sueltos y oscuros se leían como objetos en el aire.
+  vec2 q = vec2(atan(d.x, d.z + 1e-5) / 6.28318 + 0.5 + uTime * 0.0006, h);
+  float edge = clouds(q) - COVER;
+  float mask = smoothstep(0.05, 0.2, h) * (1.0 - smoothstep(0.45, 0.8, h));
+  float aa = clamp(fwidth(edge), 0.002, 0.03);
+  float body = smoothstep(-aa, aa, edge);
+  // Panza en sombra y borde iluminado del lado del sol y la fundición.
+  float sunSide = dot(normalize(vec2(uSunDir.z, -uSunDir.x)), normalize(d.xz)); // a qué lado queda el sol
+  float rim = smoothstep(-aa, aa, edge - clouds(q + vec2(-sunSide * 0.006, 0.03)) + COVER - 0.05);
+  float belly = smoothstep(-aa, aa, edge - 0.13);
+  float warm = clamp(pow(sd, 2.0) * 0.9 + lobe * 0.8, 0.0, 1.0);
+  vec3 tone = mix(col * vec3(0.88, 0.82, 0.8), col * vec3(0.76, 0.68, 0.66), belly);
+  tone = mix(tone, col * vec3(1.06, 1.0, 0.94) + vec3(0.045, 0.022, 0.01) * (1.0 + 2.0 * warm), rim * (1.0 - smoothstep(0.07, 0.16, edge)));
+  float line = smoothstep(-0.018 - aa, -0.018, edge) * (1.0 - smoothstep(0.0, aa, edge)); // contorno fino, apenas más oscuro
+  col = mix(col, vec3(1.0, 0.3, 0.14) * 0.55, disc * (1.0 - body * mask) * 0.9);
+  col = mix(col, tone, body * mask * 0.85);
+  col = mix(col, col * 0.7, line * mask * 0.7);
 
   gl_FragColor = vec4(pow(clamp(col, 0.0, 1.0), vec3(2.2)), 1.0);
   #include <colorspace_fragment>
@@ -243,7 +263,7 @@ export function createSky(opts: { sunDir: THREE.Vector3; glowDir: THREE.Vector3;
       uGlowDir: { value: opts.glowDir.clone().normalize() },
       uHaze: { value: opts.haze.clone() },
     },
-    defines: { OCTAVES: low ? 2 : 4 },
+    defines: { OCTAVES: low ? 2 : 3, COVER: '0.63' },
   });
   const dome = new THREE.Mesh(geo, mat);
   dome.renderOrder = -10;

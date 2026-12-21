@@ -12,6 +12,8 @@ import { createSky } from './sky';
 import { createSmoke } from './smoke';
 import type { SmokeSource } from './smoke';
 import type { Sky } from './sky';
+import { loadBaked } from './baked-model';
+import { createCryptVault, cryptLayout, VAULT_SPRING } from './crypt-vault';
 
 // Ambientación de Nave Quemada (B-02c): catedral en ruinas, fundición, campanas y cripta con velas.
 // Los 10 modelos de public/models/nave se cargan una vez, con look toon + contorno, y se reparten con
@@ -400,39 +402,6 @@ function lavaTexture(): THREE.CanvasTexture {
 
 // ---- escenario --------------------------------------------------------------------------------------------
 
-// La carretera gris de track-mesh recibe sombras y se aclara bajo la luz ámbar (el color por vértice se multiplica).
-export function dressRoad(road: THREE.Object3D): void {
-  road.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    m.receiveShadow = true;
-    const mat = m.material as THREE.MeshStandardMaterial;
-    if (!mat.vertexColors) return;
-    mat.color.setRGB(2.1, 1.9, 1.7);
-    // Adoquines: celdas de ~1,6 m con tono propio y juntas oscuras, por posición en el mundo (sin UV).
-    mat.onBeforeCompile = (shader) => {
-      shader.vertexShader = 'varying vec3 vWPos;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-      shader.fragmentShader =
-        'varying vec3 vWPos;\n' +
-        shader.fragmentShader.replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-{
-  vec2 q = vWPos.xz / 1.0;
-  q.x += floor(q.y) * 0.5;
-  vec2 id = floor(q);
-  vec2 f = fract(q);
-  float h = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
-  float joint = step(min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)), 0.035);
-  float flatTop = step(0.6, abs(normalize(cross(dFdx(vWPos), dFdy(vWPos))).y));
-  diffuseColor.rgb *= mix(1.0, (0.82 + 0.34 * h) * (1.0 - 0.28 * joint), flatTop);
-}`,
-        );
-    };
-    mat.customProgramCacheKey = () => 'nave-road';
-  });
-}
-
 // Niebla de altura: la profundidad de niebla crece cerca del suelo, así la lejanía se funde con el horizonte y las
 // partes altas quedan más claras. Solo afecta a materiales con niebla (Nave Quemada es la única Pista que la usa).
 let fogPatched = false;
@@ -458,7 +427,12 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
 
   const names = ['rose_window', 'bell_tower', 'finish_gantry', 'forge_chimneys', 'iron_bridge', 'column', 'nave_wall', 'candles', 'ossuary_wall', 'bell'];
   let done = 0;
-  const loaded = await Promise.all(names.map((n) => loadPiece(n).finally(() => onPiece?.(++done / names.length))));
+  const baked = ['crypt_boss', 'crypt_corbel', 'crypt_chandelier']; // piezas de la bóveda; si faltan, la bóveda usa las simples
+  const total = names.length + baked.length;
+  const step = (): void => onPiece?.(++done / total);
+  const cryptLoad = Promise.all(baked.map((n) => loadBaked(`nave/${n}.glb`).finally(step)));
+  const loaded = await Promise.all(names.map((n) => loadPiece(n).finally(step)));
+  const [boss, corbel, chandelier] = await cryptLoad;
   const P = Object.fromEntries(names.map((n, i) => [n, loaded[i]])) as Record<string, Piece>;
   const L = {
     rose: new Layer(P.rose_window, { outline: false }),
@@ -776,9 +750,12 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
         const lat = sm.w / 2 + SHOULDER + SAFE + 1.2;
         const [x, z] = lateralPt(sm, side * lat);
         const fy = floorY(x, z);
-        const csz = roofY - fy - 0.4;
+        // Las de adentro terminan donde arrancan los nervios de la bóveda.
+        const inside = s > tunnel.from * sc && s < tunnel.to * sc;
+        const csz = (inside ? VAULT_SPRING - 0.45 : roofY - 0.4) - fy;
         const full = (roofY - FLOOR_Y - 0.4) * 0.98; // ancho de una columna entera; las de junto a los portales son más bajas
-        if (csz > 2) L.column.add(x, fy, z, yawToward(sm.x - x, sm.z - z), full, csz * 0.98 * 0.95, full);
+        const wide = inside ? full * 0.8 : full;
+        if (csz > 2) L.column.add(x, fy, z, yawToward(sm.x - x, sm.z - z), wide, inside ? csz : csz * 0.98 * 0.95, wide);
         const [vx, vz] = lateralPt(sm, side * (lat - 2.2));
         const vy = floorY(vx, vz);
         L.candles.add(vx, vy, vz, rand() * 6.28, jit(1.3));
@@ -801,6 +778,12 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
         L.ossuary.add(x, Math.min(base, top - OSS_H), z, yawToward(sm.x - x, sm.z - z), OSS_H);
       }
     }
+  }
+  if (tunnel) {
+    const vault = createCryptVault(track, cryptLayout(track), { boss, corbel, chandelier });
+    group.add(vault.group);
+    chunks.push({ groups: [{ obj: vault.group, lo: 0, hi: 160 }], cx: vault.center.x, cz: vault.center.z, r: vault.radius });
+    for (const l of vault.lights) halos.push(l.x, l.y, l.z);
   }
   // Jambas de piedra en los portales de la cripta (el dintel y la fachada son parte del terreno, que respeta el gálibo).
   if (tunnel) {
