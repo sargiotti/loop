@@ -4,7 +4,8 @@ import { applyKartLook } from './kart-look';
 
 // Kart estándar (A-04): public/models/kart.glb, modelado en Sculta (art/models/kart.sculta).
 // 1 u = 1 m, Y arriba, frente en -Z, pivote en el suelo bajo el centro del eje de ruedas.
-// Nodos: kart_body, steer_fl/fr (con wheel_fl/fr), wheel_rl/rr, steering_wheel, rider_anchor (con rider).
+// Nodos: chassis (kart_body, steering_wheel y rider_anchor, con rider: lo que se mueve sobre la suspensión),
+// steer_fl/fr (con wheel_fl/fr) y wheel_rl/rr.
 
 // Color de casco de cada Corredor (índice = slot), 8 fijos.
 export const KART_ACCENTS: readonly number[] = [
@@ -18,7 +19,13 @@ export interface KartOptions {
 export interface KartPose {
   steer: number; // -1..1
   wheelSpin: number; // radianes acumulados de rodado
+  wheels?: ArrayLike<number>; // m de cada rueda (orden de WHEEL_NAMES) respecto del plano del kart
+  chassis?: { roll: number; pitch: number; bounce: number; squash: number }; // carrocería sobre las ruedas
 }
+
+export const WHEEL_NAMES = ['steer_fl', 'steer_fr', 'wheel_rl', 'wheel_rr'] as const; // nodo que ubica cada rueda
+const SPIN_NAMES = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'] as const;
+const FLOOR_GAP = 0.015; // m mínimos entre la carrocería y el suelo
 
 const MAX_STEER = THREE.MathUtils.degToRad(30);
 const MAX_WHEEL_STEER = Math.PI / 2;
@@ -134,7 +141,51 @@ async function buildTemplate(): Promise<THREE.Group> {
   const sw = root.getObjectByName('steering_wheel') as THREE.Mesh;
   sw.geometry = steer.geometry;
   sw.material = steer.material;
+
+  // Chasis: todo menos las ruedas, para inclinarlo y hundirlo sobre la suspensión.
+  const chassis = new THREE.Group();
+  chassis.name = 'chassis';
+  for (const name of ['kart_body', 'rider_anchor', 'steering_wheel']) {
+    const node = root.getObjectByName(name);
+    if (node) chassis.add(node);
+  }
+  root.add(chassis);
+  root.userData.support = supportPoints(body.geometry); // arreglo común: `clone` copia userData como JSON
   return root;
+}
+
+// Altura de un punto del chasis después de roll (Z) y pitch (X).
+const tiltedY = (x: number, y: number, z: number, roll: number, pitch: number): number =>
+  (x * Math.sin(roll) + y * Math.cos(roll)) * Math.cos(pitch) - z * Math.sin(pitch);
+
+// Puntos de la carrocería que tocan el suelo primero con alguna combinación de roll y pitch: [x, y, z, ...].
+function supportPoints(g: THREE.BufferGeometry): number[] {
+  const p = g.attributes.position;
+  const found = new Set<number>();
+  for (let r = -20; r <= 20; r += 2) {
+    for (let q = -16; q <= 16; q += 2) {
+      let best = 0;
+      let low = Infinity;
+      for (let i = 0; i < p.count; i++) {
+        const y = tiltedY(p.getX(i), p.getY(i), p.getZ(i), THREE.MathUtils.degToRad(r), THREE.MathUtils.degToRad(q));
+        if (y < low) {
+          low = y;
+          best = i;
+        }
+      }
+      found.add(best);
+    }
+  }
+  return [...found].flatMap((i) => [p.getX(i), p.getY(i), p.getZ(i)]);
+}
+
+// Altura mínima del chasis para que la carrocería no atraviese el suelo.
+function minChassisY(support: number[], roll: number, pitch: number, squash: number): number {
+  let low = Infinity;
+  for (let i = 0; i < support.length; i += 3) {
+    low = Math.min(low, tiltedY(support[i], support[i + 1] * squash, support[i + 2], roll, pitch));
+  }
+  return FLOOR_GAP - low;
 }
 
 export async function createKartModel(opts: KartOptions = {}): Promise<THREE.Group> {
@@ -163,9 +214,18 @@ export function setKartPose(kart: THREE.Object3D, pose: KartPose): void {
     const pivot = kart.getObjectByName(`steer_${side}`);
     if (pivot) pivot.rotation.y = -steer * MAX_STEER;
   }
-  for (const name of ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr']) {
-    const w = kart.getObjectByName(name);
+  for (let i = 0; i < 4; i++) {
+    const w = kart.getObjectByName(SPIN_NAMES[i]);
     if (w) w.rotation.x = -pose.wheelSpin; // frente -Z: rodar hacia adelante
+    const hub = pose.wheels && kart.getObjectByName(WHEEL_NAMES[i]);
+    if (hub) hub.position.y = WHEEL_RADIUS + pose.wheels![i];
+  }
+  const c = pose.chassis;
+  const chassis = c && kart.getObjectByName('chassis');
+  if (chassis) {
+    chassis.rotation.set(c.pitch, 0, c.roll);
+    chassis.scale.y = c.squash;
+    chassis.position.y = Math.max(c.bounce, minChassisY(kart.userData.support, c.roll, c.pitch, c.squash));
   }
   const sw = kart.getObjectByName('steering_wheel');
   if (sw) sw.quaternion.setFromAxisAngle(COLUMN_AXIS, -steer * MAX_WHEEL_STEER);

@@ -168,6 +168,7 @@ export function createInkPass(
         const mat = m.material as THREE.Material | undefined;
         const skip =
           o.userData.isOutline ||
+          o.userData.noInk ||
           (o as THREE.Points).isPoints ||
           (o as THREE.Sprite).isSprite ||
           (o as THREE.Line).isLine ||

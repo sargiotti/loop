@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SHOULDER_W, WALL_T } from '../sim/track';
 import type { Branch, Gore, Track } from '../sim/track';
 import type { Terrain } from './terrain';
+import { MARK_RAISE, START_CELL, STRIPE_RAISE, STRIPE_W, branchRaise } from './road-surface';
 
 // Malla de la carretera de una Pista 3D (formato 2) armada desde las mismas muestras que la simulación:
 // asfalto con altura, peralte y ancho; banquinas (hasta la pared invisible), bordes a rayas, muros bajos,
@@ -16,7 +17,6 @@ const RAIL_H = 1.45;
 const SKIRT = 1;
 const WALL_FULL = 12; // m: hasta esta caída el faldón llega al suelo (muro de contención)
 const WALL_NONE = 16; // m: desde esta caída vuelve al faldón normal (viaducto)
-const STRIPE_W = 0.5;
 const STRIPE_LEN = 3;
 const PILLAR_STEP = 14;
 const PILLAR_HALF = 0.8;
@@ -170,7 +170,7 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, group: THREE.Group, m
   const n = br.samples.length;
   const last = br.closed ? n : n - 1; // tramos i -> i+1
   const ds = br.length / (br.closed ? n : n - 1);
-  const raise = bi > 0 ? 0.04 : 0; // las rutas B ganan al asfalto de la principal donde se solapan (sin z-fighting)
+  const raise = branchRaise(bi);
   // Por muestra y lado: cuánto cubre otra rama (borde del asfalto, banquina, muro) y hasta dónde baja el faldón.
   const cover: { edge: number; shoulder: number; wall: number }[][] = [];
   const bottoms: [number, number][] = [];
@@ -220,8 +220,8 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, group: THREE.Group, m
       const keep = bi > 0 ? 1 : 2;
       if (ca[0].shoulder < keep || cb[0].shoulder < keep) strip(w0, o0, w1, o1, C.shoulder);
       if (ca[1].shoulder < keep || cb[1].shoulder < keep) strip(-o0, -w0, -o1, -w1, C.shoulder);
-      if (ca[0].edge < 2 && cb[0].edge < 2) strip(w0 - STRIPE_W, w0, w1 - STRIPE_W, w1, edgeCol, 0.02);
-      if (ca[1].edge < 2 && cb[1].edge < 2) strip(-w0, -w0 + STRIPE_W, -w1, -w1 + STRIPE_W, edgeCol, 0.02);
+      if (ca[0].edge < 2 && cb[0].edge < 2) strip(w0 - STRIPE_W, w0, w1 - STRIPE_W, w1, edgeCol, STRIPE_RAISE);
+      if (ca[1].edge < 2 && cb[1].edge < 2) strip(-w0, -w0 + STRIPE_W, -w1, -w1 + STRIPE_W, edgeCol, STRIPE_RAISE);
       for (const side of [1, -1]) {
         const k = side > 0 ? 0 : 1;
         if (ca[k].wall > 0 || cb[k].wall > 0) continue; // ahí cruza otra rama: sin muro ni faldón (lo cubre la isla)
@@ -344,7 +344,7 @@ function surfAt(br: Branch, hint: number, x: number, z: number): number {
 function overlay(m: Mesher, br: Branch, hint: number, x: number, z: number, tx: number, tz: number, len: number, w: number, col: THREE.Color): void {
   const nx = tz;
   const nz = -tx;
-  const h = 0.05;
+  const h = MARK_RAISE;
   const p = (a: number, l: number): V3 => {
     const px = x + tx * a + nx * l;
     const pz = z + tz * a + nz * l;
@@ -381,7 +381,7 @@ function buildMarks(track: Track, group: THREE.Group, mat: THREE.Material): void
   // Línea de largada: tablero de ajedrez en s = 0.
   const s0 = track.samples[0];
   const width = s0.w;
-  const cell = 1.5;
+  const cell = START_CELL;
   const nC = Math.round(width / cell);
   for (let r = 0; r < 2; r++) {
     for (let k = 0; k < nC; k++) {

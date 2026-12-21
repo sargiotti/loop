@@ -47,7 +47,7 @@ export function createDriftFx(scene: THREE.Scene, kart: THREE.Group) {
   flame.rotation.x = Math.PI / 2; // punta hacia +Z
   flame.position.set(0, 0.35, 1.5);
   flame.visible = false;
-  kart.add(flame);
+  (kart.getObjectByName('chassis') ?? kart).add(flame); // va con la carrocería
   let flicker = 0;
 
   function emit(p: THREE.Vector3, level: 1 | 2 | 3): void {

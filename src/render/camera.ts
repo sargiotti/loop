@@ -2,10 +2,10 @@ import * as THREE from 'three';
 
 // Parámetros de la cámara de persecución; el panel de ajuste los edita en vivo.
 export const cameraConfig = {
-  back: 4, // m detrás del kart (parado)
+  back: 3.5, // m detrás del kart (parado)
   backAtMax: 1.2, // m extra detrás a velocidad máxima
-  up: 1.6, // m de altura
-  lookHeight: 0.8, // m: altura del punto al que mira
+  up: 1.3, // m de altura
+  lookHeight: 0.7, // m: altura del punto al que mira
   posStiffness: 80, // 1/s², rigidez del resorte de posición
   posDamping: 16, // 1/s, amortiguación del resorte de posición
   headingRate: 7, // 1/s, suavizado exponencial de orientación
@@ -15,10 +15,14 @@ export const cameraConfig = {
   fovBoost: 6, // ° extra durante el Mini-turbo
   camRoll: 2, // ° de roll de cámara hacia la curva
   shake: 1, // multiplicador de sacudida por choque y vibración fuera de la Pista
-  heightRate: 6, // 1/s, suavizado de la altura (cerros, rampas y saltos)
+  heightRate: 14, // 1/s, suavizado de la altura (cerros, rampas y saltos)
   floorClearance: 0.8, // m mínimos entre la cámara y la carretera que tiene debajo
+  landDip: 0.02, // m que baja la cámara por m/s de impact al aterrizar
 };
 export const defaultCameraConfig = Object.freeze({ ...cameraConfig });
+
+const DIP_RATE = 16; // 1/s: el golpe llega al fondo en ~0,06 s y vuelve en ~0,3 s (crítico, sin rebote)
+const DIP_MAX = 0.3; // m
 
 export interface ChaseInput {
   x: number;
@@ -45,11 +49,14 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera, floor?: (x: n
   let boostBlend = 0;
   let rollBlend = 0;
   let t = 0;
+  let dip = 0; // m hacia abajo por el aterrizaje
+  let dipV = 0;
   const pos = new THREE.Vector3();
   const vel = new THREE.Vector3();
 
   return {
-    update(f: ChaseInput, dt: number): void {
+    // `land`: impact (m/s) si el kart aterriza en este frame.
+    update(f: ChaseInput, dt: number, land = 0): void {
       const c = cameraConfig;
       const back = c.back + c.backAtMax * Math.min(1, Math.max(0, f.speedRatio));
       const ky = f.y ?? 0;
@@ -72,6 +79,7 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera, floor?: (x: n
         pos.set(tx, c.up, tz); // teletransporte (reinicio): sin resorte
         vel.set(f.vx, 0, f.vz);
       }
+      dipV += Math.min(DIP_MAX, land * c.landDip) * DIP_RATE * Math.E;
       let left = Math.min(dt, 0.05);
       while (left > 1e-6) {
         const h = Math.min(1 / 120, left);
@@ -80,8 +88,10 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera, floor?: (x: n
         vel.z += (c.posStiffness * (tz - pos.z) + c.posDamping * (f.vz - vel.z)) * h;
         pos.x += vel.x * h;
         pos.z += vel.z * h;
+        dipV -= (DIP_RATE * DIP_RATE * dip + 2 * DIP_RATE * dipV) * h;
+        dip += dipV * h;
       }
-      pos.y = camY + c.up;
+      pos.y = camY + c.up - dip;
       const ground = floor ? floor(pos.x, pos.z) : -Infinity;
       if (pos.y < ground + c.floorClearance) pos.y = ground + c.floorClearance;
 

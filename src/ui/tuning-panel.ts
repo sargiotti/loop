@@ -22,8 +22,9 @@ const CAMERA_RANGES: Record<keyof typeof cameraConfig, [number, number, number]>
   fovBoost: [0, 20, 0.5],
   camRoll: [0, 8, 0.1],
   shake: [0, 4, 0.05],
-  heightRate: [0.5, 20, 0.5],
+  heightRate: [0.5, 30, 0.5],
   floorClearance: [0, 3, 0.1],
+  landDip: [0, 0.1, 0.005],
 };
 
 const MOTION_RANGES: Record<keyof typeof motionConfig, [number, number, number]> = {
@@ -37,6 +38,18 @@ const MOTION_RANGES: Record<keyof typeof motionConfig, [number, number, number]>
   bounceGain: [0, 0.05, 0.001],
   bounceMax: [0, 0.5, 0.01],
   offTrackJitter: [0, 0.1, 0.001],
+  wheelTravel: [0, 0.15, 0.005],
+  wheelStiffness: [100, 2000, 10],
+  wheelDamping: [5, 90, 1],
+  landMinImpact: [0, 10, 0.1],
+  landFullImpact: [1, 15, 0.1],
+  landSag: [0, 0.2, 0.005],
+  landSquash: [0, 0.3, 0.01],
+  landStiffness: [50, 1000, 1],
+  landDamping: [2, 60, 0.5],
+  shadowOpacity: [0, 1, 0.01],
+  shadowSpread: [0, 1, 0.01],
+  shadowFade: [0, 3, 0.05],
 };
 
 type ScalarKey = Exclude<keyof KartConfig, 'driftLevels' | 'boostTime'>;

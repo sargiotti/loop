@@ -51,6 +51,7 @@ export function buildKartFrame(kart: KartState, prev: KartState, a: number, whee
     nitro: kart.boostTimeLeft > 0 && kart.boostExtra > 0,
     vx: lerp(prev.vx, kart.vx),
     vz: lerp(prev.vz, kart.vz),
+    vy: kart.vy,
     speed: vf,
     yawRate: lerp(prev.yawRate, kart.yawRate),
     accelLong: kart.accelLong,
