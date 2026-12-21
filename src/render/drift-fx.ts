@@ -108,24 +108,98 @@ export function createSparks(scene: THREE.Scene) {
   };
 }
 
-// Llama del Mini-turbo: cono detrás del kart (el modelo mira a -Z, la parte trasera es +Z).
+// Llama del Mini-turbo y del Nitro: lengua plana de cómic en tres capas de color, con la punta en picos que cambian a
+// saltos. Sale hacia atrás del kart (el modelo mira a -Z) y gira sobre su eje para mostrar siempre la cara a la cámara.
+// Es opaca y entra al pase de tinta, que le dibuja el borde y tapa las líneas de lo que queda detrás.
+const FLAME_LAYERS = [
+  { color: 0xf0480f, w: 1, l: 1 },
+  { color: 0xffa51f, w: 0.68, l: 0.7 },
+  { color: 0xfff2b8, w: 0.36, l: 0.42 },
+];
+const FLAME_REACH = [0.5, 0.8, 1, 0.74, 0.55]; // largo de cada pico, de un lado al otro
+const FLAME_W = 0.3; // m de semiancho
+const FLAME_L = 1.3; // m de largo
+const FLAME_NITRO = { w: 1.55, l: 1.9 }; // el Nitro, contra el Mini-turbo
+const FLAME_STEP = 0.07; // s entre dibujos de la punta
+const FLAME_GAP = 0.004; // m entre capas, hacia la cámara
+const FLAME_IN = 14; // 1/s: con qué rapidez se estira al encender
+const RIM = FLAME_REACH.length * 2 + 1; // borde: valle, pico, valle, ... valle
+const PTS = RIM + 1; // y el centro, en el caño
+
+const flameMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false });
+
+function flameGeometry(): THREE.BufferGeometry {
+  const pos = new Float32Array(FLAME_LAYERS.length * PTS * 3);
+  const col = new Float32Array(pos.length);
+  const nor = new Float32Array(pos.length);
+  const idx: number[] = [];
+  const c = new THREE.Color();
+  FLAME_LAYERS.forEach((layer, k) => {
+    c.set(layer.color);
+    for (let i = 0; i < PTS; i++) {
+      const o = k * PTS + i;
+      col.set([c.r, c.g, c.b], o * 3);
+      nor[o * 3 + 1] = 1;
+      // Cada pico es un triángulo, y un abanico desde el centro cubre lo de adentro: ninguna cara se da vuelta al moverse
+      // la punta (de espaldas, su normal cambiaba y la tinta la manchaba).
+      if (i % 2 === 1 && i < RIM) idx.push(o - 1, o, o + 1, o - 1, o + 1, k * PTS + RIM);
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+// Dibujo nuevo de la llama: los picos de todas las capas se corren juntos, al azar.
+function drawFlame(geo: THREE.BufferGeometry): void {
+  const p = geo.attributes.position;
+  const sway = (Math.random() - 0.5) * 0.3; // la punta entera se inclina hacia un lado
+  const reach = FLAME_REACH.map((r) => r * (0.7 + Math.random() * 0.34));
+  FLAME_LAYERS.forEach((layer, k) => {
+    const y = k * FLAME_GAP;
+    p.setXYZ(k * PTS + RIM, 0, y, 0);
+    for (let i = 0; i < RIM; i++) {
+      const end = i === 0 || i === RIM - 1;
+      const u = end ? (i === 0 ? -0.6 : 0.6) : (i / (RIM - 1)) * 2 - 1; // -1..1 a lo ancho
+      const tip = i % 2 === 1 ? reach[(i - 1) / 2] : 0;
+      const near = i % 2 === 1 ? tip : end ? 0.05 : 0.62 * Math.min(reach[i / 2 - 1], reach[i / 2]);
+      p.setXYZ(k * PTS + i, (u * (1 - 0.35 * near) + sway * near) * layer.w, y, near * layer.l);
+    }
+  });
+  p.needsUpdate = true;
+}
+
 export function createFlame(kart: THREE.Group) {
-  const flame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.22, 1.4, 10, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
-  );
-  flame.rotation.x = Math.PI / 2; // punta hacia +Z
-  flame.position.set(0, 0.35, 1.5);
+  const geo = flameGeometry();
+  drawFlame(geo);
+  const flame = new THREE.Mesh(geo, flameMaterial);
+  flame.position.set(0, 0.35, 0.8);
+  flame.frustumCulled = false; // los vértices cambian: la esfera de la geometría no sirve
   flame.visible = false;
-  (kart.getObjectByName('chassis') ?? kart).add(flame); // va con la carrocería
-  let flicker = 0;
+  const chassis = kart.getObjectByName('chassis') ?? kart;
+  chassis.add(flame); // va con la carrocería
+  const eye = new THREE.Vector3();
+  let next = 0; // s hasta el próximo dibujo
+  let grow = 0; // 0..1
   return {
-    update(boosting: boolean, dt: number, nitro: boolean): void {
+    update(boosting: boolean, dt: number, nitro: boolean, camera: THREE.Vector3): void {
       flame.visible = boosting;
-      if (!boosting) return;
-      flicker += dt * 40;
-      const big = nitro ? 1.8 : 1; // Nitro: llama más grande que la del Mini-turbo
-      flame.scale.set(big, big * (0.8 + 0.3 * Math.sin(flicker)), big);
+      if (!boosting) {
+        grow = 0;
+        return;
+      }
+      next -= dt;
+      if (next <= 0) {
+        next = FLAME_STEP;
+        drawFlame(geo);
+      }
+      grow += (1 - grow) * (1 - Math.exp(-FLAME_IN * dt));
+      flame.scale.set(FLAME_W * (nitro ? FLAME_NITRO.w : 1), 1, FLAME_L * (nitro ? FLAME_NITRO.l : 1) * grow);
+      chassis.worldToLocal(eye.copy(camera)).sub(flame.position);
+      flame.rotation.z = -Math.atan2(eye.x, eye.y); // +Y del dibujo hacia la cámara
     },
   };
 }

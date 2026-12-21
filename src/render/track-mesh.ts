@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { SHOULDER_W, WALL_T } from '../sim/track';
 import type { Branch, Gore, Track } from '../sim/track';
 import type { Terrain } from './terrain';
-import { CELL, buildRoadIndex, edgeCover, overlap, surf } from './road-overlap';
+import { CELL, buildRoadIndex, edgeCover, freeBeyond, overlap, STRIPE_RAISE, stripeLift, stripeSpans, surf, tipSpan } from './road-overlap';
 import type { RoadIndex } from './road-overlap';
-import { MARK_RAISE, START_CELL, STRIPE_RAISE, STRIPE_W, SEAM_W, branchRaise, createRoadPoint, createRoadSurface } from './road-surface';
+import { MARK_RAISE, START_CELL, STRIPE_W, SEAM_W, branchRaise, createRoadPoint, createRoadSurface } from './road-surface';
 
 // Malla de la carretera de una Pista 3D (formato 2) armada desde las mismas muestras que la simulación:
 // asfalto con altura, peralte y ancho; banquinas (hasta la pared invisible), bordes a rayas, muros bajos,
@@ -126,6 +126,8 @@ function orientedBox(m: Mesher, x: number, y: number, z: number, tx: number, tz:
 
 // Lo que una rama necesita saber de las demás antes de dibujarse. [0] = lado izquierdo (+), [1] = derecho (-).
 interface Plan {
+  stripe: Float32Array[]; // tramo con borde a rayas (ver `stripeSpans`)
+  stripeUp: Float32Array[]; // y a qué altura (ver `stripeLift`)
   edge: Uint8Array[]; // cuánto tapa otra rama el borde del asfalto y la banquina (ver `overlap`)
   shoulder: Uint8Array[];
   wall: boolean[][]; // el tramo i -> i+1 lleva muro
@@ -160,8 +162,11 @@ function planBranch(br: Branch, bi: number, ctx: RoadCtx): Plan {
     bottoms.push([l[0], r[0]]);
     open.push([l[1], r[1]]);
   }
+  const edge = edgeCover(ctx, br, bi);
   return {
-    edge: edgeCover(ctx, br, bi),
+    edge,
+    stripe: stripeSpans(ctx, br, bi, edge),
+    stripeUp: stripeLift(ctx, br, bi, edge),
     shoulder: at((w) => w + SHOULDER / 2),
     wall: SIDES.map((_, k) => Array.from({ length: lastSegment(br) }, (__, i) => wallCover[k][i] === 0 && wallCover[k][(i + 1) % n] === 0)),
     bottoms,
@@ -256,6 +261,7 @@ interface WallEnd {
   high: boolean; // tramo elevado: lleva baranda
 }
 const lift = (p: V3, up: number): V3 => [p[0], p[1] + up, p[2]];
+const mix = (p: V3, q: V3, t: number): V3 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
 const mid = (p: V3, q: V3, up: number): V3 => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2 + up, (p[2] + q[2]) / 2];
 
 function wallEnd(br: Branch, plan: Plan, i: number, k: number): WallEnd {
@@ -361,9 +367,18 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
         const band = (l0: number, h0: number, l1: number, h1: number, col: THREE.Color, up = 0): void =>
           side > 0 ? strip(l0, h0, l1, h1, col, up) : strip(-h0, -l0, -h1, -l1, col, up);
         if (plan.shoulder[k][i] < keep || plan.shoulder[k][j] < keep) band(w0, o0, w1, o1, C.shoulder);
-        if (plan.edge[k][i] < 2 && plan.edge[k][j] < 2) band(w0 - STRIPE_W, w0, w1 - STRIPE_W, w1, edgeCol, STRIPE_RAISE);
-        else if (bi > 0 && plan.edge[k][i] === 2 && plan.edge[k][j] === 2) {
-          const p = [surf(br, i, side * w0, raise), surf(br, j, side * w1, raise), surf(br, j, side * (w1 + SEAM_W), -0.02), surf(br, i, side * (w0 + SEAM_W), -0.02)];
+        const [t0, t1] = [plan.stripe[k][i * 2], plan.stripe[k][i * 2 + 1]];
+        if (t1 > t0) {
+          const up = plan.stripeUp[k];
+          const at = (inset: number, t: number): V3 => mix(surf(br, i, side * (w0 - inset), up[i]), surf(br, j, side * (w1 - inset), up[j]), t);
+          const p = [at(STRIPE_W, t0), at(STRIPE_W, t1), at(0, t1), at(0, t0)];
+          if (side > 0) m.quad(p[0], p[1], p[2], p[3], edgeCol);
+          else m.quad(p[3], p[2], p[1], p[0], edgeCol);
+        }
+        if (bi > 0 && plan.edge[k][i] === 2 && plan.edge[k][j] === 2) {
+          // La rampa termina antes de la raya de la principal: donde los bordes se juntan, la tapaba.
+          const seam = (q: number): number => Math.max(0.02, Math.min(SEAM_W, freeBeyond(ctx, br, bi, q, side, SEAM_W + STRIPE_W) - STRIPE_W));
+          const p = [surf(br, i, side * w0, raise), surf(br, j, side * w1, raise), surf(br, j, side * (w1 + seam(j)), -0.02), surf(br, i, side * (w0 + seam(i)), -0.02)];
           if (side > 0) m.quad(p[0], p[1], p[2], p[3], road);
           else m.quad(p[0], p[3], p[2], p[1], road);
         }
@@ -382,6 +397,19 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
           return [p[0], plan.bottoms[s][k], p[2]];
         };
         m.quad(low(i, 0, o0), low(j, 0, o1), low(j, 1, o1), low(i, 1, o0), C.skirt);
+      }
+      // Raya transversal en la punta de la ruta, donde sobresale de la principal.
+      if (bi > 0 && (i === 0 || i === last - 1)) {
+        const [lo, hi] = tipSpan(ctx, br, bi, i > 0);
+        const [t, q] = i === 0 ? [i, j] : [j, i]; // la punta y la muestra de adentro
+        const at = (lat: number, inset: number): V3 => mix(surf(br, t, lat, raise + STRIPE_RAISE), surf(br, q, (lat * br.samples[q].w) / br.samples[t].w, raise + STRIPE_RAISE), inset / ds);
+        for (let l = lo, c = 0; l < hi - 0.01; l += STRIPE_LEN, c++) {
+          const h = Math.min(hi, l + STRIPE_LEN);
+          const p = [at(l, 0), at(l, STRIPE_W), at(h, STRIPE_W), at(h, 0)];
+          const col = c % 2 === 0 ? C.edgeB : C.bone;
+          if (i === 0) m.quad(p[0], p[1], p[2], p[3], col);
+          else m.quad(p[3], p[2], p[1], p[0], col);
+        }
       }
       // Punta de la ruta sobre el asfalto de la principal: la misma rampa, a lo largo.
       if (bi > 0 && (i === 0 || i === last - 1)) {

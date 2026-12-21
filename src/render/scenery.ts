@@ -7,7 +7,10 @@ import naveData from '../tracks/nave-quemada.json';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyKartLook } from './kart-look';
 import { loadModel } from './models';
+import { simplify } from './simplify';
 import { createSky } from './sky';
+import { createSmoke } from './smoke';
+import type { SmokeSource } from './smoke';
 import type { Sky } from './sky';
 
 // Ambientación de Nave Quemada (B-02c): catedral en ruinas, fundición, campanas y cripta con velas.
@@ -128,59 +131,10 @@ function loadPiece(name: string): Promise<Piece> {
   return p;
 }
 
-// Distancias de dibujo (m): LOD1 = modelo simplificado sin contorno ni sombra; LOD2 = bloque plano; `max` = fin del dibujo.
+// Distancias de dibujo (m): LOD1 = modelo simplificado sin contorno ni sombra; LOD2 = más simplificado, con la misma textura; `max` = fin del dibujo.
 const LOD = quality.level === 'low' ? { l1: 90, l2: 180, max: 300, prop: 170 } : { l1: 120, l2: 300, max: 500, prop: 240 };
-const FADE = 18; // m de fundido (dither) entre niveles y al entrar / salir del dibujo
-
-// Vertex clustering: junta los vértices que caen en la misma celda de una grilla de `grid` celdas por la dimensión mayor.
-function cluster(src: THREE.BufferGeometry, grid: number): THREE.BufferGeometry {
-  src.computeBoundingBox();
-  const bb = src.boundingBox as THREE.Box3;
-  const size = bb.getSize(new THREE.Vector3());
-  const cell = Math.max(size.x, size.y, size.z) / grid;
-  const pos = src.getAttribute('position');
-  const uv = src.getAttribute('uv');
-  const ix = src.index;
-  const map = new Map<string, number>();
-  const remap = new Int32Array(pos.count);
-  const sum: number[] = [];
-  const suv: number[] = [];
-  const cnt: number[] = [];
-  for (let i = 0; i < pos.count; i++) {
-    const key = `${Math.floor((pos.getX(i) - bb.min.x) / cell)},${Math.floor((pos.getY(i) - bb.min.y) / cell)},${Math.floor((pos.getZ(i) - bb.min.z) / cell)}`;
-    let id = map.get(key);
-    if (id === undefined) {
-      id = cnt.length;
-      map.set(key, id);
-      sum.push(0, 0, 0);
-      suv.push(0, 0);
-      cnt.push(0);
-    }
-    remap[i] = id;
-    sum[id * 3] += pos.getX(i);
-    sum[id * 3 + 1] += pos.getY(i);
-    sum[id * 3 + 2] += pos.getZ(i);
-    if (uv) {
-      suv[id * 2] += uv.getX(i);
-      suv[id * 2 + 1] += uv.getY(i);
-    }
-    cnt[id]++;
-  }
-  const idx: number[] = [];
-  const tris = (ix ? ix.count : pos.count) / 3;
-  for (let t = 0; t < tris; t++) {
-    const a = remap[ix ? ix.getX(t * 3) : t * 3];
-    const b = remap[ix ? ix.getX(t * 3 + 1) : t * 3 + 1];
-    const c = remap[ix ? ix.getX(t * 3 + 2) : t * 3 + 2];
-    if (a !== b && b !== c && a !== c) idx.push(a, b, c);
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(sum.map((v, i) => v / cnt[Math.floor(i / 3)]), 3));
-  if (uv) out.setAttribute('uv', new THREE.Float32BufferAttribute(suv.map((v, i) => v / cnt[Math.floor(i / 2)]), 2));
-  out.setIndex(idx);
-  out.computeVertexNormals();
-  return out;
-}
+const FADE = 10; // m de fundido (dither) entre niveles: corto, porque las siluetas coinciden
+const FADE_OUT = 18; // m de fundido al entrar / salir del dibujo
 
 // Material con dither de distancia: la pieza se ve solo con `in` <= d <= `out` (fundido de FADE m), por ruido de pantalla
 // estable. Los niveles contiguos usan el mismo ruido con umbrales complementarios: sin huecos ni solapes.
@@ -188,8 +142,8 @@ function lodMaterial<T extends THREE.Material>(base: T, inB: number, outB: numbe
   const m = base.clone() as T;
   const h = FADE / 2;
   // Rampas centradas en la frontera entre niveles (iguales a ambos lados: sin solape); el fin del dibujo se funde hacia adentro.
-  const u = new THREE.Vector4(inB - h, inB + h, farEnd ? outB - FADE : outB - h, farEnd ? outB : outB + h);
-  m.userData.lodCut = [inB, farEnd ? outB - h : outB]; // la tinta corta ahí en vez de fundir (ink-pass)
+  const u = new THREE.Vector4(inB - h, inB + h, farEnd ? outB - FADE_OUT : outB - h, farEnd ? outB : outB + h);
+  m.userData.lodCut = [inB, farEnd ? outB - FADE_OUT / 2 : outB]; // la tinta corta ahí en vez de fundir (ink-pass)
   const prev = base.onBeforeCompile;
   m.onBeforeCompile = (shader, r) => {
     prev.call(m, shader, r);
@@ -210,29 +164,22 @@ function lodMaterial<T extends THREE.Material>(base: T, inB: number, outB: numbe
   return m;
 }
 
-// Baja la resolución de la grilla hasta que la malla simplificada tenga como mucho `maxTris` triángulos.
-function clusterTo(src: THREE.BufferGeometry, grid: number, maxTris: number): THREE.BufferGeometry {
-  let g = cluster(src, grid);
-  while (grid > 3 && (g.index?.count ?? 0) / 3 > maxTris) {
-    g.dispose();
-    g = cluster(src, --grid);
-  }
-  return g;
-}
+// Triángulos por nivel (0 = el modelo entero, de 1200 a 2500).
+const LOD_TRIS = quality.level === 'low' ? [800, 360, 160] : [0, 700, 200];
 
 interface LodSet { g0: THREE.BufferGeometry; g1: THREE.BufferGeometry; g2: THREE.BufferGeometry }
 const lodSets = new Map<Piece, LodSet>();
 function lodSet(p: Piece): LodSet {
   let s = lodSets.get(p);
   if (!s) {
-    // En calidad baja el "LOD0" de las piezas repetidas ya es una versión de ~700 triángulos.
-    s = { g0: quality.level === 'low' ? clusterTo(p.geo, 30, 700) : p.geo, g1: clusterTo(p.geo, 14, quality.level === 'low' ? 90 : 120), g2: clusterTo(p.geo, 7, quality.level === 'low' ? 24 : 40) };
+    const [t0, t1, t2] = LOD_TRIS;
+    const g0 = t0 ? simplify(p.geo, t0) : p.geo;
+    const g1 = simplify(g0, t1);
+    s = { g0, g1, g2: simplify(g1, t2) }; // cada nivel sale del anterior: comparten aristas y el cambio no salta
     lodSets.set(p, s);
   }
   return s;
 }
-const flatMat = new THREE.MeshLambertMaterial({ color: 0x4a3f33, side: THREE.DoubleSide, shadowSide: THREE.BackSide });
-
 interface ChunkGroup { obj: THREE.Group; lo: number; hi: number }
 interface Chunk { groups: ChunkGroup[]; cx: number; cz: number; r: number }
 const CELL = 40;
@@ -277,7 +224,7 @@ class Layer {
       levels.push({ geo: ls.g0, mat: lodMaterial(p.mat, NONE, l1), hull: false, lo: 0, hi: l1 + h, shadow: this.opts.shadow !== false });
       if (this.opts.outline) levels.push({ geo: p.hullGeo, mat: lodMaterial(p.hullMat, NONE, l1), hull: true, lo: 0, hi: l1 + h, shadow: false });
       levels.push({ geo: ls.g1, mat: lodMaterial(p.mat, l1, l2), hull: false, lo: l1 - h, hi: l2 + h, shadow: false });
-      levels.push({ geo: ls.g2, mat: lodMaterial(flatMat, l2, far, true), hull: false, lo: l2 - h, hi: far, shadow: false });
+      levels.push({ geo: ls.g2, mat: lodMaterial(p.mat, l2, far, true), hull: false, lo: l2 - h, hi: far, shadow: false });
     } else if (far !== Infinity) {
       levels.push({ geo: p.geo, mat: lodMaterial(p.mat, NONE, far, true), hull: false, lo: 0, hi: far, shadow: this.opts.shadow !== false });
       if (this.opts.outline) levels.push({ geo: p.hullGeo, mat: lodMaterial(p.hullMat, NONE, far, true), hull: true, lo: 0, hi: far, shadow: false });
@@ -321,6 +268,18 @@ class Layer {
       out.push({ groups, cx, cz, r: list.reduce((a, it) => Math.max(a, Math.hypot(it.x - cx, it.z - cz)), 0) + (this.opts.reach ?? 9) });
     }
   }
+}
+
+// Centro y radio de lo más alto de una pieza (su 4 % de arriba), en unidades del modelo.
+function topOf(geo: THREE.BufferGeometry): { x: number; z: number; r: number } {
+  const p = geo.getAttribute('position');
+  const bb = geo.boundingBox as THREE.Box3;
+  const cut = bb.max.y - 0.04 * (bb.max.y - bb.min.y);
+  const b = new THREE.Box2();
+  for (let i = 0; i < p.count; i++) if (p.getY(i) >= cut) b.expandByPoint(new THREE.Vector2(p.getX(i), p.getZ(i)));
+  const c = b.getCenter(new THREE.Vector2());
+  const size = b.getSize(new THREE.Vector2());
+  return { x: c.x, z: c.y, r: (size.x + size.y) / 4 };
 }
 
 // ---- geometría de la Pista --------------------------------------------------------------------------------
@@ -552,13 +511,23 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     const k = need / Math.max(d, 0.01);
     return [sm.x + (x - sm.x) * k, sm.z + (z - sm.z) * k];
   };
+  // El humo sale de la boca más alta del modelo (que lleva varias chimeneas).
+  const mouth = topOf(P.forge_chimneys.geo);
+  const smokers: SmokeSource[] = [];
   for (const lm of DATA.landmarks) {
     if (lm.kind === 'tower' || lm.kind === 'chimney') {
       const [x, z] = pushOut(lm.x, lm.z, 6);
       if (blocked(grid, x, gy(x, z), z, 6, 4, 0, -1000)) continue;
       taken.push({ x, z, r: (lm.h ?? 45) * 0.22 });
       if (lm.kind === 'tower') L.tower.add(x, seat(x, z, 4), z, facing(lm.x, lm.z) + 0.5, lm.h ?? 50);
-      else L.chim.add(x, seat(x, z, 4), z, lm.id.startsWith('coro') ? yawToward(-lm.x, -lm.z) : yawToward(0, 1), lm.h ?? 40);
+      else {
+        const yaw = lm.id.startsWith('coro') ? yawToward(-lm.x, -lm.z) : yawToward(0, 1);
+        const h = lm.h ?? 40;
+        const y = seat(x, z, 4);
+        L.chim.add(x, y, z, yaw, h);
+        const { x: mx, z: mz, r } = mouth;
+        smokers.push({ x: x + (mx * Math.cos(yaw) + mz * Math.sin(yaw)) * h, y: y + h * 0.985, z: z + (mz * Math.cos(yaw) - mx * Math.sin(yaw)) * h, r: r * h });
+      }
     }
     else if (lm.kind === 'column' || lm.kind === 'candles') {
       const idx = nearestMain(lm.x, lm.z).i;
@@ -816,13 +785,20 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
         halos.push(vx, vy + 0.9, vz);
       }
     }
-    for (let s = tunnel.from * sc - 8; s < tunnel.to * sc + 8; s += 4.6) {
+    const OSS_H = 6.6;
+    const OSS_MIN = 2.4;
+    for (let s = tunnel.from * sc + 3; s < tunnel.to * sc - 3; s += 4.6) { // con su medio ancho, sin cruzar la fachada
       const i = branchSampleAt(main, s);
       const sm = main.samples[i];
       for (const side of [1, -1]) {
         const lat = sm.w / 2 + SHOULDER + 8 - 0.6;
         const [x, z] = lateralPt(sm, side * lat);
-        L.ossuary.add(x, Math.max(FLOOR_Y, seat(x, z, 2.4)), z, yawToward(sm.x - x, sm.z - z), 6.6);
+        // Junto a los portales el piso sube: el osario se entierra hasta quedar bajo el techo. Si quedarían a la vista menos
+        // de OSS_MIN, no va: ahí la pared es la ladera de la trinchera, que llega al techo.
+        const base = Math.max(FLOOR_Y, seat(x, z, 2.4));
+        const top = Math.min(...[-3, 0, 3].flatMap((d) => [lat - 0.7, lat + 0.7].map((l) => cryptRoofY(main.samples[i + d], side * l)))) - 0.25;
+        if (top - base < OSS_MIN) continue;
+        L.ossuary.add(x, Math.min(base, top - OSS_H), z, yawToward(sm.x - x, sm.z - z), OSS_H);
       }
     }
   }
@@ -1135,14 +1111,8 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   embers.frustumCulled = false;
   group.add(embers);
 
-  const smokers = DATA.landmarks.filter((l) => l.kind === 'chimney');
-  const SMOKE_N = 26;
-  const smokePos = new Float32Array(smokers.length * SMOKE_N * 3);
-  const smokeGeo = new THREE.BufferGeometry();
-  smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
-  const smoke = new THREE.Points(smokeGeo, new THREE.PointsMaterial({ map: radialTex('rgba(150,135,115,0.8)', 'rgba(150,135,115,0)'), size: 16, transparent: true, opacity: 0.45, depthWrite: false }));
-  smoke.frustumCulled = false;
-  group.add(smoke);
+  const smoke = smokers.length ? createSmoke(smokers) : null;
+  if (smoke) group.add(smoke.mesh);
 
   if (halos.length) {
     const hg = new THREE.BufferGeometry();
@@ -1266,17 +1236,7 @@ vNear = smoothstep(4.0, 14.0, haloD);`,
         ashPos[i * 3 + 2] = sm.z - sm.tx * lat + Math.cos(t * 0.7 + a * 30) * 0.8;
       }
       ashGeo.attributes.position.needsUpdate = true;
-      // Humo de las chimeneas: sube y se corre con el viento.
-      smokers.forEach((lm, k) => {
-        for (let j = 0; j < SMOKE_N; j++) {
-          const o = (k * SMOKE_N + j) * 3;
-          const life = (t * 0.06 + j / SMOKE_N + k * 0.37) % 1;
-          smokePos[o] = lm.x + life * 55 + Math.sin(life * 9 + j) * 2;
-          smokePos[o + 1] = GROUND_Y + (lm.h ?? 40) + life * 28;
-          smokePos[o + 2] = lm.z + life * 14 + Math.cos(life * 7 + j) * 2;
-        }
-      });
-      smokeGeo.attributes.position.needsUpdate = true;
+      smoke?.update(t);
     },
     dispose(): void {
       scene.fog = null;

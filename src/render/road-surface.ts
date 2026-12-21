@@ -1,5 +1,5 @@
 import { toMainS } from '../sim/track';
-import { buildRoadIndex, edgeCover } from './road-overlap';
+import { buildRoadIndex, edgeCover, ROUTE_RAISE, STRIPE_RAISE, stripeLift, stripeSpans, tipSpan } from './road-overlap';
 import type { Branch, Track } from '../sim/track';
 
 // Altura visual del asfalto sobre la superficie de la simulación: único lugar que la define.
@@ -9,9 +9,7 @@ import type { Branch, Track } from '../sim/track';
 const GREY_ASPHALT = 0.06;
 const GREY_CURB = 0.08;
 const GREY_CURB_W = 1;
-// Pistas procedurales: la principal va en 0; las rutas B ganan al asfalto de la principal donde se solapan (sin z-fighting).
-const ROUTE_RAISE = 0.04;
-export const STRIPE_RAISE = 0.02; // bordes a rayas, sobre el asfalto de su rama
+// Pistas procedurales: la principal va en 0 y las rutas B, ROUTE_RAISE más arriba.
 export const STRIPE_W = 0.5; // m de ancho del borde a rayas
 export const SEAM_W = 1.5; // m en los que la losa de una ruta B baja a la principal: sin escalón no hay línea de tinta que la cruce
 export const MARK_RAISE = 0.05; // pads de turbo y línea de largada, sobre la losa de su rama
@@ -48,6 +46,9 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
   // Dónde hay borde a rayas: la misma regla que la malla.
   const index = buildRoadIndex(track);
   const edges = grey ? [] : track.branches.map((br, bi) => edgeCover(index, br, bi));
+  const stripes = grey ? [] : track.branches.map((br, bi) => stripeSpans(index, br, bi, edges[bi]));
+  const stripeUp = grey ? [] : track.branches.map((br, bi) => stripeLift(index, br, bi, edges[bi]));
+  const tips = grey ? [] : track.branches.map((br, bi) => [tipSpan(index, br, bi, false), tipSpan(index, br, bi, true)]);
   for (let bi = 1; bi < track.branches.length; bi++) {
     const br = track.branches[bi];
     const n = br.samples.length;
@@ -79,8 +80,8 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
     }
   }
 
-  // `i`: muestra más cercana; `ip` e `iq`: puntas del tramo de malla que contiene el punto.
-  function liftAt(br: Branch, bi: number, i: number, ip: number, iq: number, along: number, lat: number, w: number, x: number, z: number): number {
+  // `i`: muestra más cercana; `ip` e `iq`: puntas del tramo de malla que contiene el punto, y `u`, la fracción de ese tramo.
+  function liftAt(br: Branch, bi: number, i: number, ip: number, iq: number, u: number, along: number, lat: number, w: number, x: number, z: number): number {
     const side = Math.abs(lat);
     if (grey) return side <= w / 2 ? GREY_ASPHALT : side <= w / 2 + GREY_CURB_W ? GREY_CURB : 0;
     const join = bi > 0 ? joins[bi][i] === 1 : lo[i] <= hi[i];
@@ -88,10 +89,18 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
     if (join) {
       // Al lado de la ruta, o pasada su punta, está la principal: la losa baja a ella en SEAM_W metros.
       const off = bi === 0 ? Math.max(0, lo[i] - lat, lat - hi[i]) : Math.max(0, side - w / 2, Math.abs(along) - 1);
-      raise = ROUTE_RAISE * Math.max(0, 1 - off / SEAM_W);
+      // En la principal la rampa termina antes de su propia raya.
+      const room = bi === 0 ? w / 2 - STRIPE_W - (lat > hi[i] ? hi[i] : -lo[i]) : SEAM_W;
+      raise = ROUTE_RAISE * Math.max(0, 1 - off / Math.max(0.02, Math.min(SEAM_W, room)));
     }
-    const edge = edges[bi][lat > 0 ? 0 : 1];
-    if (side <= w / 2 && side >= w / 2 - STRIPE_W && edge[ip] < 2 && edge[iq] < 2) raise = Math.max(raise, branchRaise(bi) + STRIPE_RAISE);
+    const k = lat > 0 ? 0 : 1;
+    const stripe = stripes[bi][k];
+    if (side <= w / 2 && side >= w / 2 - STRIPE_W && stripe[ip * 2 + 1] > stripe[ip * 2] && u >= stripe[ip * 2] && u <= stripe[ip * 2 + 1]) raise = Math.max(raise, stripeUp[bi][k][ip] + (stripeUp[bi][k][iq] - stripeUp[bi][k][ip]) * u);
+    if (i === 0 || i === br.samples.length - 1) {
+      const tip = tips[bi][i === 0 ? 0 : 1];
+      const inward = i === 0 ? along : -along;
+      if (lat > tip[0] && lat < tip[1] && inward >= 0 && inward <= STRIPE_W) raise = Math.max(raise, branchRaise(bi) + STRIPE_RAISE);
+    }
     for (let p = 0; p < track.pads.length; p++) {
       const pad = track.pads[p];
       if (pad.branch !== bi) continue;
@@ -151,7 +160,7 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
         const ql = q.y - (q.w / 2) * tq;
         y = u > v ? pr + u * (qr - pr) + v * (ql - qr) : pr + v * (pl - pr) + u * (ql - pl);
       }
-      out.lift = liftAt(br, bi, i, ip, iq, along, lat, w, x, z);
+      out.lift = liftAt(br, bi, i, ip, iq, u, along, lat, w, x, z);
       out.y = y + out.lift;
       out.gx = slope * sm.tx - tb * sm.tz;
       out.gz = slope * sm.tz + tb * sm.tx;

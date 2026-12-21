@@ -375,7 +375,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
           const { node, trail } = slot.rear[r];
           wheelFx.wheel(trail, f, road, node, slot.tilt.matrixWorld.elements, grounded && hop < 0.03, dtSeconds);
         }
-        slot.flame?.update(f.boosting, dtSeconds, f.nitro);
+        slot.flame?.update(f.boosting, dtSeconds, f.nitro, camera.position);
       });
       wheelFx.update(dtSeconds);
       const fo = frames[focus];
