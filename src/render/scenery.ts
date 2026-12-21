@@ -14,6 +14,7 @@ import type { SmokeSource } from './smoke';
 import type { Sky } from './sky';
 import { loadBaked } from './baked-model';
 import { createCryptVault, cryptLayout, VAULT_SPRING } from './crypt-vault';
+import { createLiveScenery, LIVE_PIECES, loadLiveModels } from './live-scenery';
 
 // Ambientación de Nave Quemada (B-02c): catedral en ruinas, fundición, campanas y cripta con velas.
 // Los 10 modelos de public/models/nave se cargan una vez, con look toon + contorno, y se reparten con
@@ -32,7 +33,7 @@ export interface SceneryRig {
 }
 export interface Scenery {
   group: THREE.Group;
-  update(dt: number, fx: number, fy: number, fz: number): void;
+  update(dt: number, fx: number, fy: number, fz: number, karts: readonly { x: number; z: number }[]): void;
   dispose(): void;
 }
 
@@ -42,6 +43,9 @@ const SAFE = 3; // m libres entre la pared invisible y cualquier pieza
 
 const PAL = { ash: 0x2b2926, horizon: 0x8a6a2e, fog: 0x6e5530, amber: 0xffb15e, ember: 0xff8a2a, candle: 0xffc060 };
 const DEFAULTS = { ambient: [0xffffff, 0.6] as const, sun: [0xffffff, 1.2] as const };
+
+// Engranajes: s de la principal y lado (+ = izquierda).
+const GEAR_SPOTS: [number, number][] = [[1322, 1], [1368, 1]];
 
 // ---- utilidades -------------------------------------------------------------------------------------------
 
@@ -428,11 +432,13 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   const names = ['rose_window', 'bell_tower', 'finish_gantry', 'forge_chimneys', 'iron_bridge', 'column', 'nave_wall', 'candles', 'ossuary_wall', 'bell'];
   let done = 0;
   const baked = ['crypt_boss', 'crypt_corbel', 'crypt_chandelier']; // piezas de la bóveda; si faltan, la bóveda usa las simples
-  const total = names.length + baked.length;
+  const total = names.length + baked.length + LIVE_PIECES.length;
   const step = (): void => onPiece?.(++done / total);
   const cryptLoad = Promise.all(baked.map((n) => loadBaked(`nave/${n}.glb`).finally(step)));
+  const liveLoad = loadLiveModels(step);
   const loaded = await Promise.all(names.map((n) => loadPiece(n).finally(step)));
   const [boss, corbel, chandelier] = await cryptLoad;
+  const live = createLiveScenery(await liveLoad);
   const P = Object.fromEntries(names.map((n, i) => [n, loaded[i]])) as Record<string, Piece>;
   const L = {
     rose: new Layer(P.rose_window, { outline: false }),
@@ -523,8 +529,15 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   };
   // Pórtico de largada y meta, sobre la línea (frente hacia los karts que llegan).
   {
+    // Meta (B-04a): su propia pieza, con START y FINISH en las dos caras; el pórtico común queda de reemplazo.
     const s0 = main.samples[0];
-    addGantry(s0);
+    if (live.has('finish_gate')) {
+      live.add('finish_gate', s0.x, s0.y, s0.z, yawToward(-s0.tx, -s0.tz));
+      for (const side of [1, -1]) {
+        const [x, z] = lateralPt(s0, side * 14.3);
+        taken.push({ x, z, r: 4 });
+      }
+    } else addGantry(s0);
   }
 
   // Rosetón junto a la salida del foso (ruta B).
@@ -575,7 +588,24 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     L.rose.add(sm.x, yBot + BEAM_H + 0.8, sm.z, yaw, rs, rs, rs * 0.5);
   }
 
+  // Engranajes de la fundición (B-04c), de cara a la Pista: dos que engranan y uno más grande detrás. Van antes que los
+  // muros, que les dejan lugar.
+  const gears0 = taken.length;
+  for (const [s, side] of GEAR_SPOTS) {
+    if (!live.has('forge_gear')) break;
+    const sm = main.samples[branchSampleAt(main, s * sc)];
+    const pair = 2 * 4.55 * 1.1; // entre ejes: los dientes de uno entran en los huecos del otro
+    for (const [along, back, size, spin] of [[-pair / 2, 0, 1.1, 0.5], [pair / 2, 0, 1.1, -0.5], [1, 5.5, 1.75, 0.28]]) {
+      const [x0, z0] = lateralPt(sm, side * (sm.w / 2 + SHOULDER + SAFE + 5 + back));
+      const [x, z] = [x0 + sm.tx * along, z0 + sm.tz * along];
+      if (blocked(grid, x, gy(x, z), z, 5.5 * size, 12, 0, sm.s)) continue;
+      live.add('forge_gear', x, seat(x, z, 3), z, yawToward(-side * sm.tz, side * sm.tx), size, [spin, spin < 0 ? Math.PI / 14 : 0]);
+      taken.push({ x, z, r: 4.6 * size });
+    }
+  }
+
   // Muros de la nave y columnas de borde a los costados de los tramos bajos -----------------------------
+  const gearsAt = taken.slice(gears0);
   const WALL_STEP = 14.5;
   const EDGE = (sm: TrackSample): number => sm.w / 2 + SHOULDER + SAFE;
   for (let s = 0; s < main.length; s += WALL_STEP) {
@@ -592,6 +622,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       const lat = EDGE(sm) + 3.2 + thick / 2 + (high ? 10 : 0);
       const [x, z] = lateralPt(sm, side * lat);
       if (blocked(grid, x, gy(x, z), z, 7.5, size, 0, sm.s)) continue;
+      if (gearsAt.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + 6)) continue;
       L.wall.add(x, seat(x, z, size * 0.4), z, yawToward(sm.x - x, sm.z - z) + (rand() - 0.5) * 0.05, size);
       // Columna delante del muro, sobre el borde de la nave.
       if (!high && Math.floor(s / WALL_STEP) % 3 === 0) {
@@ -635,6 +666,10 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     }
   });
 
+  // Incensario (B-04c) en la punta libre de una viga, se hamaca hacia la Pista y de vuelta sin llegar a la banquina.
+  const hangCenser = (sm: TrackSample, x: number, y: number, z: number, side: number): void => {
+    live.add('censer', x + sm.tx * 6.2, y, z + sm.tz * 6.2, yawToward(side * sm.tz, -side * sm.tx), 1.15);
+  };
   // Campanas colgando de vigas, a los lados del rosetón ---------------------------------------------------
   const roseIdx = roseBr ? track.branches.indexOf(roseBr) : -1;
   const beams: { x: number; y: number; z: number; sx: number; sy: number; sz: number }[] = [];
@@ -653,6 +688,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
         // Viga de lado a lado del poste hacia el vecino a lo largo de la Pista.
         beams.push({ x: bx, y: topY, z: bz, sx: Math.abs(sm.tx) * 17 + Math.abs(sm.tz), sy: 1, sz: Math.abs(sm.tz) * 17 + Math.abs(sm.tx) });
         L.bell.add(bx, topY - 3.6, bz, rand() * 6.28, jit(2.8));
+        hangCenser(sm, bx, topY - 0.4, bz, side);
       }
     }
   }
@@ -682,6 +718,8 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   // Ritmo en las rectas de largada y de ataque: pórticos, campanas colgando, chimeneas cerca.
   const rhythm = (sFrom: number, sTo: number): void => {
     for (let s = sFrom; s < sTo; s += 55) {
+      // Los más cercanos a la meta no van: la tapaban y se le parecían.
+      if (live.has('finish_gate') && (s < 60 || s > main.length - 140)) continue;
       const sm = main.samples[branchSampleAt(main, s)];
       addGantry(sm);
     }
@@ -696,6 +734,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
         beams.push({ x: px, y: (topY + pg) / 2, z: pz, sx: 1.1, sy: topY - pg, sz: 1.1 });
         beams.push({ x: bx, y: topY, z: bz, sx: Math.abs(sm.tx) * 17 + Math.abs(sm.tz), sy: 1, sz: Math.abs(sm.tz) * 17 + Math.abs(sm.tx) });
         L.bell.add(bx, topY - 3.6, bz, rand() * 6.28, jit(2.8));
+        hangCenser(sm, bx, topY - 0.4, bz, side);
       }
     }
     for (const sMid of [sFrom + 45, sTo - 45]) {
@@ -786,7 +825,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     for (const l of vault.lights) halos.push(l.x, l.y, l.z);
   }
   // Jambas de piedra en los portales de la cripta (el dintel y la fachada son parte del terreno, que respeta el gálibo).
-  if (tunnel) {
+  if (tunnel && !live.has('crypt_facade')) {
     const frameMat = new THREE.MeshToonMaterial({ color: 0x5a4c40 });
     for (const iP of [iT0, iT1]) {
       const sm = main.samples[iP];
@@ -875,7 +914,9 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       const [x, z] = lateralPt(sm, side * lat);
       const y = high ? surfaceAt(sm, side * lat) + 0.7 : seat(x, z, 0.3);
       if ((high ? !otherRoad(x, z, sm) : !blocked(grid, x, gy(x, z), z, 2.6, 8, 0, sm.s)) && free(x, z, 2.6)) {
-        place(dress.banner, x, y, z, Math.atan2(side * sm.tx, side * sm.tz) + Math.PI / 2, high ? 0.85 : 1); // +X del modelo hacia afuera
+        const yaw = Math.atan2(side * sm.tx, side * sm.tz) + Math.PI / 2; // +X del modelo hacia afuera
+        if (live.has('banner')) live.add('banner', x, y, z, yaw, high ? 0.85 : 1.15);
+        else place(dress.banner, x, y, z, yaw, high ? 0.85 : 1);
         taken.push({ x, z, r: 2.6 });
       }
     }
@@ -907,6 +948,82 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       }
     }
   }
+
+  // Estandartes (B-04c) a los dos lados de la recta, sobre los muros y con el paño hacia afuera.
+  const poles: { x: number; z: number }[] = [];
+  if (live.has('banner')) {
+    for (let s = -190; s < 185; s += 21) {
+      const sm = main.samples[branchSampleAt(main, s < 0 ? s + main.length : s)];
+      for (const side of [1, -1]) {
+        const lat = side * (sm.w / 2 + SHOULDER_W + WALL_T / 2);
+        const [x, z] = lateralPt(sm, lat);
+        if (!free(x, z, 1) || otherRoad(x, z, sm)) continue;
+        live.add('banner', x, surfaceAt(sm, lat) + 0.6, z, Math.atan2(side * sm.tx, side * sm.tz) + Math.PI / 2, 0.9);
+        poles.push({ x, z });
+      }
+    }
+  }
+
+  // Cripta por afuera (B-04b): una fachada en cada boca y, encima, lo que queda de la nave: cúpula, arcada y lápidas.
+  if (tunnel) {
+    for (const [iP, dir] of [[iT0, -1], [iT1, 1]] as const) {
+      const sm = main.samples[iP];
+      // El dintel, plano, sobre el punto más alto que piden la calzada peraltada y su banquina en el fondo de la fachada.
+      let y = -Infinity;
+      let half = 0;
+      for (let k = 0; k <= 4; k++) {
+        const o = main.samples[iP + dir * k];
+        const h = o.w / 2 + SHOULDER_W + WALL_T;
+        half = Math.max(half, h);
+        y = Math.max(y, cryptRoofY(o, h), cryptRoofY(o, -h), cryptRoofY(o, 0));
+      }
+      const yaw = yawToward(dir * sm.tx, dir * sm.tz); // frente (+Z) hacia afuera de la cripta
+      const wide = (half + 0.35) / 10;
+      live.add('crypt_facade', sm.x, y + 0.05, sm.z, yaw, [wide, 1, 1]);
+      if (live.has('crypt_facade')) for (const side of [1, -1]) {
+        const [lx, lz] = lateralPt(sm, side * 14.6 * wide);
+        halos.push(lx + dir * sm.tx * 5.4, y + 1.05, lz + dir * sm.tz * 5.4);
+      }
+    }
+    // [s desde la entrada, lateral, giro, escala]
+    const over = (piece: 'crypt_dome' | 'crypt_ruin' | 'crypt_graves', list: number[][]): void => {
+      for (const [ds, lat, turned, size] of list) {
+        const sm = main.samples[branchSampleAt(main, tunnel.from * sc + ds)];
+        const [x, z] = lateralPt(sm, lat);
+        if (Math.abs(gy(x, z) - GROUND_Y) > 0.4) continue; // sobre la ladera de la trinchera no se apoya nada
+        live.add(piece, x, GROUND_Y, z, yawToward(sm.tx, sm.tz) + turned, size);
+      }
+    };
+    over('crypt_dome', [[62, 34, 0.6, 1.25]]);
+    over('crypt_ruin', [[16, 27, 1.35, 1], [36, 30, 1.7, 1.1], [18, -27, -1.5, 1.1], [44, -29, -1.75, 0.95], [70, -30, -1.3, 1.15], [98, -28, -1.6, 1], [100, 30, 1.5, 1.05]]);
+    const rg = rng(909);
+    const graves: number[][] = [];
+    for (let ds = -46; ds < 176; ds += 8.5) for (const side of [1, -1]) {
+      const inside = ds > 6 && ds < 122;
+      graves.push([ds + rg() * 4, side * (inside ? 9 + rg() * 12 : 21 + rg() * 8), (rg() - 0.5) * 1.2 + (ds < 60 ? Math.PI : 0), 0.95 + rg() * 0.4]);
+    }
+    over('crypt_graves', graves);
+  }
+
+  // Cuervos (B-04c) sobre los muros de los tramos bajos, en bandadas; levantan vuelo hacia afuera de la Pista.
+  if (live.has('crow')) {
+    const rc = rng(77);
+    for (const [s0, side] of [[34, 1], [98, -1], [152, 1], [288, 1], [470, -1], [1072, 1], [1120, 1], [1250, -1], [1330, 1], [1470, -1], [1545, 1], [1752, -1], [1815, 1], [1880, -1], [1936, 1]]) {
+      const perches: [number, number, number, number][] = [];
+      let out: TrackSample | null = null;
+      for (let j = 0; j < 3; j++) {
+        const sm = main.samples[branchSampleAt(main, (s0 + j * (1.5 + rc())) * sc)];
+        const lat = side * (sm.w / 2 + SHOULDER_W + WALL_T / 2 + 0.2);
+        const [x, z] = lateralPt(sm, lat);
+        const along = yawToward(sm.tx, sm.tz) + (rc() < 0.5 ? 0 : Math.PI) + (rc() - 0.5) * 0.16;
+        if (otherRoad(x, z, sm) || poles.some((p) => Math.hypot(p.x - x, p.z - z) < 1.6)) continue;
+        perches.push([x, surfaceAt(sm, lat) + 0.7, z, along]);
+        out ??= sm;
+      }
+      if (out) live.flock(perches, side * out.tz, -side * out.tx);
+    }
+  }
+  live.build(group);
 
   for (const l of Object.values(L)) if (l.count > 0) l.build(chunks, group);
 
@@ -1159,7 +1276,7 @@ vNear = smoothstep(4.0, 14.0, haloD);`,
   let clock = 0;
   return {
     group,
-    update(dt: number, fx: number, fy: number, fz: number): void {
+    update(dt, fx, fy, fz, karts): void {
       clock += dt;
       // Luz más baja en la cripta (el suelo de la nave queda arriba).
       const dark = THREE.MathUtils.clamp((-fy - 1.5) / 3, 0, 1);
@@ -1220,6 +1337,7 @@ vNear = smoothstep(4.0, 14.0, haloD);`,
       }
       ashGeo.attributes.position.needsUpdate = true;
       smoke?.update(t);
+      live.update(dt, fx, fz, karts);
     },
     dispose(): void {
       scene.fog = null;
@@ -1244,6 +1362,7 @@ vNear = smoothstep(4.0, 14.0, haloD);`,
           mat.dispose();
         }
       });
+      live.dispose();
       sky.dispose();
       stone.dispose();
       lava.dispose();

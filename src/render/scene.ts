@@ -383,7 +383,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       const fo = frames[focus];
       focusFrame = fo ?? null;
       if (fo) chase.update(fo, dtSeconds, land);
-      if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z);
+      if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z, frames);
       if (!warmed && !settled) {
         settled = allLoaded();
       } else if (!warmed) {

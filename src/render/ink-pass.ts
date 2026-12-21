@@ -147,6 +147,8 @@ export function createInkPass(
     return m;
   };
   const toNormal = (m: THREE.Material): THREE.Material => {
+    const own = m.userData.inkNormal as THREE.Material | undefined; // piezas que se mueven en el shader (live-model)
+    if (own) return own;
     const cut = m.userData.lodCut as [number, number] | undefined;
     return cut ? lodNormal(m.side, cut) : normalMaterials[m.side];
   };
