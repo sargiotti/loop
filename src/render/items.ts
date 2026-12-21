@@ -39,6 +39,7 @@ export function createItemsRender(scene: THREE.Scene, initialTrack: Track) {
       buildBoxes();
     },
     sample: (): THREE.Group => objs.sample(),
+    loaded: (): boolean => objs.loaded(), // la lata cargó (o falló)
     updateObjects(objects: ItemObject[], dt: number, karts: { x: number; z: number }[] = []): void {
       objs.update(objects, dt, time, karts);
     },
@@ -215,7 +216,11 @@ function createObjectsRender(scene: THREE.Scene) {
   const oils = new Map<number, OilVis>();
   const flying: FlyingCan[] = [];
   let canTemplate: THREE.Group | null = null;
-  void loadCanTemplate().then((c) => (canTemplate = c));
+  let canSettled = false;
+  loadCanTemplate()
+    .then((c) => void (canTemplate = c))
+    .catch((e) => console.error('No cargó la lata de aceite', e))
+    .finally(() => (canSettled = true));
 
   const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfff2a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
   const sparkGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
@@ -274,6 +279,7 @@ function createObjectsRender(scene: THREE.Scene) {
   }
 
   return {
+    loaded: (): boolean => canSettled,
     // Muestra de cada objeto (Tuerca con estela, mancha y lata) para precompilar sus shaders al cargar la Pista.
     sample(): THREE.Group {
       const g = new THREE.Group();

@@ -2,12 +2,12 @@
 // difunde, interpolando con retraso. No simula. ADR 0002.
 import { MAX_BOXES } from '../sim/items';
 import type { ItemObject } from '../sim/items';
-import { createRace } from '../sim/race';
+import { createRace, raceConfig } from '../sim/race';
 import { DEFAULT_TRACK, isTrackId } from '../tracks';
 import type { Race } from '../sim/race';
 import type { KartInput, KartState } from '../sim/kart';
 import type { PeerId, Transport } from './transport';
-import { isPoints, decodeSlotBot, decodeSnap, decodeTournament, encodeInput, KINDS, raceFromSnap } from './protocol';
+import { isPoints, decodeLoading, decodeSlotBot, decodeSnap, decodeTournament, encodeInput, KINDS, LOAD_RESEND_MS, raceFromSnap } from './protocol';
 import type { KartSnap, SlotInfo, Snap, StartMsg, TournamentView } from './protocol';
 
 export const INTERP_DELAY_MS = 100;
@@ -87,6 +87,8 @@ export interface ClientSession {
   tournament(): TournamentView | null; // null en Carrera única
   onBotTakeover(cb: (slot: number) => void): void; // un Jugador se fue y un Bot tomó su kart (ya está en `slots`)
   sendInput(input: KartInput): void; // llamar cada paso de simulación; solo envía si cambia o pasan 100 ms
+  loaded(): void; // la Pista de esta Carrera terminó de cargar: llamar seguido, se avisa cada 0,5 s hasta la largada
+  waiting(): { slots: number[]; left: number | null } | null; // slots que el Anfitrión espera y ms hasta el límite; null: ya larga
   view(): ClientView | null; // según el reloj estimado del Anfitrión
   viewAt(hostTime: number): ClientView | null;
   dispose(): void;
@@ -107,6 +109,10 @@ export function createClientSession(
   let lastSentAt = -Infinity;
   let pingMs: number | null = null;
   let closed = false;
+  // Espera de la largada (P-04), por Carrera: `started` = el Anfitrión ya dio la largada.
+  let started = false;
+  let loading: { slots: number[]; until: number } | null = null;
+  let loadedSentAt = -Infinity;
   let trackId = opts.start?.track ?? DEFAULT_TRACK;
   const race = createRace(opts.slots.length);
   let tview: TournamentView | null =
@@ -125,6 +131,7 @@ export function createClientSession(
     }
     const last = snaps[snaps.length - 1];
     if (last && s.t <= last.t) return; // desordenado
+    if (s.phase !== 'countdown' || s.countdownLeft < raceConfig.countdown) started = true; // la Carrera ya avanza
     snaps.push(s);
     if (snaps.length > MAX_SNAPS) snaps.shift();
     const o = now() - s.t;
@@ -135,7 +142,21 @@ export function createClientSession(
     snaps = [];
     offset = null;
     lastHostTime = -Infinity;
+    started = false;
+    loading = null;
+    loadedSentAt = -Infinity;
   }
+  transport.on(KINDS.loading, (data, from) => {
+    if (closed || from !== opts.hostId) return;
+    const m = decodeLoading(data, opts.slots.length);
+    if (!m || (epoch !== null && m.epoch < epoch)) return;
+    if (epoch === null || m.epoch > epoch) {
+      reset();
+      epoch = m.epoch;
+    }
+    if (m.slots.length === 0) started = true;
+    loading = { slots: m.slots, until: now() + m.left };
+  });
   transport.on(KINDS.restart, (data, from) => {
     if (closed || from !== opts.hostId) return;
     const e = (data as { epoch?: unknown } | null)?.epoch;
@@ -232,6 +253,14 @@ export function createClientSession(
       lastSentAt = t;
       transport.send(KINDS.input, encodeInput(seq++, input), opts.hostId);
     },
+    loaded() {
+      if (closed || started || selfIndex < 0 || epoch === null) return;
+      const t = now();
+      if (t - loadedSentAt < LOAD_RESEND_MS) return;
+      loadedSentAt = t;
+      transport.send(KINDS.loaded, { epoch }, opts.hostId);
+    },
+    waiting: () => (started ? null : { slots: loading?.slots ?? [], left: loading ? Math.max(0, loading.until - now()) : null }),
     viewAt: sample,
     view() {
       if (offset === null) return null;

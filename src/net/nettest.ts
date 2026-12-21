@@ -28,6 +28,7 @@ export async function runNetTest(params: URLSearchParams): Promise<void> {
         const slots = st.players.map((p) => ({ id: p.id, name: p.name }));
         const session = createHostSession(transport, { track, slots, localInput: () => GO });
         session.begin();
+        session.loaded(); // sin escena: no hay nada que cargar
         log('race started');
         let last = performance.now();
         setInterval(() => {
@@ -47,7 +48,10 @@ export async function runNetTest(params: URLSearchParams): Promise<void> {
       if (!msg) return;
       log('start received from', from, msg.slots.length, 'slots');
       const session = createClientSession(transport, { hostId: from, slots: msg.slots });
-      setInterval(() => session.sendInput(GO), 16);
+      setInterval(() => {
+        session.loaded();
+        session.sendInput(GO);
+      }, 16);
       setInterval(() => {
         const v = session.view();
         log(

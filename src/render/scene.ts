@@ -59,7 +59,16 @@ export interface RenderScene {
   setTrack(id: string, track: Track): void;
   // Empieza otra Carrera: borra lo que quedó en el piso.
   restart(): void;
+  // Todo lo de la Pista actual cargó (o falló, con el error en consola) y los shaders ya están compilados.
+  ready(): boolean;
+  progress(): number; // 0..1, por etapas de carga
 }
+
+// Parte de la barra de carga que ocupa cada etapa. `warm`: precompilado de shaders.
+const LOAD_WEIGHTS = { mesh: 0.15, scenery: 0.45, karts: 0.25, items: 0.05, warm: 0.1 };
+
+// Después del próximo dibujado del navegador: armar la Pista bloquea, y antes tiene que verse la pantalla de carga.
+const nextPaint = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 const TILT_RATE = 25; // 1/s: el kart copia la inclinación del suelo
 const TILT_RATE_AIR = 5; // 1/s
@@ -118,12 +127,16 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   let trackMesh: THREE.Group | null = null;
   let trackToken = 0;
   let scenery: Scenery | null = null;
-  let sceneryPending = false; // la Pista lleva ambientación y todavía no cargó
+  const loaded = { mesh: 0, scenery: 0 }; // 0..1 por etapa; 1 también si falló
+  let hasScenery = false; // la Pista lleva ambientación
+  let settled = false; // cargó todo: el frame siguiente precompila (así se ve la barra antes del congelamiento)
   let warmed = false;
   const loadTrack = (id: string): void => {
     const token = ++trackToken;
-    warmed = false;
-    sceneryPending = id === 'nave-quemada';
+    warmed = settled = false;
+    hasScenery = id === 'nave-quemada';
+    loaded.mesh = 0;
+    loaded.scenery = hasScenery ? 0 : 1;
     if (scenery) {
       scene.remove(scenery.group);
       scenery.dispose(); // vuelve las luces y la niebla a los valores por defecto
@@ -135,23 +148,37 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     }
     trackMesh = null;
     scene.background = new THREE.Color(id === 'test-loop' ? 0x87ceeb : 0x4a5560);
-    void createTrackMesh(id, track).then((mesh) => {
-      if (token !== trackToken) return; // se cambió de Pista mientras cargaba
+    const current = (): boolean => token === trackToken; // false: se cambió de Pista mientras cargaba
+    const loadMesh = async (): Promise<void> => {
+      const mesh = await createTrackMesh(id, track);
+      if (!current()) return;
       trackMesh = mesh;
       scene.add(mesh);
-      if (id !== 'nave-quemada') return;
-      dressRoad(mesh);
-      void createScenery(track, { scene, ambient, sun, renderer }).then((sc) => {
-        if (token !== trackToken) {
-          sc.dispose();
-          return;
-        }
-        scenery = sc;
-        sceneryPending = false;
-        scene.add(sc.group);
-        probe?.mark('scenery');
+      if (hasScenery) dressRoad(mesh);
+    };
+    const loadScenery = async (): Promise<void> => {
+      const sc = await createScenery(track, { scene, ambient, sun, renderer }, (k) => {
+        if (current()) loaded.scenery = k * 0.9; // el resto: armar la ambientación
       });
-    });
+      if (!current()) {
+        sc.dispose();
+        return;
+      }
+      scenery = sc;
+      scene.add(sc.group);
+      probe?.mark('scenery');
+    };
+    // Si algo falla, se registra y se corre con lo que haya: la carga siempre termina.
+    void (async () => {
+      await nextPaint();
+      if (!current()) return;
+      await loadMesh().catch((e) => console.error(`No cargó la Pista ${id}`, e));
+      if (!current()) return;
+      loaded.mesh = 1;
+      if (!hasScenery) return;
+      await loadScenery().catch((e) => console.error(`No cargó la ambientación de ${id}`, e));
+      if (current()) loaded.scenery = 1;
+    })();
   };
   loadTrack(trackId);
   // Un slot por kart. root: posición y rumbo; tilt: inclinación del suelo; dentro va el modelo, que mueve chasis y ruedas.
@@ -160,6 +187,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     tilt: THREE.Group;
     motion: ReturnType<typeof createKartMotion>;
     model: THREE.Group | null;
+    loading: boolean; // el modelo todavía no cargó ni falló
     flame: ReturnType<typeof createFlame> | null;
     rear: { node: THREE.Object3D; trail: WheelTrail }[]; // ruedas traseras
     wasDrifting: boolean;
@@ -182,13 +210,18 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     root.add(tilt);
     scene.add(root);
     const slot: KartSlot = {
-      root, tilt, motion: createKartMotion(), model: null, flame: null, rear: [], wasDrifting: false, hopT: HOP_TIME, shadow: true, pitch: 0, roll: 0,
+      root, tilt, motion: createKartMotion(), model: null, loading: true, flame: null, rear: [], wasDrifting: false, hopT: HOP_TIME, shadow: true, pitch: 0, roll: 0,
       lift: NaN, contact: createContactShadow(scene), wheels: [], ground: [0, 0, 0, 0], pose: { steer: 0, wheelSpin: 0 },
     };
     slots.push(slot);
-    void createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length] }).then((k) => {
+    loadKart(slot, i);
+  }
+  function loadKart(slot: KartSlot, i: number): void {
+    slot.loading = true;
+    warmed = settled = false;
+    createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length] }).then((k) => {
       slot.model = k;
-      tilt.add(k);
+      slot.tilt.add(k);
       slot.flame = createFlame(k);
       for (const name of ['wheel_rl', 'wheel_rr']) slot.rear.push({ node: k.getObjectByName(name)!, trail: createWheelTrail() });
       for (const name of WHEEL_NAMES) {
@@ -198,7 +231,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       k.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) o.renderOrder = KART_ORDER; // después de las sombras de contacto
       });
-    });
+    }).catch((e) => console.error(`No cargó el kart ${i + 1}`, e)).finally(() => (slot.loading = false));
   }
 
   window.addEventListener('resize', () => {
@@ -228,13 +261,26 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     scene.remove(sample);
   };
 
+  const kartsLoaded = (): number => (slots.length ? slots.filter((s) => !s.loading).length / slots.length : 0);
+  const allLoaded = (): boolean => loaded.mesh === 1 && loaded.scenery === 1 && kartsLoaded() === 1 && itemsFx.loaded();
+
   let clock = 0;
   return {
+    ready: () => warmed,
+    progress(): number {
+      const w = LOAD_WEIGHTS;
+      const sc = hasScenery ? w.scenery : 0;
+      const sum = loaded.mesh * w.mesh + loaded.scenery * sc + kartsLoaded() * w.karts + (itemsFx.loaded() ? w.items : 0) + (warmed ? w.warm : 0);
+      return sum / (w.mesh + sc + w.karts + w.items + w.warm);
+    },
     setTrack(id: string, t: Track): void {
       track = t;
       itemsFx.setTrack(t);
       road = createRoadSurface(id, t);
-      for (const slot of slots) slot.lift = NaN;
+      slots.forEach((slot, i) => {
+        slot.lift = NaN;
+        if (!slot.model && !slot.loading) loadKart(slot, i); // había fallado: se vuelve a intentar
+      });
       wheelFx.clear();
       loadTrack(id);
     },
@@ -336,7 +382,9 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       focusFrame = fo ?? null;
       if (fo) chase.update(fo, dtSeconds, land);
       if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z);
-      if (!warmed && trackMesh && !sceneryPending && slots.length > 0 && slots.every((sl) => sl.model && sl.flame)) {
+      if (!warmed && !settled) {
+        settled = allLoaded();
+      } else if (!warmed) {
         warmed = true;
         warmUp();
         probe?.mark('warm');
@@ -351,6 +399,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
           });
         }
       }
+      if (!warmed) return; // la pantalla de carga tapa todo: no se gasta en dibujar una Pista a medias
       probe?.begin();
       ink.render();
       probe?.end(fo?.x ?? 0, fo?.z ?? 0);

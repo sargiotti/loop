@@ -17,9 +17,16 @@ export const KINDS = {
   restart: 'restart',
   tournament: 'tournament',
   slotBot: 'slotBot',
+  loaded: 'loaded',
+  loading: 'loading',
   ping: 'ping',
   pong: 'pong',
 } as const;
+
+// Largada sincronizada (P-04): el Anfitrión espera a que todos los Jugadores carguen la Pista.
+export const LOAD_LIMIT_MS = 20000; // reloj real desde `start` o `restart`: después larga sin los que faltan
+export const LOAD_RESEND_MS = 500; // cada cuánto se repiten `loaded` y `loading` durante la espera
+export const START_FADE_MS = 300; // fundido de la pantalla de carga: la cuenta regresiva arranca cuando termina
 
 export interface InputMsg {
   seq: number;
@@ -85,6 +92,27 @@ export function decodeTournament(data: unknown, slotCount?: number): TournamentM
   return { race: d.race, total: d.total, points: d.points, gained: d.gained, lastOrder: d.lastOrder, done: d.done };
 }
 
+// Mensaje `loaded { epoch }`: el Jugador terminó de cargar la Pista de esa Carrera. Devuelve el epoch o null.
+export function decodeLoaded(data: unknown): number | null {
+  const e = (data as { epoch?: unknown } | null)?.epoch;
+  return typeof e === 'number' && Number.isSafeInteger(e) && e >= 0 ? e : null;
+}
+
+// Mensaje `loading`: slots que todavía cargan y ms hasta el límite. Sin slots: la largada ya empieza.
+export interface LoadingMsg {
+  epoch: number;
+  slots: number[];
+  left: number;
+}
+export function decodeLoading(data: unknown, slotCount: number): LoadingMsg | null {
+  const d = data as Partial<Record<keyof LoadingMsg, unknown>> | null;
+  const epoch = decodeLoaded(data);
+  if (!d || epoch === null || !Array.isArray(d.slots) || d.slots.length > slotCount || new Set(d.slots).size !== d.slots.length) return null;
+  if (!d.slots.every((v) => Number.isSafeInteger(v) && v >= 0 && v < slotCount)) return null;
+  if (typeof d.left !== 'number' || !Number.isFinite(d.left)) return null;
+  return { epoch, slots: d.slots as number[], left: Math.max(0, Math.min(LOAD_LIMIT_MS, d.left)) };
+}
+
 export interface KartSnap {
   x: number;
   z: number;
@@ -119,7 +147,7 @@ export interface RacerSnap {
 }
 export interface Snap {
   epoch: number; // sube en cada restart; el Invitado ignora snaps de otra época
-  t: number; // ms de simulación del Anfitrión desde la parrilla
+  t: number; // ms del reloj del Anfitrión desde la parrilla (corre también mientras espera a que carguen)
   phase: RacePhase;
   countdownLeft: number;
   raceTime: number;

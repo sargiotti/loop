@@ -1,6 +1,8 @@
-import { DEFAULT_TRACK, getTrack, isTrackId, tournamentTrackIds } from './tracks';
+import { DEFAULT_TRACK, getTrack, isTrackId, tournamentTrackIds, trackLabelKey } from './tracks';
 import { createFixedStepLoop, createSimState, restartSim, stepSim } from './sim/loop';
 import type { SimState } from './sim/loop';
+import { NO_INPUT } from './sim/kart';
+import type { KartInput } from './sim/kart';
 import type { ItemKind, ItemObject } from './sim/items';
 import { createTournament, finishOrderOf, finishRace, nextRace } from './sim/tournament';
 import type { RaceMode, Tournament } from './sim/tournament';
@@ -17,6 +19,7 @@ import { ITEM_KINDS } from './sim/items';
 import { botConfig } from './sim/bot';
 import { createHud } from './ui/hud';
 import type { HudView } from './ui/hud';
+import { createLoadingScreen } from './ui/loading';
 import { showLobby } from './ui/lobby';
 import type { BotChoice, LobbyHandlers } from './ui/lobby';
 import { createHostSession } from './net/host-session';
@@ -32,6 +35,11 @@ const WHEEL_RADIUS = 0.2; // rueda trasera, m
 
 // Lo que el motor necesita de cada modo (práctica, Anfitrión, Invitado/Espectador).
 interface Source {
+  // En red, la sesión decide la largada y su reloj corre siempre. Sin `sync` (práctica) no se avanza hasta que se va la pantalla.
+  sync?: {
+    loaded(): void; // la escena está lista (se llama en cada frame)
+    waiting(): { names: string[]; seconds: number | null } | null; // Jugadores que faltan; null: ya se larga
+  };
   advance(frameMs: number): void;
   frames(): KartFrame[] | null; // null: todavía no hay nada que dibujar
   hud(): HudView;
@@ -52,6 +60,10 @@ const boxesOf = (sim: SimState): boolean[] => sim.boxes.map((b) => b.cooldown <=
 const itemView = (sim: SimState, i: number): { item: ItemKind | null; roll: number } | undefined =>
   sim.kartItems[i] ? { item: sim.kartItems[i].item, roll: sim.kartItems[i].roll } : undefined;
 
+// Lo que muestra la pantalla de carga de lo que espera la sesión (sin el Jugador de esta pantalla).
+const waitView = (w: { slots: number[]; left: number | null } | null, names: string[], self: number) =>
+  w && { names: w.slots.filter((i) => i !== self).map((i) => names[i]), seconds: w.left === null ? null : Math.ceil(w.left / 1000) };
+
 // Motor único: escena, HUD, teclado y bucle de frames. Se crea al primer uso y se reutiliza entre Carreras.
 let engine: ReturnType<typeof createEngine> | null = null;
 function createEngine(firstTrack: string) {
@@ -68,6 +80,7 @@ function createEngine(firstTrack: string) {
   if (touchEnabled()) overlay.style.cssText += 'bottom:2px;left:50%;transform:translateX(-50%);font-size:11px;padding:1px 6px;text-align:center;';
   overlay.textContent = t('title');
   document.body.appendChild(overlay);
+  const loading = createLoadingScreen(document.body);
 
   let source: Source | null = null;
   let wheelSpins: number[] = [];
@@ -77,6 +90,7 @@ function createEngine(firstTrack: string) {
   let fpsText = '';
   let raf = 0;
   let lastPhase = '';
+  let drawn = false; // la escena ya recibió los karts de esta Carrera
 
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyR') source?.restart?.();
@@ -86,12 +100,15 @@ function createEngine(firstTrack: string) {
     if (!source) return;
     const dt = now - last;
     last = now;
-    source.advance(dt);
     const tid = source.trackId();
     if (tid !== sceneTrack) {
       sceneTrack = tid;
       scene.setTrack(tid, getTrack(tid));
     }
+    const ready = drawn && scene.ready();
+    if (ready) source.sync?.loaded();
+    loading.update({ trackKey: trackLabelKey(tid), progress: scene.progress(), ready, waiting: source.sync?.waiting() ?? null }, now);
+    if (source.sync || !loading.covering) source.advance(dt);
     const fr = source.frames();
     if (fr) {
       fr.forEach((f, i) => {
@@ -103,8 +120,9 @@ function createEngine(firstTrack: string) {
       if (view.race.phase === 'countdown' && lastPhase !== 'countdown') scene.restart(); // Carrera nueva, también en la misma Pista
       lastPhase = view.race.phase;
       scene.render(fr, focus, dt / 1000, source.boxes(), source.objects());
+      drawn = true;
       hud.update(view, dt / 1000);
-      input.touch.setGameActive(view.race.phase !== 'finished');
+      input.touch.setGameActive(!loading.covering && view.race.phase !== 'finished');
       rollClock += dt / 1000;
       const it = view.item;
       const rolling = !!it && it.roll > 0;
@@ -124,7 +142,8 @@ function createEngine(firstTrack: string) {
   }
 
   return {
-    input,
+    // Controles del Jugador: sueltos mientras la pantalla de carga tapa el juego.
+    readInput: (): KartInput => (loading.covering ? { ...NO_INPUT } : input.read()),
     hud,
     run(s: Source): void {
       this.stop();
@@ -132,6 +151,9 @@ function createEngine(firstTrack: string) {
       input.touch.requestFullscreen();
       wheelSpins = [];
       lastPhase = '';
+      drawn = false;
+      loading.show();
+      input.touch.setGameActive(false);
       last = performance.now();
       raf = requestAnimationFrame(frame);
     },
@@ -139,6 +161,7 @@ function createEngine(firstTrack: string) {
       cancelAnimationFrame(raf);
       source?.dispose();
       source = null;
+      loading.hide();
     },
   };
 }
@@ -178,7 +201,7 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
   };
   e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: tour ? () => location.reload() : undefined });
   const loop = createFixedStepLoop((dt) => {
-    state.inputs[0] = e.input.read();
+    state.inputs[0] = e.readInput();
     stepSim(state, dt);
     if (tour && !tour.gained && state.race.phase === 'finished') finishRace(tour, finishOrderOf(state.race));
   });
@@ -206,7 +229,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
       .map((p) => ({ id: p.id, name: p.name }));
     const botSlots = Array.from({ length: Math.max(0, Math.min(bots.count, 8 - players.length)) }, (_, i) => ({ id: `bot:${i}`, name: botName(i) }));
     botConfig.difficulty = bots.difficulty;
-    const session = createHostSession(transport, { track: getTrack(firstId), trackId: firstId, slots: players, bots: botSlots, localInput: () => e.input.read(), mode });
+    const session = createHostSession(transport, { track: getTrack(firstId), trackId: firstId, slots: players, bots: botSlots, localInput: () => e.readInput(), mode });
     const names: string[] = [];
     const refreshNames = (): void => {
       session.slots.forEach((s, i) => (names[i] = s.bot ? botLabel(s.name) : s.name));
@@ -223,6 +246,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: back });
     session.begin();
     e.run({
+      sync: { loaded: () => session.loaded(), waiting: () => waitView(session.waiting(), names, session.selfIndex) },
       advance: (ms) => session.advance(ms),
       frames: () => simFrames(session.sim, session.alpha()),
       hud: () => ({
@@ -257,7 +281,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     e.hud.notify(t('botTakesOver').replace('{name}', session.slots[i].name));
   });
   e.hud.configure({ waitingHost: true });
-  const inputLoop = createFixedStepLoop(() => session.sendInput(e.input.read()));
+  const inputLoop = createFixedStepLoop(() => session.sendInput(e.readInput()));
   const leader = (): number => {
     const v = session.view();
     if (!v) return 0;
@@ -265,6 +289,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
   };
   const focus = (): number => (session.selfIndex >= 0 ? session.selfIndex : leader());
   e.run({
+    sync: { loaded: () => session.loaded(), waiting: () => waitView(session.waiting(), names, session.selfIndex) },
     advance: (ms) => inputLoop.advance(ms),
     frames: () => {
       const v = session.view();

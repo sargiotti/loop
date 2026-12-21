@@ -5,15 +5,42 @@ import { NO_INPUT } from '../sim/kart';
 import { createMemoryNetwork } from './memory-transport';
 import { createHostSession } from './host-session';
 import { createClientSession, interpolateKart, lerpAngle } from './client-session';
-import { decodeSlotBot, decodeSnap, decodeStart, encodeSnap } from './protocol';
+import { decodeLoaded, decodeLoading, decodeSlotBot, decodeSnap, decodeStart, encodeSnap } from './protocol';
 import type { KartSnap } from './protocol';
+import type { HostSession } from './host-session';
+import type { ClientSession } from './client-session';
 import { createSimState } from '../sim/loop';
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 const track = buildTrack(testLoop);
 const GO = { throttle: 1 as const, brake: 0 as const, steer: 0, drift: false, item: false };
 
+// Reloj falso: `run` lo avanza junto con el Anfitrión.
+const createClock = () => {
+  const c = { t: 1000, now: () => c.t, run(host: HostSession, n: number, ms: number) {
+    for (let i = 0; i < n; i++) {
+      c.t += ms;
+      host.advance(ms);
+    }
+  } };
+  return c;
+};
+type Clock = ReturnType<typeof createClock>;
+
+// Todos cargan la Pista: el Invitado conoce la Carrera por el primer snapshot, avisa, y termina el fundido de la largada.
+async function loadAll(clock: Clock, host: HostSession, ...guests: ClientSession[]): Promise<void> {
+  clock.run(host, 2, 50);
+  await tick();
+  host.loaded();
+  guests.forEach((g) => g.loaded());
+  await tick();
+  host.advance(0);
+  expect(host.waiting()).toBeNull();
+  clock.t += 300;
+}
+
 function setup() {
+  const clock = createClock();
   const net = createMemoryNetwork();
   const ht = net.join('host');
   const gt = net.join('guest');
@@ -21,14 +48,15 @@ function setup() {
     { id: 'host', name: 'H' },
     { id: 'guest', name: 'G' },
   ];
-  const host = createHostSession(ht, { track, slots, localInput: () => NO_INPUT });
-  const guest = createClientSession(gt, { hostId: 'host', slots });
-  return { host, guest };
+  const host = createHostSession(ht, { track, slots, localInput: () => NO_INPUT, now: clock.now });
+  const guest = createClientSession(gt, { hostId: 'host', slots, now: clock.now });
+  return { clock, net, host, guest, guestTransport: gt };
 }
 
 describe('Carrera en red', () => {
   it('el input de acelerar del invitado mueve su kart en la simulación del Anfitrión', async () => {
-    const { host, guest } = setup();
+    const { clock, host, guest } = setup();
+    await loadAll(clock, host, guest);
     guest.sendInput(GO);
     await tick();
     for (let i = 0; i < 20; i++) host.advance(200); // cuenta regresiva y un rato de carrera
@@ -38,7 +66,8 @@ describe('Carrera en red', () => {
   });
 
   it('los snaps llegan al invitado y la vista usa su slot', async () => {
-    const { host, guest } = setup();
+    const { clock, host, guest } = setup();
+    await loadAll(clock, host, guest);
     guest.sendInput(GO);
     await tick();
     for (let i = 0; i < 40; i++) host.advance(100);
@@ -120,7 +149,8 @@ describe('Carrera en red', () => {
   });
 
   it('restart deja a todos en cuenta regresiva con los karts en la parrilla', async () => {
-    const { host, guest } = setup();
+    const { clock, host, guest } = setup();
+    await loadAll(clock, host, guest);
     guest.sendInput(GO);
     await tick();
     host.advance(250);
@@ -141,29 +171,33 @@ describe('Carrera en red', () => {
     expect(guest.viewAt(1e9)!.race.phase).toBe('countdown');
   });
 
-  it('el Anfitrión suma Bots a los slots y el start los nombra', () => {
+  it('el Anfitrión suma Bots a los slots y el start los nombra', async () => {
+    const clock = createClock();
     const net = createMemoryNetwork();
     const ht = net.join('host');
-    const host = createHostSession(ht, { track, slots: [{ id: 'host', name: 'H' }], bots: [{ id: 'bot:0', name: 'Rivet' }], localInput: () => NO_INPUT });
+    const host = createHostSession(ht, { track, slots: [{ id: 'host', name: 'H' }], bots: [{ id: 'bot:0', name: 'Rivet' }], localInput: () => NO_INPUT, now: clock.now });
     expect(host.sim.karts).toHaveLength(2);
     expect(host.sim.bots.map((b) => !!b)).toEqual([false, true]);
     const msg = decodeStart(JSON.parse(JSON.stringify({ slots: host.slots, seed: 1 })));
     expect(msg!.slots[1]).toEqual({ id: 'bot:0', name: 'Rivet', bot: true });
+    await loadAll(clock, host); // a los Bots no se los espera
     for (let i = 0; i < 100; i++) host.advance(100);
     expect(Math.hypot(host.sim.karts[1].vx, host.sim.karts[1].vz)).toBeGreaterThan(5);
   });
 
   it('un Invitado que se va a mitad de Carrera deja un Bot que sigue corriendo y suma Puntos', async () => {
+    const clock = createClock();
     const net = createMemoryNetwork();
     const ht = net.join('host');
     const gt = net.join('guest');
     const slots = [{ id: 'host', name: 'H' }, { id: 'guest', name: 'G' }];
-    const host = createHostSession(ht, { track, slots, localInput: () => NO_INPUT, mode: 'tournament' });
+    const host = createHostSession(ht, { track, slots, localInput: () => NO_INPUT, mode: 'tournament', now: clock.now });
     const other = net.join('spec');
     const watcher = createClientSession(other, { hostId: 'host', slots: [{ id: 'host', name: 'H' }, { id: 'guest', name: 'G' }] });
     const got: number[] = [];
     watcher.onBotTakeover((i) => got.push(i));
-    createClientSession(gt, { hostId: 'host', slots });
+    const guest = createClientSession(gt, { hostId: 'host', slots });
+    await loadAll(clock, host, guest); // el Espectador no avisa y no se lo espera
     for (let i = 0; i < 30; i++) host.advance(200); // cuenta y arranque
     const before = host.sim.race.racers[1].progress;
     gt.leave();
@@ -177,6 +211,117 @@ describe('Carrera en red', () => {
     expect(host.sim.race.racers[1].finished).toBe(true);
     expect(host.tournament!.gained).not.toBeNull();
     expect(host.tournament!.points[1]).toBeGreaterThan(0);
+  });
+
+  it('espera: no larga hasta que cargan todos, y el Invitado recibe snapshots con los karts quietos', async () => {
+    const { clock, host, guest } = setup();
+    const grid = host.sim.karts.map((k) => [k.x, k.z]);
+    guest.sendInput(GO);
+    host.loaded();
+    clock.run(host, 50, 100); // 5 s
+    await tick();
+    expect(host.sim.race.countdownLeft).toBe(3);
+    expect(host.waiting()!.slots).toEqual([1]);
+    expect(guest.snapCount).toBeGreaterThan(30); // el reloj sigue: los snapshots no se descartan
+    expect(guest.view()!.karts.map((k) => [k.x, k.z])).toEqual(grid.map((p) => p.map((v) => Math.round(v * 1000) / 1000)));
+    expect(guest.waiting()!.slots).toEqual([1]);
+    expect(guest.waiting()!.left).toBeGreaterThan(14000);
+
+    guest.loaded();
+    await tick();
+    clock.run(host, 1, 16);
+    await tick();
+    expect(host.waiting()).toBeNull();
+    expect(guest.waiting()).toBeNull();
+    expect(host.sim.race.countdownLeft).toBe(3); // el fundido no se le descuenta
+    clock.run(host, 1, 5000); // un frame congelado tampoco le saca más que el recorte del bucle
+    expect(host.sim.race.countdownLeft).toBeGreaterThan(2.7);
+    clock.run(host, 40, 100);
+    expect(host.sim.race.phase).toBe('racing');
+  });
+
+  it.each([['el Invitado', 1], ['el Anfitrión', 0]] as const)('espera: larga a los 20 s de reloj real si falta %s', async (_, late) => {
+    const { clock, host, guest } = setup();
+    const x0 = host.sim.karts[late].x;
+    clock.run(host, 2, 50);
+    await tick();
+    if (late === 1) host.loaded();
+    else guest.loaded();
+    await tick();
+    clock.run(host, 1, 19800); // un solo frame larguísimo: cuenta por reloj, no por pasos
+    expect(host.waiting()!.slots).toEqual([late]);
+    clock.run(host, 1, 200);
+    await tick();
+    expect(host.waiting()).toBeNull();
+    expect(guest.waiting()).toBeNull();
+    clock.run(host, 50, 100);
+    expect(host.sim.race.phase).toBe('racing');
+    expect(host.sim.karts[late].x).toBeCloseTo(x0); // quieto en la parrilla
+  });
+
+  it('espera: un Jugador que se va no traba la largada', async () => {
+    const { clock, host, guestTransport } = setup();
+    host.loaded();
+    clock.run(host, 5, 100);
+    expect(host.waiting()!.slots).toEqual([1]);
+    guestTransport.leave();
+    await tick();
+    clock.run(host, 1, 16);
+    expect(host.waiting()).toBeNull();
+  });
+
+  it('espera: cada Carrera vuelve a esperar y un `loaded` de un epoch viejo no cuenta', async () => {
+    const { clock, host, guest, guestTransport } = setup();
+    await loadAll(clock, host, guest);
+    host.restart();
+    host.loaded();
+    guestTransport.send('loaded', { epoch: 0 });
+    guestTransport.send('loaded', { epoch: '1' });
+    await tick();
+    clock.run(host, 5, 100);
+    expect(host.waiting()!.slots).toEqual([1]);
+    expect(guest.waiting()).not.toBeNull();
+    guest.loaded();
+    await tick();
+    clock.run(host, 1, 16);
+    expect(host.waiting()).toBeNull();
+  });
+
+  it('espera: el Invitado repite `loaded` cada 0,5 s hasta la largada', async () => {
+    const clock = createClock();
+    const net = createMemoryNetwork();
+    const ht = net.join('host');
+    const slots = [{ id: 'host', name: 'H' }, { id: 'guest', name: 'G' }];
+    const guest = createClientSession(net.join('guest'), { hostId: 'host', slots, now: clock.now });
+    let got = 0;
+    ht.on('loaded', () => got++);
+    const frames = async (n: number): Promise<void> => {
+      for (let i = 0; i < n; i++) {
+        clock.t += 100;
+        guest.loaded();
+      }
+      await tick();
+    };
+    await frames(5);
+    expect(got).toBe(0); // todavía no sabe en qué Carrera está
+    ht.send('loading', { epoch: 0, slots: [0, 1], left: 20000 });
+    await tick();
+    await frames(11);
+    expect(got).toBe(3);
+    ht.send('loading', { epoch: 0, slots: [], left: 9000 });
+    await tick();
+    await frames(20);
+    expect(got).toBe(3);
+  });
+
+  it('loaded y loading con datos inválidos se rechazan', () => {
+    expect(decodeLoaded({ epoch: 2 })).toBe(2);
+    for (const bad of [{ epoch: -1 }, { epoch: 1.5 }, { epoch: '1' }, {}, null]) expect(decodeLoaded(bad)).toBeNull();
+    expect(decodeLoading({ epoch: 1, slots: [1], left: 1e9 }, 2)).toEqual({ epoch: 1, slots: [1], left: 20000 });
+    for (const bad of [{ slots: [2], left: 1 }, { slots: [0, 0], left: 1 }, { slots: 'x', left: 1 }, { slots: [], left: null }]) {
+      expect(decodeLoading({ epoch: 1, ...bad }, 2)).toBeNull();
+    }
+    expect(decodeLoading(null, 2)).toBeNull();
   });
 
   it('slotBot con un slot inválido se rechaza', () => {

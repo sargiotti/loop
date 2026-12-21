@@ -85,6 +85,15 @@ interface Piece {
 }
 const pieces = new Map<string, Promise<Piece>>();
 
+// Reemplazo de una pieza que no cargó: ocupa un cubo de 1 m, pero no dibuja nada.
+function emptyPiece(name: string): Piece {
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  geo.setIndex([0, 0, 0]);
+  geo.computeBoundingBox();
+  const mat = new THREE.MeshBasicMaterial({ visible: false });
+  return { name, geo, hullGeo: geo, mat, hullMat: mat, minY: -0.5 };
+}
+
 function loadPiece(name: string): Promise<Piece> {
   let p = pieces.get(name);
   if (!p) {
@@ -109,6 +118,10 @@ function loadPiece(name: string): Promise<Piece> {
       mat.side = THREE.DoubleSide;
       mat.shadowSide = THREE.BackSide;
       return { name, geo, hullGeo, mat, hullMat: hull.material as THREE.Material, minY: geo.boundingBox?.min.y ?? 0 };
+    }).catch((e) => {
+      console.error(`No cargó nave/${name}.glb: la Pista sigue sin esa pieza`, e);
+      pieces.delete(name); // la próxima carga vuelve a intentar
+      return emptyPiece(name);
     });
     pieces.set(name, p);
   }
@@ -472,7 +485,8 @@ function patchHeightFog(): void {
 #endif`;
 }
 
-export async function createScenery(track: Track, rig: SceneryRig): Promise<Scenery> {
+// `onPiece(k)`: parte de los modelos ya cargada, 0..1.
+export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k: number) => void): Promise<Scenery> {
   patchHeightFog();
   const rand = rng(1337);
   const main = track.branches[0];
@@ -483,7 +497,8 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
   const jit = (v: number): number => v * (0.9 + rand() * 0.2);
 
   const names = ['rose_window', 'bell_tower', 'finish_gantry', 'forge_chimneys', 'iron_bridge', 'column', 'nave_wall', 'candles', 'ossuary_wall', 'bell'];
-  const loaded = await Promise.all(names.map(loadPiece));
+  let done = 0;
+  const loaded = await Promise.all(names.map((n) => loadPiece(n).finally(() => onPiece?.(++done / names.length))));
   const P = Object.fromEntries(names.map((n, i) => [n, loaded[i]])) as Record<string, Piece>;
   const L = {
     rose: new Layer(P.rose_window, { outline: false }),
@@ -1234,8 +1249,9 @@ export async function createScenery(track: Track, rig: SceneryRig): Promise<Scen
         const m = o as THREE.Mesh;
         if (!m.geometry) return;
         if (!shared.has(m.geometry)) m.geometry.dispose();
-        const mat = m.material as THREE.Material & { map?: THREE.Texture | null };
-        if (!shared.has(mat)) {
+        // Los carteles llevan un arreglo de materiales (uno por cara).
+        for (const mat of [m.material].flat() as (THREE.Material & { map?: THREE.Texture | null })[]) {
+          if (shared.has(mat)) continue;
           mat.map?.dispose();
           mat.dispose();
         }

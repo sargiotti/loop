@@ -189,7 +189,10 @@ function minChassisY(support: number[], roll: number, pitch: number, squash: num
 }
 
 export async function createKartModel(opts: KartOptions = {}): Promise<THREE.Group> {
-  template ??= buildTemplate();
+  template ??= buildTemplate().catch((e) => {
+    template = undefined; // la próxima carga vuelve a intentar
+    throw e;
+  });
   const kart = (await template).clone(true);
   kart.name = 'kart';
   if (opts.accent !== undefined) {

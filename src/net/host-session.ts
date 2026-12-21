@@ -7,8 +7,8 @@ import { NO_INPUT } from '../sim/kart';
 import type { KartInput } from '../sim/kart';
 import type { Track } from '../sim/track';
 import type { PeerId, Transport } from './transport';
-import { decodeInput, encodeSnap, KINDS, SNAP_HZ } from './protocol';
-import type { SlotInfo, StartMsg, TournamentMsg } from './protocol';
+import { decodeInput, decodeLoaded, encodeSnap, KINDS, LOAD_LIMIT_MS, LOAD_RESEND_MS, SNAP_HZ, START_FADE_MS } from './protocol';
+import type { LoadingMsg, SlotInfo, StartMsg, TournamentMsg } from './protocol';
 import { createTournament, finishOrderOf, finishRace, nextRace } from '../sim/tournament';
 import type { RaceMode, Tournament } from '../sim/tournament';
 import { DEFAULT_TRACK, getTrack, tournamentTrackIds } from '../tracks';
@@ -23,6 +23,8 @@ export interface HostSession {
   readonly trackId: string; // Pista de la Carrera en curso
   advance(frameMs: number): void; // avanza la simulación en pasos fijos
   alpha(): number;
+  loaded(): void; // el Anfitrión terminó de cargar la Pista de esta Carrera (se puede repetir)
+  waiting(): { slots: number[]; left: number } | null; // slots que faltan cargar y ms hasta el límite; null: ya larga
   begin(): void; // difunde `start` a todos
   restart(): void; // Carrera nueva (solo Anfitrión): difunde `restart`. En Torneo: la siguiente Carrera, o Torneo nuevo si terminó
   onBotTakeover(cb: (slot: number) => void): void; // un Invitado se fue y un Bot tomó su kart
@@ -31,8 +33,9 @@ export interface HostSession {
 
 export function createHostSession(
   transport: Transport,
-  opts: { track: Track; trackId?: string; slots: SlotInfo[]; bots?: SlotInfo[]; localInput: () => KartInput; seed?: number; mode?: RaceMode },
+  opts: { track: Track; trackId?: string; slots: SlotInfo[]; bots?: SlotInfo[]; localInput: () => KartInput; seed?: number; mode?: RaceMode; now?: () => number },
 ): HostSession {
+  const now = opts.now ?? ((): number => performance.now());
   // Los Bots ocupan los slots que siguen a los Jugadores; su IA corre solo acá.
   const slots = [...opts.slots, ...(opts.bots ?? []).map((b) => ({ ...b, bot: true }))];
   const { localInput } = opts;
@@ -64,10 +67,46 @@ export function createHostSession(
   });
   const itemLatch: boolean[] = slots.map(() => false); // un `item` que llegó y todavía no pasó por un paso
   let epoch = 0; // sube en cada restart
-  let steps = 0; // pasos desde la parrilla
+  let steps = 0; // pasos desde la parrilla, incluidos los de la espera
   let closed = false;
   const takeoverCbs: ((slot: number) => void)[] = [];
 
+  // Espera de la largada: hasta que carguen todos los Jugadores (o LOAD_LIMIT_MS) el reloj y los snapshots siguen,
+  // pero la Carrera no se simula. Todo por reloj real: el bucle recorta los frames largos.
+  const missing = new Set<number>(); // slots de Jugadores que no terminaron de cargar
+  let waitSince = 0;
+  let releasedAt: number | null = null; // momento en que se dio la largada
+  let loadingSentAt = -Infinity;
+  const startWait = (): void => {
+    missing.clear();
+    slots.forEach((s, i) => {
+      if (!s.bot) missing.add(i);
+    });
+    waitSince = now();
+    releasedAt = null;
+    loadingSentAt = -Infinity;
+  };
+  const markLoaded = (i: number): void => {
+    if (missing.delete(i)) loadingSentAt = -Infinity; // la lista cambió: se avisa ya
+  };
+  const updateWait = (): void => {
+    if (releasedAt !== null) return;
+    const t = now();
+    const left = Math.max(0, LOAD_LIMIT_MS - (t - waitSince));
+    const go = missing.size === 0 || left === 0;
+    if (go) releasedAt = t;
+    else if (t - loadingSentAt < LOAD_RESEND_MS) return;
+    loadingSentAt = t;
+    const msg: LoadingMsg = { epoch, slots: go ? [] : [...missing], left: Math.round(left) };
+    transport.send(KINDS.loading, msg);
+  };
+  startWait();
+
+  transport.on(KINDS.loaded, (data, from) => {
+    const i = indexOf.get(from);
+    if (closed || i === undefined || decodeLoaded(data) !== epoch) return; // Espectador, o de una Carrera anterior
+    markLoaded(i);
+  });
   transport.on(KINDS.input, (data, from) => {
     if (closed) return;
     const i = indexOf.get(from);
@@ -97,6 +136,7 @@ export function createHostSession(
     gone.add(id);
     lastSeq.delete(id);
     indexOf.delete(id); // no vuelve a tomar su kart
+    markLoaded(i); // la largada no lo espera
     itemLatch[i] = false;
     sim.inputs[i] = { ...NO_INPUT };
     // Bot de reemplazo: mismo kart, Ítem, Puntos y nombre; la IA corre acá con la dificultad de la Sala.
@@ -106,7 +146,7 @@ export function createHostSession(
     takeoverCbs.forEach((cb) => cb(i));
   });
 
-  const loop = createFixedStepLoop((dt) => {
+  const step = (dt: number): void => {
     if (selfIndex >= 0) sim.inputs[selfIndex] = localInput();
     // El flanco de subida del Ítem no se pierde si el apretar y soltar llegan entre dos pasos.
     const real = sim.inputs.map((inp) => inp.item);
@@ -122,6 +162,10 @@ export function createHostSession(
     sim.inputs.forEach((inp, i) => {
       if (inp.item !== real[i]) sim.inputs[i] = { ...inp, item: real[i] };
     });
+  };
+  let holding = true; // la Carrera no avanza: espera a que carguen, o termina el fundido
+  const loop = createFixedStepLoop((dt) => {
+    if (!holding) step(dt);
     steps++;
     if (steps % STEPS_PER_SNAP === 0) {
       transport.send(KINDS.snap, encodeSnap(sim, steps * STEP_SECONDS * 1000, epoch));
@@ -139,10 +183,16 @@ export function createHostSession(
       return trackIdNow();
     },
     advance: (ms) => {
-      if (!closed) loop.advance(ms);
+      if (closed) return;
+      updateWait();
+      holding = releasedAt === null || now() - releasedAt < START_FADE_MS;
+      loop.advance(ms);
     },
     alpha: () => loop.alpha(),
+    loaded: () => markLoaded(selfIndex),
+    waiting: () => (releasedAt === null ? { slots: [...missing], left: Math.max(0, LOAD_LIMIT_MS - (now() - waitSince)) } : null),
     begin() {
+      startWait();
       transport.send(KINDS.start, startMsg());
     },
     restart() {
@@ -155,6 +205,7 @@ export function createHostSession(
       restartSim(sim, tournament?.grid, tournament ? getTrack(id) : undefined);
       steps = 0;
       epoch++;
+      startWait();
       transport.send(KINDS.restart, tournament ? { epoch, race: tournament.raceIndex + 1, points: tournament.points, track: id } : { epoch });
     },
     onBotTakeover: (cb) => void takeoverCbs.push(cb),
