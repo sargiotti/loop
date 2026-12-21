@@ -1,3 +1,5 @@
+import { readPref, writePref } from '../prefs';
+
 const strings = {
   en: {
     title: 'Loop',
@@ -50,14 +52,13 @@ const strings = {
     dnf: 'DNF',
     nameLabel: 'Your name',
     createRoom: 'Create room',
-    practice: 'Practice',
     loadingTrack: 'Loading track',
     waitingFor: 'Waiting for {names}',
     startsWithin: 'Starting in {s} s at most',
     join: 'Join',
-    joinTitle: 'Join a room',
+    room: 'Room',
     roomCode: 'Room code',
-    copyInvite: 'Copy invite link',
+    copyInvite: 'Copy link',
     copied: 'Copied!',
     host: 'host',
     spectator: 'spectator',
@@ -69,7 +70,7 @@ const strings = {
     backToStart: 'Back to start',
     players: 'Players',
     waitingHost: 'Waiting for the host to start the race…',
-    raceInProgress: 'Race in progress. You will join when it ends.',
+    raceInProgress: 'Race in progress. You join when it ends.',
     items: 'Items',
     nitro: 'Nitro',
     bolt: 'Nut',
@@ -85,6 +86,38 @@ const strings = {
     track: 'Track',
     track_test_loop: 'Test loop',
     track_nave_quemada: 'Burnt Nave',
+    playSolo: 'Play solo',
+    joinWithCode: 'Enter a code',
+    settings: 'Settings',
+    close: 'Done',
+    cancel: 'Cancel',
+    tryAgain: 'Try again',
+    on: 'On',
+    off: 'Off',
+    language: 'Language',
+    quality: 'Graphics',
+    qualityAuto: 'Auto',
+    qualityHigh: 'High',
+    qualityLow: 'Low',
+    qualityLater: 'Applies the next time you open the game.',
+    applyNow: 'Reload and apply',
+    qualityForced: 'Set by the link (?quality).',
+    defaultName: 'Player',
+    run: 'Race!',
+    fewerBots: 'Fewer Bots',
+    moreBots: 'More Bots',
+    tournamentTracks: 'The Tournament runs these {n} races',
+    invitedTo: 'You are invited to room {code}',
+    codeLabel: '6-character code',
+    badCode: 'That code is not valid: it has 6 letters and numbers.',
+    you: 'you',
+    emptyPlace: 'Free',
+    spectators: 'Watching: {names}',
+    leaveRoom: 'Leave room',
+    leaveRoomAsk: 'Leave the room?',
+    leaveRoomHost: 'You are the host: the room closes for everyone.',
+    stay: 'Stay',
+    hostSetsUp: 'The host picks the track and starts the race.',
     botName0: 'Rivet',
     botName1: 'Scrapper',
     botName2: 'Gasket',
@@ -144,14 +177,13 @@ const strings = {
     dnf: 'DNF',
     nameLabel: 'Tu nombre',
     createRoom: 'Crear sala',
-    practice: 'Práctica',
     loadingTrack: 'Cargando la pista',
     waitingFor: 'Esperando a {names}',
     startsWithin: 'Largan en {s} s como máximo',
     join: 'Entrar',
-    joinTitle: 'Entrar a una sala',
+    room: 'Sala',
     roomCode: 'Código de sala',
-    copyInvite: 'Copiar link de invitación',
+    copyInvite: 'Copiar link',
     copied: '¡Copiado!',
     host: 'anfitrión',
     spectator: 'espectador',
@@ -179,6 +211,38 @@ const strings = {
     track: 'Pista',
     track_test_loop: 'Pista de prueba',
     track_nave_quemada: 'Nave Quemada',
+    playSolo: 'Jugar solo',
+    joinWithCode: 'Entrar con código',
+    settings: 'Ajustes',
+    close: 'Listo',
+    cancel: 'Cancelar',
+    tryAgain: 'Probar de nuevo',
+    on: 'Sí',
+    off: 'No',
+    language: 'Idioma',
+    quality: 'Gráficos',
+    qualityAuto: 'Auto',
+    qualityHigh: 'Alta',
+    qualityLow: 'Baja',
+    qualityLater: 'Se aplica la próxima vez que abras el juego.',
+    applyNow: 'Recargar y aplicar',
+    qualityForced: 'Fijada por el link (?quality).',
+    defaultName: 'Jugador',
+    run: '¡A correr!',
+    fewerBots: 'Menos Bots',
+    moreBots: 'Más Bots',
+    tournamentTracks: 'El Torneo corre estas {n} carreras',
+    invitedTo: 'Te invitaron a la sala {code}',
+    codeLabel: 'Código de 6 caracteres',
+    badCode: 'Ese código no sirve: son 6 letras y números.',
+    you: 'vos',
+    emptyPlace: 'Libre',
+    spectators: 'Mirando: {names}',
+    leaveRoom: 'Salir de la sala',
+    leaveRoomAsk: '¿Salir de la sala?',
+    leaveRoomHost: 'Sos el anfitrión: la sala se cierra para todos.',
+    stay: 'Quedarme',
+    hostSetsUp: 'El anfitrión elige la pista y larga la carrera.',
     botName0: 'Remache',
     botName1: 'Chatarra',
     botName2: 'Junta',
@@ -192,7 +256,26 @@ const strings = {
 export type Lang = keyof typeof strings;
 export type StringKey = keyof (typeof strings)['en'];
 
-const currentLang: Lang = 'en';
+const LANG_KEY = 'loop.lang';
+export const LANGS: readonly (readonly [Lang, string])[] = [['en', 'English'], ['es', 'Español']];
+
+let currentLang: Lang = readPref(LANG_KEY) === 'es' ? 'es' : 'en';
+const langListeners: (() => void)[] = [];
+const tagPage = (): void => {
+  if (typeof document !== 'undefined') document.documentElement.lang = currentLang;
+};
+tagPage();
+
+export const getLang = (): Lang => currentLang;
+// Cambia el idioma al momento: quien haya escrito textos los vuelve a escribir en `onLangChange`.
+export function setLang(lang: Lang): void {
+  if (lang === currentLang) return;
+  currentLang = lang;
+  writePref(LANG_KEY, lang);
+  tagPage();
+  langListeners.forEach((f) => f());
+}
+export const onLangChange = (f: () => void): void => void langListeners.push(f);
 
 export function t(key: StringKey): string {
   return strings[currentLang][key];

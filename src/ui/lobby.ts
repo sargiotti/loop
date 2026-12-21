@@ -1,6 +1,8 @@
-// Pantallas de inicio, entrada por link y Sala. DOM simple; todo texto del usuario va con textContent.
-import { t, MAX_BOTS } from './strings';
-import { getAutoAccel, setAutoAccel, touchEnabled } from '../input/touch';
+// Menús (U-01): inicio, jugar solo, entrar con código o por link, conexión y Sala. DOM simple; todo texto del
+// usuario va con textContent (`h` agrega los strings como texto).
+import { botName, onLangChange, t, MAX_BOTS } from './strings';
+import type { StringKey } from './strings';
+import { touchEnabled } from '../input/touch';
 import { BOT_DIFFICULTIES } from '../sim/bot';
 import type { BotDifficulty } from '../sim/bot';
 import { KART_ACCENTS } from '../render/kart-model';
@@ -9,17 +11,29 @@ import {
   generateRoomCode,
   inviteLink,
   isValidRoomCode,
+  MAX_PLAYERS,
+  NAME_MAX,
   sanitizeName,
 } from '../net/room';
 import type { Room } from '../net/room';
 import type { Transport } from '../net/transport';
 import type { RaceMode } from '../sim/tournament';
 import { decodeStart, KINDS } from '../net/protocol';
-import { DEFAULT_TRACK, isTrackId, trackIds, trackLabelKey } from '../tracks';
+import { isTrackId, tournamentTrackIds, trackIds, trackLabelKey } from '../tracks';
 import type { StartMsg } from '../net/protocol';
+import { readPref, writePref } from '../prefs';
+import { addCss, button, confirmDialog, cssColor, h, iconButton, installTheme, onBack, radio, segmented, stepper } from './theme';
+import type { Settings } from './settings';
+import { LOBBY_CSS } from './lobby-css';
+import naveImg from './img/nave-quemada.webp';
+import testImg from './img/test-loop.webp';
 
 const CONNECT_TIMEOUT_MS = 20000;
 const NAME_KEY = 'loop.name';
+const SOLO_KEY = 'loop.solo';
+const ROOM_KEY = 'loop.room';
+const CODE_LENGTH = 6;
+const TEST_TRACK = 'test-loop'; // la Pista de prueba va al final
 
 export interface BotChoice {
   count: number;
@@ -27,159 +41,295 @@ export interface BotChoice {
 }
 
 export interface LobbyHandlers {
-  onPractice(bots: BotChoice, mode: RaceMode, track: string): void;
+  onPractice(bots: BotChoice, mode: RaceMode, track: string, name: string): void;
   // La Carrera arranca. Anfitrión: `start` = null (la sesión lo arma del roster y lo difunde).
   // Invitado o Espectador: `start` es el mensaje del Anfitrión.
   // Anfitrión: `bots` = los que eligió en la Sala (los Invitados no lo usan).
-  onStartRace(info: { room: Room; transport: Transport; start: StartMsg | null; bots: BotChoice; mode: RaceMode; track: string }): void;
+  // `leave`: salir de la Sala y volver al inicio.
+  onStartRace(info: { room: Room; transport: Transport; start: StartMsg | null; bots: BotChoice; mode: RaceMode; track: string; leave: () => void }): void;
   // Hay que cerrar la Carrera (el Anfitrión volvió a la Sala o se fue): la Sala reaparece sola.
   onLeaveRace(): void;
 }
 
-const touch = touchEnabled(); // celular: controles grandes y pantalla que se desplaza
-const tapH = touch ? 'min-height:52px;' : '';
-const css = {
-  screen:
-    'position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;overflow:auto;touch-action:pan-y;' +
-    `gap:${touch ? 8 : 14}px;padding:${touch ? 8 : 0}px 0;background:#14161c;color:#fff;font:16px system-ui,sans-serif;z-index:20;`,
-  title: `font:bold ${touch ? 36 : 56}px system-ui,sans-serif;letter-spacing:4px;margin:0 0 ${touch ? 0 : 8}px;`,
-  input:
-    `padding:10px 12px;${tapH}box-sizing:border-box;font:18px system-ui;border-radius:6px;border:2px solid #444;background:#222;color:#fff;width:240px;`,
-  button:
-    `padding:10px 22px;${tapH}font:bold 18px system-ui;border-radius:6px;border:0;background:#e63946;color:#fff;cursor:pointer;`,
-  buttonAlt:
-    `padding:10px 22px;${tapH}font:bold 18px system-ui;border-radius:6px;border:2px solid #666;background:transparent;color:#fff;cursor:pointer;`,
-  code: `font:bold ${touch ? 44 : 64}px monospace;letter-spacing:10px;`,
-  list: 'list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;min-width:260px;',
-};
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  style: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  e.style.cssText = style;
-  if (text !== undefined) e.textContent = text;
-  return e;
+// Lo que se elige para una Carrera, solo o en la Sala. Se recuerda en el navegador.
+interface Setup {
+  mode: RaceMode;
+  track: string;
+  bots: BotChoice;
 }
 
-// Selectores de Bots (cantidad 0..max) y dificultad; escriben en `choice`.
-function botPicker(choice: BotChoice, max: number): HTMLElement {
-  const row = el('div', 'display:flex;align-items:center;gap:10px;');
-  const select = (style: string): HTMLSelectElement => {
-    const e = el('select', style);
-    return e;
-  };
-  const style = 'padding:6px 8px;font:16px system-ui;border-radius:6px;border:2px solid #444;background:#222;color:#fff;';
-  const count = select(style);
-  for (let i = 0; i <= max; i++) count.append(new Option(String(i), String(i)));
-  choice.count = Math.min(choice.count, max);
-  count.value = String(choice.count);
-  count.onchange = () => (choice.count = Number(count.value));
-  const diff = select(style);
-  for (const d of BOT_DIFFICULTIES) diff.append(new Option(t(d), d));
-  diff.value = choice.difficulty;
-  diff.onchange = () => (choice.difficulty = diff.value as BotDifficulty);
-  row.append(el('span', 'opacity:0.7;', t('bots')), count, el('span', 'opacity:0.7;', t('difficulty')), diff);
-  return row;
+const TRACK_IMG: Record<string, string> = { 'nave-quemada': naveImg, 'test-loop': testImg };
+const menuTracks = [...trackIds].sort((a, b) => Number(a === TEST_TRACK) - Number(b === TEST_TRACK));
+const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 6.5" fill="none" stroke="currentColor" stroke-width="4.5"/></svg>';
+
+function loadSetup(key: string, count: number): Setup {
+  const setup: Setup = { mode: 'single', track: menuTracks[0], bots: { count, difficulty: 'normal' } };
+  try {
+    const s = JSON.parse(readPref(key) ?? 'null') as { mode?: unknown; track?: unknown; bots?: { count?: unknown; difficulty?: unknown } } | null;
+    if (s?.mode === 'tournament') setup.mode = 'tournament';
+    if (isTrackId(s?.track)) setup.track = s.track;
+    const n = s?.bots?.count;
+    if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= MAX_BOTS) setup.bots.count = n;
+    const d = BOT_DIFFICULTIES.find((x) => x === s?.bots?.difficulty);
+    if (d) setup.bots.difficulty = d;
+  } catch {
+    // Guardado roto: valores de fábrica.
+  }
+  return setup;
 }
 
-// Casilla de aceleración automática (solo en celular).
-function autoAccelRow(): HTMLElement {
-  const label = el('label', 'display:flex;align-items:center;gap:10px;min-height:44px;');
-  const box = el('input', 'width:24px;height:24px;');
-  box.type = 'checkbox';
-  box.checked = getAutoAccel();
-  box.onchange = () => setAutoAccel(box.checked);
-  label.append(box, el('span', 'opacity:0.7;', t('autoAccelerate')));
-  return label;
+// Las dos O del logo son una Pista en ocho.
+function logo(): HTMLElement {
+  const LOOP = 'M59 43C48 22 40 18 32 18a25 25 0 0 0 0 50C40 68 48 64 59 43S78 18 86 18a25 25 0 0 1 0 50C78 68 70 64 59 43z';
+  const ring = (color: string, width: number, extra = ''): string => `<path d="${LOOP}" stroke="${color}" stroke-width="${width}" ${extra}/>`;
+  const el = h('h1', 'logo');
+  el.setAttribute('aria-label', t('title'));
+  el.innerHTML =
+    '<b aria-hidden="true">L</b><svg viewBox="0 0 118 86" aria-hidden="true"><g fill="none" stroke-linejoin="round" transform="skewX(-9) translate(9 0)">' +
+    ring('#f3e9d8', 33) + ring('#14110f', 29) + ring('#ff8a2a', 18) + ring('#14110f', 2.5, 'stroke-dasharray="8 7"') +
+    '</g></svg><b aria-hidden="true">P</b>';
+  return el;
 }
 
-// Selector de modo (Carrera única / Torneo); escribe en `choice.mode`.
-function modePicker(choice: { mode: RaceMode }): HTMLElement {
-  const row = el('div', 'display:flex;align-items:center;gap:10px;');
-  const sel = el('select', 'padding:6px 8px;font:16px system-ui;border-radius:6px;border:2px solid #444;background:#222;color:#fff;');
-  sel.append(new Option(t('modeSingle'), 'single'), new Option(t('modeTournament'), 'tournament'));
-  sel.value = choice.mode;
-  sel.onchange = () => (choice.mode = sel.value as RaceMode);
-  row.append(el('span', 'opacity:0.7;', t('mode')), sel);
-  return row;
-}
-
-// Selector de Pista (Carrera única; el Torneo recorre su propia lista); escribe en `choice.track`.
-function trackPicker(choice: { track: string }): HTMLElement {
-  const row = el('div', 'display:flex;align-items:center;gap:10px;');
-  const sel = el('select', 'padding:6px 8px;font:16px system-ui;border-radius:6px;border:2px solid #444;background:#222;color:#fff;');
-  for (const id of trackIds) sel.append(new Option(t(trackLabelKey(id)), id));
-  sel.value = choice.track;
-  sel.onchange = () => (choice.track = sel.value);
-  row.append(el('span', 'opacity:0.7;', t('track')), sel);
-  return row;
-}
-
-export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
-  const screen = el('div', css.screen);
+export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: Settings): { home(): void } {
+  installTheme();
+  addCss(LOBBY_CSS);
+  const screen = h('main', 'ui menu');
   root.appendChild(screen);
-  const params = new URLSearchParams(location.search);
-  const roomParam = (params.get('room') ?? '').toUpperCase();
+  let roomParam = (new URLSearchParams(location.search).get('room') ?? '').toUpperCase();
   let room: Room | null = null;
   let timeoutId = 0;
-  const bots: BotChoice = { count: 3, difficulty: 'normal' }; // práctica
-  const roomBots: BotChoice = { count: 0, difficulty: 'normal' }; // Sala (Anfitrión)
-  const practiceMode = { mode: 'single' as RaceMode };
-  const roomMode = { mode: 'single' as RaceMode };
-  const queryTrack = params.get('track');
-  const practiceTrack = { track: isTrackId(queryTrack) ? queryTrack : DEFAULT_TRACK };
-  const roomTrack = { track: practiceTrack.track };
+  let attempt = 0; // cada intento de conexión; al cancelar, el que estaba en curso ya no cuenta
+  const solo = loadSetup(SOLO_KEY, 3);
+  const roomSetup = loadSetup(ROOM_KEY, 0);
 
   let inGame = false;
-  const clear = (): void => {
+  let dropBack: (() => void) | null = null;
+  let closeAsk: (() => void) | null = null;
+  let updateRoom: (() => void) | null = null; // la Sala está en pantalla: solo se actualiza lo que cambia
+  let redraw: () => void = () => {};
+
+  interface Page {
+    cls?: string;
+    title?: string;
+    back?: () => void; // también con Escape
+    backLabel?: StringKey;
+    canReload?: boolean; // Ajustes puede recargar la página
+    focus?: HTMLElement;
+    draw: () => void; // para volver a escribirla en otro idioma
+  }
+  const drop = (): void => {
     window.clearTimeout(timeoutId);
-    screen.style.display = 'flex';
-    screen.replaceChildren();
+    dropBack?.();
+    closeAsk?.();
+    dropBack = closeAsk = updateRoom = null;
   };
+  const page = (p: Page, ...body: HTMLElement[]): void => {
+    drop();
+    redraw = p.draw;
+    screen.className = `ui menu ${p.cls ?? ''}`;
+    screen.style.display = '';
+    const scr = h('div', 'scr');
+    scr.tabIndex = -1;
+    if (p.title) {
+      const bar = h('header', 'bar');
+      if (p.back) bar.append(iconButton('back', t(p.backLabel ?? 'back'), p.back));
+      bar.append(h('h1', 'ui-title', p.title));
+      scr.append(bar);
+    }
+    scr.append(...body);
+    const gear = iconButton('settings', t('settings'), () => settings.open({ canReload: p.canReload ?? true }));
+    gear.classList.add('menu-gear');
+    screen.replaceChildren(h('div', 'menu-band'), scr, gear);
+    if (p.back) dropBack = onBack(p.back);
+    // En celular, enfocar un campo abre el teclado: solo se enfoca la pantalla.
+    (touchEnabled() ? scr : (p.focus ?? scr)).focus({ preventScroll: true });
+  };
+  const hide = (): void => {
+    drop();
+    settings.close();
+    screen.style.display = 'none';
+  };
+  onLangChange(() => {
+    if (screen.style.display !== 'none') redraw();
+  });
+
   const leaveRoom = (): void => {
+    attempt++;
     room?.leave();
     room = null;
   };
   const goHome = (): void => {
     leaveRoom();
+    roomParam = '';
     history.replaceState(null, '', location.pathname);
-    renderStart();
-  };
-  const message = (text: string): void => {
-    clear();
-    screen.append(el('p', 'font:bold 24px system-ui;margin:0;', text));
-    const back = el('button', css.button, t('backToStart'));
-    back.onclick = goHome;
-    screen.append(back);
-  };
-  const nameInput = (): HTMLInputElement => {
-    const i = el('input', css.input);
-    i.maxLength = 16;
-    i.placeholder = t('nameLabel');
-    i.value = localStorage.getItem(NAME_KEY) ?? '';
-    // El teclado virtual no debe tapar el campo.
-    i.onfocus = () => window.setTimeout(() => i.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
-    return i;
-  };
-  const readName = (i: HTMLInputElement): string => {
-    const n = sanitizeName(i.value);
-    localStorage.setItem(NAME_KEY, n);
-    return n;
+    renderHome();
   };
 
-  const enterRoom = async (code: string, name: string, host: boolean): Promise<void> => {
-    clear();
-    screen.append(el('p', 'font:bold 24px system-ui;margin:0;', t('connecting')));
-    let transport;
+  // ---- piezas ------------------------------------------------------------------------------------------------
+  const field = (label: string, input: HTMLInputElement): HTMLElement => {
+    input.classList.add('ui-input');
+    // El teclado virtual no debe tapar el campo.
+    if (touchEnabled()) input.addEventListener('focus', () => window.setTimeout(() => input.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300));
+    return h('label', 'ui-field', h('span', 'ui-label', label), input);
+  };
+  const nameInput = (): HTMLInputElement => {
+    const i = h('input');
+    i.maxLength = NAME_MAX;
+    i.autocomplete = 'off';
+    i.spellcheck = false;
+    i.placeholder = t('defaultName');
+    i.value = readPref(NAME_KEY) ?? '';
+    i.addEventListener('input', () => writePref(NAME_KEY, i.value.trim() ? sanitizeName(i.value) : ''));
+    return i;
+  };
+  const myName = (): string => sanitizeName(readPref(NAME_KEY)?.trim() || t('defaultName'));
+  const onEnter = (i: HTMLInputElement, f: () => void): void =>
+    i.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing || e.repeat) return;
+      e.preventDefault(); // la pantalla nueva enfoca un botón: el mismo Enter no lo aprieta
+      f();
+    });
+  const option = (label: string, control: HTMLElement): HTMLElement => h('div', 'opt', h('span', 'ui-label', label), control);
+  const trackImg = (id: string): HTMLImageElement => {
+    const img = h('img');
+    img.src = TRACK_IMG[id] ?? '';
+    img.alt = '';
+    img.draggable = false;
+    return img;
+  };
+  // Pista en tarjetas (en Torneo, la lista de sus Carreras), modo, Bots y dificultad. `max`: Bots que entran.
+  const setupControls = (s: Setup, key: string, max: () => number, onBots: () => void): { tracks: HTMLElement; options: HTMLElement[]; drawBots(): void } => {
+    const save = (): void => writePref(key, JSON.stringify(s));
+    const tracks = h('div', 'col');
+    const drawTracks = (): void => {
+      if (s.mode === 'tournament') {
+        const list = h('ol', 'races');
+        tournamentTrackIds.forEach((id, i) => list.append(h('li', '', h('span', '', String(i + 1)), trackImg(id), t(trackLabelKey(id)))));
+        tracks.replaceChildren(h('p', 'ui-label', t('tournamentTracks').replace('{n}', String(tournamentTrackIds.length))), list);
+        return;
+      }
+      const cards = h('div', 'cards');
+      cards.setAttribute('role', 'radiogroup');
+      cards.setAttribute('aria-label', t('track'));
+      for (const id of menuTracks) {
+        const mark = h('span', 'mark');
+        mark.innerHTML = CHECK;
+        const card = h('label', `ui-card${id === s.track ? ' on' : ''}`, trackImg(id), h('span', 'name', t(trackLabelKey(id))), mark);
+        card.append(radio(`track-${key}`, id === s.track, () => {
+          s.track = id;
+          save();
+          cards.querySelectorAll('.on').forEach((c) => c.classList.remove('on'));
+          card.classList.add('on');
+        }));
+        cards.append(card);
+      }
+      tracks.replaceChildren(h('p', 'ui-label', t('track')), cards);
+    };
+    drawTracks();
+    const setCount = (n: number): void => {
+      s.bots.count = n;
+      save();
+      onBots();
+    };
+    const count = stepper(t('bots'), t('fewerBots'), t('moreBots'), () => Math.min(s.bots.count, max()), setCount, max);
+    const mode = segmented<RaceMode>(t('mode'), [['single', t('modeSingle')], ['tournament', t('modeTournament')]], s.mode, (m) => {
+      s.mode = m;
+      save();
+      drawTracks();
+    });
+    const difficulty = segmented<BotDifficulty>(t('difficulty'), BOT_DIFFICULTIES.map((d) => [d, t(d)] as const), s.bots.difficulty, (d) => {
+      s.bots.difficulty = d;
+      save();
+    });
+    return { tracks, options: [option(t('mode'), mode), option(t('bots'), count.el), option(t('difficulty'), difficulty)], drawBots: count.draw };
+  };
+
+  // ---- inicio ------------------------------------------------------------------------------------------------
+  const renderHome = (): void => {
+    const name = nameInput();
+    const play = button(t('playSolo'), 'main', renderSolo);
+    onEnter(name, renderSolo);
+    const box = h('div', 'home-box', logo(), field(t('nameLabel'), name), play,
+      button(t('createRoom'), 'alt', () => void enterRoom(generateRoomCode(), true)),
+      button(t('joinWithCode'), 'alt', () => renderCode('')),
+    );
+    page({ cls: 'home', focus: name.value ? play : name, draw: renderHome }, box);
+  };
+
+  const renderSolo = (): void => {
+    const go = button(t('run'), 'main', () => {
+      hide();
+      handlers.onPractice({ ...solo.bots }, solo.mode, solo.track, myName());
+    });
+    go.classList.add('go');
+    const c = setupControls(solo, SOLO_KEY, () => MAX_BOTS, () => {});
+    page({ title: t('playSolo'), back: renderHome, focus: go, draw: renderSolo },
+      h('div', 'cols solo', c.tracks, h('div', 'col', ...c.options, go)));
+  };
+
+  // ---- entrar ------------------------------------------------------------------------------------------------
+  const renderCode = (value: string): void => {
+    const input = h('input', 'code-in');
+    input.value = value;
+    input.autocomplete = 'off';
+    input.autocapitalize = 'characters';
+    input.spellcheck = false;
+    const err = h('p', 'ui-err');
+    err.setAttribute('role', 'alert');
+    input.addEventListener('input', () => {
+      err.textContent = '';
+      const link = /[?&]room=([A-Za-z0-9]+)/.exec(input.value); // también se puede pegar el link entero
+      input.value = (link ? link[1] : input.value.replace(/[\s-]/g, '')).toUpperCase().slice(0, CODE_LENGTH);
+    });
+    const go = (): void => {
+      if (isValidRoomCode(input.value)) return void enterRoom(input.value, false);
+      err.textContent = t('badCode');
+      input.focus();
+    };
+    onEnter(input, go);
+    page({ title: t('joinWithCode'), back: renderHome, focus: input, draw: () => renderCode(input.value) },
+      h('div', 'mid', field(t('codeLabel'), input), err, h('div', 'ui-row', button(t('join'), 'main', go))));
+  };
+  const renderInvite = (): void => {
+    const name = nameInput();
+    const go = (): void => void enterRoom(roomParam, false);
+    const join = button(t('join'), 'main', go);
+    onEnter(name, go);
+    page({ back: goHome, focus: name.value ? join : name, draw: renderInvite },
+      h('div', 'mid', h('h1', 'ui-title', t('invitedTo').replace('{code}', roomParam)), field(t('nameLabel'), name),
+        h('div', 'ui-row', button(t('backToStart'), 'alt', goHome), join)));
+  };
+  const waitDots = (): HTMLElement => h('div', 'wait', h('i'), h('i'), h('i'));
+  const renderConnecting = (): void => {
+    const status = h('h1', 'ui-title', t('connecting'));
+    status.setAttribute('role', 'status');
+    const cancel = button(t('cancel'), 'alt', goHome);
+    page({ back: goHome, focus: cancel, canReload: false, draw: renderConnecting }, h('div', 'mid', status, waitDots(), cancel));
+  };
+  const message = (key: StringKey, retry?: () => void): void => {
+    const text = h('h1', 'ui-title', t(key));
+    text.setAttribute('role', 'alert');
+    const back = button(t('backToStart'), retry ? 'alt' : 'main', goHome);
+    const again = retry && button(t('tryAgain'), 'main', retry);
+    page({ back: goHome, focus: again ?? back, draw: () => message(key, retry) },
+      h('div', 'mid', text, h('div', 'ui-row', back, ...(again ? [again] : []))));
+  };
+
+  const enterRoom = async (code: string, host: boolean): Promise<void> => {
+    leaveRoom();
+    const mine = attempt;
+    const name = myName();
+    const retry = (): void => void enterRoom(code, host);
+    renderConnecting();
+    let transport: Transport;
     try {
       transport = await (await import('../net/trystero-transport')).createTrysteroTransport(code);
     } catch {
-      message(t('cantReach'));
+      if (mine === attempt) message('cantReach', retry);
       return;
     }
+    if (mine !== attempt) return transport.leave(); // se canceló mientras conectaba
     room = createRoom(transport, { code, name, host });
     const r = room;
     const tr = transport;
@@ -188,16 +338,21 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
       inGame = false;
       handlers.onLeaveRace();
     };
+    const leave = (): void => {
+      if (r !== room) return;
+      leaveGame();
+      goHome();
+    };
     // Invitado o Espectador: `start` puede llegar antes que el roster, entonces se guarda.
     let pending: { msg: StartMsg; from: string } | null = null;
     const enter = (msg: StartMsg): void => {
       inGame = true;
-      screen.style.display = 'none';
-      handlers.onStartRace({ room: r, transport: tr, start: msg, bots: roomBots, mode: msg.mode, track: msg.track });
+      hide();
+      handlers.onStartRace({ room: r, transport: tr, start: msg, bots: roomSetup.bots, mode: msg.mode, track: msg.track, leave });
     };
     tr.on(KINDS.start, (data, from) => {
       const msg = decodeStart(data);
-      if (!msg || r.isHost || inGame) return;
+      if (!msg || r.isHost || inGame || r !== room) return;
       if (r.state) {
         if (from === r.state.hostId) enter(msg);
       } else {
@@ -206,10 +361,10 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
     });
     r.onChange(() => {
       if (r !== room) return;
-      if (r.status === 'full') return message(t('roomFull'));
+      if (r.status === 'full') return message('roomFull');
       if (r.status === 'closed') {
         leaveGame();
-        return message(t('hostLeft'));
+        return message('hostLeft');
       }
       if (pending && r.state) {
         const p = pending;
@@ -223,103 +378,95 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers): void {
         }
         return;
       }
-      renderRoom(r);
+      if (updateRoom) updateRoom();
+      else renderRoom(r);
     });
-    if (host) {
-      renderRoom(r);
-    } else {
-      timeoutId = window.setTimeout(() => {
-        if (r.status === 'connecting') {
-          leaveRoom();
-          message(t('cantReach'));
-        }
-      }, CONNECT_TIMEOUT_MS);
-    }
     startHook = (): void => {
       if (!r.state || inGame) return;
       inGame = true;
       r.startRace();
-      screen.style.display = 'none';
-      handlers.onStartRace({ room: r, transport: tr, start: null, bots: roomBots, mode: roomMode.mode, track: roomTrack.track });
+      hide();
+      handlers.onStartRace({ room: r, transport: tr, start: null, bots: { ...roomSetup.bots }, mode: roomSetup.mode, track: roomSetup.track, leave });
     };
+    if (host) {
+      renderRoom(r);
+    } else {
+      timeoutId = window.setTimeout(() => {
+        if (r !== room || r.status !== 'connecting') return;
+        leaveRoom();
+        message('cantReach', retry);
+      }, CONNECT_TIMEOUT_MS);
+    }
   };
   let startHook: () => void = () => {};
 
+  // ---- Sala --------------------------------------------------------------------------------------------------
   const renderRoom = (r: Room): void => {
-    const st = r.state;
-    if (!st) return;
-    window.clearTimeout(timeoutId);
-    screen.replaceChildren();
-    screen.append(el('div', 'opacity:0.7;', t('roomCode')));
-    screen.append(el('div', css.code, st.code));
-    const copy = el('button', css.buttonAlt, t('copyInvite'));
-    copy.onclick = () => {
-      void navigator.clipboard?.writeText(inviteLink(location.href, st.code));
-      copy.textContent = t('copied');
-      window.setTimeout(() => (copy.textContent = t('copyInvite')), 1500);
+    if (!r.state) return;
+    const code = r.state.code;
+    const maxBots = (): number => Math.min(MAX_BOTS, MAX_PLAYERS - (r.state?.players.filter((p) => p.slot >= 0).length ?? 1));
+    const ask = (): void => {
+      if (r.isHost && (r.state?.players.length ?? 1) < 2) return goHome();
+      closeAsk = confirmDialog(root, { title: t('leaveRoomAsk'), text: r.isHost ? t('leaveRoomHost') : undefined, yes: t('leaveRoom'), no: t('stay'), onYes: goHome });
     };
-    screen.append(copy);
-    screen.append(el('div', 'opacity:0.7;margin-top:8px;', t('players')));
-    const list = el('ul', css.list);
-    for (const p of st.players) {
-      const li = el('li', 'display:flex;align-items:center;gap:10px;font:bold 20px system-ui;');
-      const hex = p.slot >= 0 ? KART_ACCENTS[p.slot % KART_ACCENTS.length] : 0x888888;
-      li.append(
-        el(
-          'span',
-          `width:18px;height:18px;border-radius:50%;background:#${hex.toString(16).padStart(6, '0')};display:inline-block;`,
-        ),
-      );
-      let label = p.name;
-      if (p.id === st.hostId) label += ` (${t('host')})`;
-      if (p.slot < 0) label += ` (${t('spectator')})`;
-      li.append(el('span', '', label));
-      list.append(li);
-    }
-    screen.append(list);
+    const copy = button(t('copyInvite'), 'alt', () => {
+      const done = (): void => {
+        copy.textContent = t('copied');
+        window.setTimeout(() => (copy.textContent = t('copyInvite')), 1500);
+      };
+      void navigator.clipboard?.writeText(inviteLink(location.href, code)).then(done, () => {});
+    });
+    const list = h('ul', 'places');
+    list.setAttribute('aria-label', t('players'));
+    const watching = h('p');
+    const left = h('div', 'col', h('div', 'codebox', h('div', '', h('p', 'ui-label', t('roomCode')), h('div', 'code', code)), copy), list, watching);
+    const status = h('p', 'ui-title');
+    status.setAttribute('role', 'status');
+
+    const place = (i: number, name: string, tags: string[], cls = ''): HTMLElement => {
+      const chip = h('span', 'chip', String(i + 1));
+      if (cls !== 'free') chip.style.background = cssColor(KART_ACCENTS[i % KART_ACCENTS.length]);
+      return h('li', cls, chip, h('span', 'who', h('span', '', name), ...(tags.length ? [h('small', '', tags.join(' · '))] : [])));
+    };
+    const drawList = (): void => {
+      const st = r.state;
+      if (!st) return;
+      // El color de un kart sale de su orden en la parrilla: si alguien se va, los de atrás se corren.
+      const players = st.players.filter((p) => p.slot >= 0).sort((a, b) => a.slot - b.slot);
+      const rows = players.map((p, i) => {
+        const tags = [...(p.id === st.hostId ? [t('host')] : []), ...(p.id === r.selfId ? [t('you')] : [])];
+        return place(i, p.name, tags, p.id === r.selfId ? 'me' : '');
+      });
+      const bots = r.isHost ? Math.min(roomSetup.bots.count, maxBots()) : 0; // el Invitado no recibe cuántos Bots hay
+      for (let b = 0; b < bots; b++) rows.push(place(rows.length, botName(b), [t('botTag')]));
+      while (rows.length < MAX_PLAYERS) rows.push(place(rows.length, t('emptyPlace'), [], 'free'));
+      list.replaceChildren(...rows);
+      const names = st.players.filter((p) => p.slot < 0).map((p) => p.name);
+      watching.textContent = names.length ? t('spectators').replace('{names}', names.join(', ')) : '';
+      watching.style.display = names.length ? '' : 'none';
+      status.textContent = st.phase === 'racing' ? t('raceInProgress') : t('waitingHost');
+    };
+    let right: HTMLElement;
+    let focus: HTMLElement = copy;
+    let drawBots: () => void = () => {};
     if (r.isHost) {
-      const racers = st.players.filter((p) => p.slot >= 0).length;
-      screen.append(botPicker(roomBots, Math.min(MAX_BOTS, 8 - racers)));
-      screen.append(modePicker(roomMode));
-      screen.append(trackPicker(roomTrack));
-      const go = el('button', css.button, t('startRace'));
-      go.onclick = () => startHook();
-      screen.append(go);
+      const c = setupControls(roomSetup, ROOM_KEY, maxBots, drawList);
+      drawBots = c.drawBots;
+      focus = button(t('startRace'), 'main', () => startHook());
+      focus.classList.add('go');
+      right = h('div', 'col', c.tracks, ...c.options, focus);
     } else {
-      const wait = st.phase === 'racing' ? t('raceInProgress') : t('waitingHost');
-      screen.append(el('p', 'opacity:0.7;margin:0;', wait));
+      right = h('div', 'col ui-panel guest', status, waitDots(), h('p', '', t('hostSetsUp')));
     }
-    const leave = el('button', css.buttonAlt, t('backToStart'));
-    leave.onclick = goHome;
-    screen.append(leave);
-  };
-
-  const renderStart = (): void => {
-    clear();
-    screen.append(el('h1', css.title, t('title')));
-    const name = nameInput();
-    screen.append(name);
-    if (isValidRoomCode(roomParam) && location.search.includes('room=')) {
-      screen.append(el('div', 'opacity:0.7;', `${t('joinTitle')} · ${roomParam}`));
-      const join = el('button', css.button, t('join'));
-      join.onclick = () => void enterRoom(roomParam, readName(name), false);
-      screen.append(join);
-      const alt = el('button', css.buttonAlt, t('backToStart'));
-      alt.onclick = goHome;
-      screen.append(alt);
-      return;
-    }
-    const create = el('button', css.button, t('createRoom'));
-    create.onclick = () => void enterRoom(generateRoomCode(), readName(name), true);
-    const practice = el('button', css.buttonAlt, t('practice'));
-    practice.onclick = () => {
-      readName(name);
-      screen.remove();
-      handlers.onPractice({ ...bots }, practiceMode.mode, practiceTrack.track);
+    drawList();
+    page({ cls: 'in-room', title: t('room'), back: ask, backLabel: 'leaveRoom', focus, canReload: false, draw: () => renderRoom(r) }, h('div', 'cols room', left, right));
+    updateRoom = () => {
+      drawList();
+      drawBots();
     };
-    screen.append(create, practice, botPicker(bots, MAX_BOTS), modePicker(practiceMode), trackPicker(practiceTrack));
-    if (touchEnabled()) screen.append(autoAccelRow());
   };
 
-  renderStart();
+  if (isValidRoomCode(roomParam)) renderInvite();
+  else renderHome();
+  return { home: goHome };
 }

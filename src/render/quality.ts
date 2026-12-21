@@ -1,15 +1,29 @@
-// Calidad gráfica: baja en celular (puntero táctil o pantalla chica); `?quality=low|high` la fuerza.
-export type QualityLevel = 'low' | 'high';
+// Calidad gráfica: automática (baja en celular: puntero táctil o pantalla chica) o la elegida en Ajustes;
+// `?quality=low|high` la fuerza. Se decide al abrir la página: cambiarla pide recargar.
+import { readPref, writePref } from '../prefs';
 
-function detect(): QualityLevel {
+export type QualityLevel = 'low' | 'high';
+export type QualityChoice = 'auto' | QualityLevel;
+
+const KEY = 'loop.quality';
+export const qualityForced = (): boolean => ['low', 'high'].includes(new URLSearchParams(location.search).get('quality') ?? '');
+export function getQualityChoice(): QualityChoice {
+  const v = readPref(KEY);
+  return v === 'low' || v === 'high' ? v : 'auto';
+}
+export const setQualityChoice = (v: QualityChoice): void => writePref(KEY, v);
+
+export function detectQuality(): QualityLevel {
   const forced = new URLSearchParams(location.search).get('quality');
   if (forced === 'low' || forced === 'high') return forced;
+  const chosen = getQualityChoice();
+  if (chosen !== 'auto') return chosen;
   const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
   const small = Math.min(window.screen.width, window.screen.height) <= 600;
   return coarse || small ? 'low' : 'high';
 }
 
-const level = detect();
+const level = detectQuality();
 const low = level === 'low';
 
 export const quality = {

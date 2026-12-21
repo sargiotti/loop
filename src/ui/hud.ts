@@ -32,7 +32,8 @@ export interface HudView {
 export interface HudActions {
   onRestart?: () => void; // sin esto, el botón de Volver a correr no aparece
   onNextRace?: () => void; // Torneo: pasar a la Carrera siguiente
-  onBack?: () => void; // Volver a la sala (Anfitrión)
+  onBack?: () => void; // Volver: al menú (práctica) o a la Sala (Anfitrión)
+  backToRoom?: boolean;
   waitingHost?: boolean; // Invitado: mensaje en lugar de botones
 }
 
@@ -135,7 +136,7 @@ export function createHud(root: HTMLElement, onRestart?: () => void) {
       if (final && actions.onBack) addButton(t('back'), actions.onBack);
     } else {
       if (actions.onRestart) addButton(`${t('again')} (R)`, actions.onRestart);
-      if (actions.onBack) addButton(t('backToRoom'), actions.onBack);
+      if (actions.onBack) addButton(t(actions.backToRoom ? 'backToRoom' : 'back'), actions.onBack);
     }
     results.replaceChildren(panel);
   }

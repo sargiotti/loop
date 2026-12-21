@@ -1,6 +1,7 @@
 // Controles táctiles: palanca de dirección (mitad izquierda) y botones (mitad derecha). Multitouch por pointerId.
 import type { KartInput } from '../sim/kart';
-import { t } from '../ui/strings';
+import { onLangChange, t } from '../ui/strings';
+import { addCss, h, installTheme, svgIcon } from '../ui/theme';
 
 // ---- lógica pura (probada sin DOM) -------------------------------------------------------------------------
 
@@ -81,11 +82,15 @@ const AUTO_KEY = 'loop.autoAccel';
 const hasDom = typeof window !== 'undefined';
 let active = hasDom && (new URLSearchParams(location.search).has('touch') || (window.matchMedia?.('(pointer: coarse)').matches ?? false));
 const activeListeners: (() => void)[] = [];
+// Los estilos de la interfaz dependen de esta clase; puede llegar más tarde, con el primer toque.
+const markTouch = (): void => void document.documentElement.classList.toggle('touch', active);
+if (hasDom) markTouch();
 if (hasDom) window.addEventListener(
   'pointerdown',
   (e) => {
     if (active || e.pointerType !== 'touch') return;
     active = true;
+    markTouch();
     activeListeners.forEach((f) => f());
   },
   true,
@@ -103,6 +108,13 @@ const BTN_LABEL: Record<PadButton, () => string> = {
   drift: () => t('padDrift'),
   item: () => '',
 };
+
+const ROTATE_CSS = `
+.rotate{position:fixed;inset:0;z-index:40;display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:24px;text-align:center;background:var(--dots),var(--dark);touch-action:none}
+.rotate .ui-title{font-size:44px}
+.rotate-icon{padding:16px;background:var(--orange);color:var(--ink);border:4px solid var(--ink);outline:2px solid var(--cream);transform:skewX(-8deg)}
+.rotate-icon svg{display:block;width:88px;height:88px}
+`;
 
 export function createTouch(parent: HTMLElement) {
   const root = document.createElement('div');
@@ -209,25 +221,37 @@ export function createTouch(parent: HTMLElement) {
   };
   btnZone.addEventListener('pointerup', endBtn);
   btnZone.addEventListener('pointercancel', endBtn);
-  window.addEventListener('blur', () => {
+  // Suelta todo: al perder el foco y al esconder los controles con un dedo encima.
+  const release = (): void => {
     fingers.clear();
     stick.id = -1;
     stick.value = 0;
+    stickBase.style.display = stickKnob.style.display = 'none';
     refresh();
-  });
+  };
+  window.addEventListener('blur', release);
 
   // Cartel de vertical.
-  const rotate = document.createElement('div');
-  rotate.style.cssText =
-    'position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;' +
-    'background:#14161c;color:#fff;font:bold 28px system-ui,sans-serif;touch-action:none;';
-  rotate.textContent = `\u21BB  ${t('rotate')}`;
+  installTheme();
+  addCss(ROTATE_CSS);
+  const rotateIcon = h('div', 'rotate-icon');
+  rotateIcon.innerHTML = svgIcon('rotate');
+  const rotateText = h('p', 'ui-title');
+  const rotate = h('div', 'ui rotate', rotateIcon, rotateText);
   parent.appendChild(rotate);
 
+  const label = (): void => {
+    rotateText.textContent = t('rotate');
+    for (const b of ['accel', 'brake', 'drift'] as const) btnEl[b].textContent = BTN_LABEL[b]();
+  };
+  label();
+  onLangChange(label);
+
   let gameOn = false;
+  let raceOpen = false; // el cartel es solo para la Carrera: los menús también andan en vertical
   const sync = (): void => {
     const portrait = window.innerHeight > window.innerWidth;
-    rotate.style.display = active && portrait ? 'flex' : 'none';
+    rotate.style.display = active && raceOpen && portrait ? 'flex' : 'none';
     root.style.display = active && gameOn && !portrait ? 'block' : 'none';
     place();
   };
@@ -244,6 +268,11 @@ export function createTouch(parent: HTMLElement) {
     setGameActive(on: boolean): void {
       if (gameOn === on) return;
       gameOn = on;
+      if (!on) release();
+      sync();
+    },
+    setRaceOpen(on: boolean): void {
+      raceOpen = on;
       sync();
     },
     // Texto del Ítem actual en el botón (vacío: sin Ítem).

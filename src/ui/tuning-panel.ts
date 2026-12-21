@@ -173,9 +173,11 @@ const RANGES: Record<ScalarKey, [number, number, number]> = {
   respawnTime: [0, 10, 0.25],
 };
 
-// Panel de ajuste en vivo; se muestra/oculta con la tecla `.
-export function createTuningPanel(): void {
+// Panel de ajuste en vivo; se muestra/oculta con la tecla `. Va abajo a la derecha: arriba está el HUD.
+export function createTuningPanel(open: boolean): void {
   const gui = new GUI({ title: t('tuning') });
+  Object.assign(gui.domElement.style, { top: 'auto', bottom: '0' });
+  if (!open) gui.close();
   for (const key of Object.keys(RANGES) as ScalarKey[]) {
     if (DRIFT_KEYS.includes(key) || FEEL_KEYS.includes(key) || TRACK3D_KEYS.includes(key)) continue;
     const [min, max, step] = RANGES[key];

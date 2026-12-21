@@ -4,8 +4,8 @@ export function createKeyboard() {
   const down = new Set<string>();
   const GAME_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyE', 'ControlLeft', 'ControlRight']);
   window.addEventListener('keydown', (e) => {
-    // No robar teclas mientras se escribe en un campo del panel de ajuste.
-    if (e.target instanceof HTMLInputElement) return;
+    // No robar teclas a un campo ni a un botón con el foco (menús, pausa, resultados, panel de ajuste).
+    if (e.target instanceof Element && e.target.closest('input,button,select,textarea,dialog,main')) return;
     if (GAME_KEYS.has(e.code)) e.preventDefault();
     down.add(e.code);
   });

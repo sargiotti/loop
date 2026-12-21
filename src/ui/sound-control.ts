@@ -1,32 +1,24 @@
 // Botón de sonido con volumen (S-01): uno solo para el lobby y la Carrera. La tecla M hace lo mismo que el botón.
-import { t } from './strings';
+import { onLangChange, t } from './strings';
+import { addCss, h, installTheme, svgIcon } from './theme';
 import { touchEnabled } from '../input/touch';
 import type { GameAudio } from '../audio';
 
 const OPEN_MS = 3000; // en celular, el volumen se vuelve a esconder después de esto
 
-// Clases y no estilos en línea: en la Carrera el volumen aparece al pasar el mouse.
+// En la Carrera (PC) el volumen aparece al pasar el mouse; en los menús está en Ajustes.
 const CSS = `
-.snd{position:fixed;display:flex;align-items:center;gap:8px;height:40px;border-radius:8px;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none}
-.snd button{width:40px;height:40px;padding:0;border:2px solid #666;border-radius:8px;background:rgba(0,0,0,.45);color:inherit;cursor:pointer;display:grid;place-items:center}
-.snd button:focus-visible{outline:2px solid #ffd400}
-.snd svg{width:24px;height:24px;display:block}
-.snd input{width:110px;height:32px;margin:0;accent-color:#ffd400;cursor:pointer;touch-action:none}
-.snd.off button{color:#ff8a80}
-.snd.lobby{top:12px;right:12px;flex-direction:row-reverse;z-index:21}
-.snd.race{bottom:56px;left:8px;z-index:16}
+.snd{position:fixed;display:flex;align-items:center;gap:12px;height:44px;user-select:none;-webkit-user-select:none;touch-action:none}
+.snd .ui-range{flex:none;width:120px}
+.snd.off .ui-icon{color:var(--amber)}
+.snd.lobby{top:calc(12px + var(--st));right:calc(14px + var(--sr));z-index:21}
+.snd.lobby input{display:none}
+.snd.race{bottom:14px;left:14px;z-index:16}
 .snd.race input{opacity:0;pointer-events:none;transition:opacity .15s}
 .snd.race:hover input,.snd.race.open input{opacity:1;pointer-events:auto}
-.snd.touch{height:44px}
-.snd.touch button{width:44px;height:44px}
-.snd.touch input{width:130px;height:44px}
-.snd.touch.race{top:32px;bottom:auto;left:auto;right:max(8px,env(safe-area-inset-right));flex-direction:row-reverse}
+.snd.touch.race{top:32px;bottom:auto;left:auto;right:max(8px,var(--sr));flex-direction:row-reverse}
+@media(max-height:480px){.snd.lobby{top:calc(8px + var(--st))}}
 `;
-const SPEAKER = '<path d="M3 9v6h4l5 4V5L7 9z" fill="currentColor"/>';
-const line = (d: string): string => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>`;
-const svg = (body: string): string => `<svg viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
-const ICON_ON = svg(SPEAKER + line('M15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.2a8.2 8.2 0 0 1 0 11.6'));
-const ICON_OFF = svg(SPEAKER + line('M16 9.5l5 5M21 9.5l-5 5'));
 
 const typing = (e: KeyboardEvent): boolean => {
   const el = e.target;
@@ -35,18 +27,15 @@ const typing = (e: KeyboardEvent): boolean => {
 };
 
 export function createSoundControl(root: HTMLElement, audio: GameAudio) {
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  document.head.appendChild(style);
-  const box = document.createElement('div');
-  const button = document.createElement('button');
+  installTheme();
+  addCss(CSS);
+  const box = h('div');
+  const button = h('button', 'ui-icon');
   button.type = 'button';
-  const slider = document.createElement('input');
+  const slider = h('input', 'ui-range');
   slider.type = 'range';
   slider.min = '0';
   slider.max = '100';
-  slider.setAttribute('aria-label', t('volume'));
-  slider.title = t('volume');
   box.append(button, slider);
   root.appendChild(box);
 
@@ -54,12 +43,15 @@ export function createSoundControl(root: HTMLElement, audio: GameAudio) {
   let opened = false;
   let closeTimer = 0;
   const draw = (): void => {
-    box.className = `snd ${place}${touchEnabled() ? ' touch' : ''}${audio.muted ? ' off' : ''}${opened ? ' open' : ''}`;
-    button.innerHTML = audio.muted ? ICON_OFF : ICON_ON;
+    box.className = `ui snd ${place}${touchEnabled() ? ' touch' : ''}${audio.muted ? ' off' : ''}${opened ? ' open' : ''}`;
+    button.innerHTML = svgIcon(audio.muted ? 'soundOff' : 'soundOn');
     const label = audio.muted ? t('soundOn') : t('soundOff');
     button.title = touchEnabled() ? label : `${label} (M)`;
     button.setAttribute('aria-label', label);
+    slider.setAttribute('aria-label', t('volume'));
+    slider.title = t('volume');
     slider.value = String(audio.muted ? 0 : Math.round(audio.volume * 100));
+    slider.style.setProperty('--v', `${slider.value}%`);
   };
   const openFor = (ms: number): void => {
     opened = true;
@@ -96,6 +88,7 @@ export function createSoundControl(root: HTMLElement, audio: GameAudio) {
     audio.toggleMuted();
   });
   audio.onChange(draw);
+  onLangChange(draw);
   draw();
 
   return {

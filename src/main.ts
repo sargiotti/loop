@@ -12,9 +12,8 @@ import { createScene } from './render/scene';
 import type { KartFrame } from './render/scene';
 import { createInput } from './input';
 import { touchEnabled } from './input/touch';
-import { createTuningPanel } from './ui/tuning-panel';
 import { buildKartFrame } from './render/kart-frame';
-import { botLabel, botName, t } from './ui/strings';
+import { botLabel, botName, onLangChange, t } from './ui/strings';
 import { ITEM_KINDS } from './sim/items';
 import { botConfig } from './sim/bot';
 import { createHud } from './ui/hud';
@@ -24,6 +23,9 @@ import { createSoundControl } from './ui/sound-control';
 import { gameAudio } from './audio';
 import { showLobby } from './ui/lobby';
 import type { BotChoice, LobbyHandlers } from './ui/lobby';
+import { createSettings } from './ui/settings';
+import type { Settings } from './ui/settings';
+import { installTheme } from './ui/theme';
 import { createHostSession } from './net/host-session';
 import { createClientSession, kartStateFromSnap } from './net/client-session';
 
@@ -66,6 +68,8 @@ const itemView = (sim: SimState, i: number): { item: ItemKind | null; roll: numb
 const waitView = (w: { slots: number[]; left: number | null } | null, names: string[], self: number) =>
   w && { names: w.slots.filter((i) => i !== self).map((i) => names[i]), seconds: w.left === null ? null : Math.ceil(w.left / 1000) };
 
+installTheme();
+
 // Botón de sonido: del lobby a la Carrera y de vuelta. Las herramientas (`?kart`, `?nettest`) no lo llevan.
 const soundControl = params.has('kart') || params.has('nettest') ? null : createSoundControl(document.body, gameAudio);
 
@@ -75,7 +79,10 @@ function createEngine(firstTrack: string) {
   let sceneTrack = firstTrack;
   const scene = createScene(document.body, firstTrack, getTrack(firstTrack));
   const input = createInput(document.body);
-  if (!touchEnabled()) createTuningPanel(); // en celular no se monta
+  // Panel de manejo: en DEV (cerrado) o con `?tune`; en celular no se monta.
+  if (!touchEnabled() && (import.meta.env.DEV || params.has('tune'))) {
+    void import('./ui/tuning-panel').then((m) => m.createTuningPanel(params.has('tune')));
+  }
   let rollClock = 0;
   const hud = createHud(document.body);
   const overlay = document.createElement('div');
@@ -157,6 +164,8 @@ function createEngine(firstTrack: string) {
     run(s: Source): void {
       this.stop();
       source = s;
+      document.documentElement.classList.add('racing');
+      input.touch.setRaceOpen(true);
       soundControl?.setPlace('race');
       input.touch.requestFullscreen();
       wheelSpins = [];
@@ -173,18 +182,43 @@ function createEngine(firstTrack: string) {
       source = null;
       loading.hide();
       gameAudio.stop();
+      input.touch.setGameActive(false);
+      input.touch.setRaceOpen(false);
+      document.documentElement.classList.remove('racing');
       soundControl?.setPlace('lobby');
     },
   };
 }
 
+// Los Bots de la práctica en curso cambian de nombre con el idioma (en una Sala los nombra el Anfitrión al largar).
+let renameBots: (() => void) | null = null;
+onLangChange(() => renameBots?.());
+
+// Menús. Las URLs de depuración entran directo a la Carrera: ahí se crean recién al salir.
+let settings: Settings | null = null;
+let lobby: ReturnType<typeof showLobby> | null = null;
+function openMenu(): void {
+  if (lobby) return lobby.home();
+  settings ??= createSettings(document.body, gameAudio);
+  lobby = showLobby(document.body, { onPractice: startPractice, onStartRace, onLeaveRace: () => engine?.stop() }, settings);
+}
+// Salir de una práctica, sin recargar la página.
+function goToMenu(): void {
+  engine?.stop();
+  openMenu();
+}
+
 // Práctica: un solo navegador, sin red. `?karts=N` agrega karts quietos; `bots` agrega Bots que corren.
-function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: string): void {
+function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: string, playerName = 'P1'): void {
   const n = Number(params.get('karts'));
   const botCount = bots ? Math.max(0, Math.min(7, bots.count)) : 0;
   const count = bots ? 1 + botCount : Number.isInteger(n) && n >= 1 && n <= 8 ? n : 1;
   if (bots) botConfig.difficulty = bots.difficulty;
-  const names = Array.from({ length: count }, (_, i) => (bots && i > 0 ? botLabel(botName(i - 1)) : `P${i + 1}`));
+  const names: string[] = [];
+  const refreshNames = (): void => {
+    for (let i = 0; i < count; i++) names[i] = i === 0 ? playerName : bots ? botLabel(botName(i - 1)) : `P${i + 1}`;
+  };
+  refreshNames();
   let tour: Tournament | null = mode === 'tournament' ? createTournament(names, tournamentTrackIds) : null;
   const firstId = tour ? tour.tracks[0] : trackId ?? urlTrack ?? DEFAULT_TRACK;
   const e = (engine ??= createEngine(firstId));
@@ -211,7 +245,7 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
     }
     restartSim(state, tour?.grid, tour ? getTrack(tour.tracks[tour.raceIndex]) : undefined);
   };
-  e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: tour ? () => location.reload() : undefined });
+  e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: goToMenu });
   const loop = createFixedStepLoop((dt) => {
     state.inputs[0] = e.readInput();
     stepSim(state, dt);
@@ -227,8 +261,11 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
     objects: () => state.objects,
     extraText: () => '',
     restart,
-    dispose: () => {},
+    dispose: () => {
+      renameBots = null;
+    },
   });
+  renameBots = refreshNames;
 }
 
 const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bots, mode, track: pickedTrack }) => {
@@ -255,7 +292,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
       if (session.sim.race.phase === 'finished') session.restart();
     };
     const back = (): void => room.endRace();
-    e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: back });
+    e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: back, backToRoom: true });
     session.begin();
     e.run({
       sync: { loaded: () => session.loaded(), waiting: () => waitView(session.waiting(), names, session.selfIndex) },
@@ -334,9 +371,5 @@ if (params.has('kart')) {
 } else if (params.has('karts') || urlTrack) {
   startPractice(params.has('bots') ? { count: Number(params.get('bots')) || 0, difficulty: 'normal' } : undefined);
 } else {
-  showLobby(document.body, {
-    onPractice: startPractice,
-    onStartRace,
-    onLeaveRace: () => engine?.stop(),
-  });
+  openMenu();
 }
