@@ -11,8 +11,15 @@ export const cameraConfig = {
   headingRate: 7, // 1/s, suavizado exponencial de orientación
   headingRateDrift: 3.5, // 1/s, ídem en Derrape (se ve el costado del kart)
   fovMin: 60,
-  fovMax: 68,
+  fovMax: 71, // a velocidad de crucero
+  fovCruise: 0.82, // speedRatio de crucero (accel / drag / maxSpeed): sin turbo no se pasa de ahí
+  fovCurve: 2.5, // exponente: > 1 abre poco a media velocidad y casi todo al final
+  fovRate: 4, // 1/s, suavizado de la apertura por velocidad
   fovBoost: 6, // ° extra durante el Mini-turbo
+  fovBoostIn: 14, // 1/s: golpe al empezar el turbo
+  fovBoostOut: 2.5, // 1/s: vuelta lenta al terminar
+  pullBack: 0.35, // m que se atrasa la cámara al acelerar a fondo (y que se acerca al frenar)
+  pullRate: 4, // 1/s, suavizado del tirón
   camRoll: 2, // ° de roll de cámara hacia la curva
   shake: 1, // multiplicador de sacudida por choque y vibración fuera de la Pista
   heightRate: 14, // 1/s, suavizado de la altura (cerros, rampas y saltos)
@@ -24,6 +31,9 @@ export const defaultCameraConfig = Object.freeze({ ...cameraConfig });
 const DIP_RATE = 16; // 1/s: el golpe llega al fondo en ~0,06 s y vuelve en ~0,3 s (crítico, sin rebote)
 const DIP_MAX = 0.3; // m
 
+const PULL_ACCEL = 11.2; // m/s² que dan el tirón completo (accel del kart)
+const PULL_BRAKE = 21; // m/s², ídem al frenar (brake del kart)
+
 export interface ChaseInput {
   x: number;
   z: number;
@@ -32,6 +42,7 @@ export interface ChaseInput {
   vz: number;
   speedRatio: number;
   boosting: boolean;
+  accelLong: number; // m/s²
   drifting: boolean;
   yawRate: number; // rad/s (+ = izquierda)
   impact: number; // m/s
@@ -47,6 +58,8 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera, floor?: (x: n
   let camY = 0;
   let initialized = false;
   let boostBlend = 0;
+  let speedBlend = 0; // 0..1, apertura del FOV por velocidad
+  let pull = 0; // -1..1, tirón por aceleración (+ = acelera)
   let rollBlend = 0;
   let t = 0;
   let dip = 0; // m hacia abajo por el aterrizaje
@@ -58,7 +71,9 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera, floor?: (x: n
     // `land`: impact (m/s) si el kart aterriza en este frame.
     update(f: ChaseInput, dt: number, land = 0): void {
       const c = cameraConfig;
-      const back = c.back + c.backAtMax * Math.min(1, Math.max(0, f.speedRatio));
+      const pullTarget = Math.max(-1, Math.min(1, f.accelLong / (f.accelLong > 0 ? PULL_ACCEL : PULL_BRAKE)));
+      pull += (pullTarget - pull) * (1 - Math.exp(-c.pullRate * dt));
+      const back = c.back + c.backAtMax * Math.min(1, Math.max(0, f.speedRatio)) + c.pullBack * pull;
       const ky = f.y ?? 0;
       if (!initialized) {
         heading = f.heading;
@@ -111,8 +126,10 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera, floor?: (x: n
         camera.translateY(amp * (Math.sin(t * 97 + 1) * 0.6 + Math.sin(t * 43) * 0.4));
       }
 
-      boostBlend += ((f.boosting ? 1 : 0) - boostBlend) * (1 - Math.exp(-8 * dt));
-      const fov = c.fovMin + (c.fovMax - c.fovMin) * Math.min(1, Math.max(0, f.speedRatio)) + c.fovBoost * boostBlend;
+      boostBlend += ((f.boosting ? 1 : 0) - boostBlend) * (1 - Math.exp(-(f.boosting ? c.fovBoostIn : c.fovBoostOut) * dt));
+      const open = Math.min(1, Math.max(0, f.speedRatio) / c.fovCruise) ** c.fovCurve;
+      speedBlend += (open - speedBlend) * (1 - Math.exp(-c.fovRate * dt));
+      const fov = c.fovMin + (c.fovMax - c.fovMin) * speedBlend + c.fovBoost * boostBlend;
       if (Math.abs(camera.fov - fov) > 0.01) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
