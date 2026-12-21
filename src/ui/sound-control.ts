@@ -10,7 +10,7 @@ const OPEN_MS = 3000; // en celular, el volumen se vuelve a esconder después de
 const CSS = `
 .snd{position:fixed;display:flex;align-items:center;gap:12px;height:44px;user-select:none;-webkit-user-select:none;touch-action:none}
 .snd .ui-range{flex:none;width:120px}
-.snd.off .ui-icon{color:var(--amber)}
+.snd.off .ui-icon{color:var(--mute)}
 .snd.lobby{top:calc(12px + var(--st));right:calc(14px + var(--sr));z-index:21}
 .snd.lobby input{display:none}
 .snd.race{bottom:16px;left:72px;z-index:16}

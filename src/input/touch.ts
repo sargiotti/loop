@@ -113,18 +113,18 @@ const BTN_LABEL: Record<PadButton, () => string> = {
 
 const CSS = `
 .pad{position:fixed;inset:0;z-index:10;pointer-events:none;display:none;touch-action:none;user-select:none;-webkit-user-select:none;font:italic 800 16px/1 var(--font);letter-spacing:.02em;color:var(--cream)}
-.pad-btn{position:fixed;box-sizing:border-box;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;border:3px solid var(--cream);border-radius:50%;background:rgba(20,17,15,.5);box-shadow:inset 0 0 0 3px var(--ink);opacity:.86;-webkit-text-stroke:.14em var(--ink);paint-order:stroke fill}
-.pad-btn.on{background:rgba(255,138,42,.8);border-color:var(--ink);box-shadow:inset 0 0 0 3px var(--amber)}
+.pad-btn{position:fixed;box-sizing:border-box;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;border:2px solid rgba(245,242,236,.75);border-radius:50%;background:rgba(14,16,18,.5);opacity:.9;-webkit-text-stroke:.08em rgba(14,16,18,.8);paint-order:stroke fill}
+.pad-btn.on{background:rgba(245,242,236,.45);border-color:var(--cream)}
 .pad-btn .item-icon{width:62%;height:62%}
 .pad-btn.empty{opacity:.55}
-.pad-btn.ready{opacity:1;border-color:var(--orange);background:rgba(43,41,38,.75)}
-.pad-btn.ready.on{background:rgba(255,138,42,.8)}
+.pad-btn.ready{opacity:1;border:3px solid var(--accent);background:var(--glass)}
+.pad-btn.ready.on{background:rgba(63,214,192,.45)}
 .pad-stick,.pad-knob{position:fixed;border-radius:50%;pointer-events:none;display:none;box-sizing:content-box}
-.pad-stick{border:3px solid var(--cream);background:rgba(20,17,15,.4);box-shadow:inset 0 0 0 3px var(--ink)}
-.pad-knob{background:rgba(255,138,42,.85);border:3px solid var(--ink);box-shadow:inset 0 0 0 2px var(--amber)}
-.rotate{position:fixed;inset:0;z-index:40;display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:24px;text-align:center;background:var(--dots),var(--dark);touch-action:none}
+.pad-stick{border:2px solid rgba(245,242,236,.75);background:rgba(14,16,18,.4)}
+.pad-knob{background:rgba(245,242,236,.85);border:2px solid rgba(14,16,18,.6)}
+.rotate{position:fixed;inset:0;z-index:40;display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:24px;text-align:center;background:var(--ink);touch-action:none}
 .rotate .ui-title{font-size:44px}
-.rotate-icon{padding:16px;background:var(--orange);color:var(--ink);border:4px solid var(--ink);outline:2px solid var(--cream);transform:skewX(-8deg)}
+.rotate-icon{padding:16px;border-radius:16px;background:var(--fill);color:var(--cream)}
 .rotate-icon svg{display:block;width:88px;height:88px}
 `;
 

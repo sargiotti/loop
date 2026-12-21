@@ -87,7 +87,7 @@ function logo(): HTMLElement {
   el.setAttribute('aria-label', t('title'));
   el.innerHTML =
     '<b aria-hidden="true">L</b><svg viewBox="0 0 118 86" aria-hidden="true"><g fill="none" stroke-linejoin="round" transform="skewX(-9) translate(9 0)">' +
-    ring('#f3e9d8', 33) + ring('#14110f', 29) + ring('#ff8a2a', 18) + ring('#14110f', 2.5, 'stroke-dasharray="8 7"') +
+    ring('#f5f2ec', 18) + ring('#3fd6c0', 4, 'stroke-dasharray="8 7"') +
     '</g></svg><b aria-hidden="true">P</b>';
   return el;
 }
@@ -142,7 +142,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     scr.append(...body);
     const gear = iconButton('settings', t('settings'), () => settings.open({ canReload: p.canReload ?? true }));
     gear.classList.add('menu-gear');
-    screen.replaceChildren(h('div', 'menu-band'), scr, gear);
+    screen.replaceChildren(scr, gear);
     if (p.back) dropBack = onBack(p.back);
     // En celular, enfocar un campo abre el teclado: solo se enfoca la pantalla.
     (touchEnabled() ? scr : (p.focus ?? scr)).focus({ preventScroll: true });

@@ -16,19 +16,15 @@ export interface LoadingView {
 }
 
 const CSS = `
-.ld{position:fixed;inset:0;display:none;overflow:hidden;color:var(--cream);background:var(--dark);
+.ld{position:fixed;inset:0;display:none;overflow:hidden;color:var(--cream);background:var(--ink);
   font:italic 800 16px/1.2 var(--font);transition:opacity ${START_FADE_MS}ms ease-out;touch-action:none}
-.ld::before{content:"";position:absolute;inset:0;background:radial-gradient(var(--ink) 26%,transparent 29%) 0 0/14px 14px;
-  -webkit-mask-image:linear-gradient(115deg,#000 5%,transparent 60%);mask-image:linear-gradient(115deg,#000 5%,transparent 60%)}
-.ld-slash{position:absolute;left:-10%;right:-10%;top:74%;height:60%;background:var(--ink);border-top:clamp(5px,1.4vh,10px) solid var(--amber);transform:rotate(-6deg)}
 .ld-box{position:absolute;left:8%;right:8%;top:44%;transform:translateY(-50%)}
-.ld-note{font-size:clamp(16px,4vh,26px);letter-spacing:.12em;text-transform:uppercase;color:var(--amber);text-shadow:2px 2px 0 var(--ink)}
-.ld-name{font-size:clamp(42px,min(19vh,11vw),140px);line-height:1.05;text-transform:uppercase;margin:.02em 0 .2em;
-  -webkit-text-stroke:.09em var(--ink);paint-order:stroke fill;text-shadow:.06em .07em 0 var(--ink)}
-.ld-bar{height:clamp(18px,5vh,32px);background:var(--grey);border:4px solid var(--ink);outline:2px solid var(--cream);transform:skewX(-18deg);overflow:hidden}
-.ld-fill{height:100%;background:linear-gradient(#ffc987 0 38%,#ff8a2a 38%);border-right:4px solid var(--ink);transform-origin:0 50%;transition:transform .2s ease-out}
-.ld-wait{min-height:3.2em;margin-top:.9em;font-size:clamp(17px,4.4vh,28px);line-height:1.35;overflow-wrap:anywhere;text-shadow:2px 2px 0 var(--ink)}
-.ld-wait span{display:block;color:var(--amber);font-size:.8em}
+.ld-note{font-size:clamp(16px,4vh,26px);font-style:normal;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.ld-name{font-size:clamp(42px,min(19vh,11vw),140px);line-height:1.05;text-transform:uppercase;margin:.02em 0 .2em}
+.ld-bar{height:clamp(6px,1.4vh,10px);border-radius:5px;background:var(--grey);overflow:hidden}
+.ld-fill{height:100%;border-radius:5px;background:var(--cream);transform-origin:0 50%;transition:transform .2s ease-out}
+.ld-wait{min-height:3.2em;margin-top:.9em;font-size:clamp(17px,4.4vh,28px);line-height:1.35;overflow-wrap:anywhere}
+.ld-wait span{display:block;color:var(--mute);font-size:.8em}
 `;
 
 export function createLoadingScreen(root: HTMLElement) {
@@ -45,7 +41,6 @@ export function createLoadingScreen(root: HTMLElement) {
   const screen = el('ld', root);
   // Encima del HUD y del panel de manejo (lil-gui usa 1001); en celular, debajo del cartel de girar el teléfono.
   screen.style.zIndex = touchEnabled() ? '30' : '1002';
-  el('ld-slash', screen);
   const box = el('ld-box', screen);
   const note = el('ld-note', box);
   const name = el('ld-name', box);

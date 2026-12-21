@@ -56,9 +56,9 @@ export function createMinimap(parent: HTMLElement) {
       const start = `M${sx - s.tz * 9} ${sy + s.tx * 9}L${sx + s.tz * 9} ${sy - s.tx * 9}`;
       art.innerHTML =
         `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><g fill="none" stroke-linejoin="round" stroke-linecap="round">` +
-        routes.map((d) => stroke(d, '#14110f', 10)).join('') + stroke(main, '#14110f', 13) +
-        routes.map((d) => stroke(d, '#ffb15e', 4)).join('') + stroke(main, '#f3e9d8', 6.5) +
-        `</g><path d="${start}" stroke="#14110f" stroke-width="7"/><path d="${start}" stroke="#ff8a2a" stroke-width="3.5"/></svg>`;
+        routes.map((d) => stroke(d, '#0e1012', 7)).join('') + stroke(main, '#0e1012', 9.5) +
+        routes.map((d) => stroke(d, '#a5a5a1', 3)).join('') + stroke(main, '#f5f2ec', 4.5) +
+        `</g><path d="${start}" stroke="#0e1012" stroke-width="7"/><path d="${start}" stroke="#3fd6c0" stroke-width="3.5"/></svg>`;
       for (const d of dots) d.x = NaN; // el próximo frame los ubica
       measure();
     },

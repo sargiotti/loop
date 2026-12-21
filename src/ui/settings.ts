@@ -10,7 +10,7 @@ const CSS = `
 .set-row{display:grid;grid-template-columns:minmax(0,7.2em) minmax(0,1fr);align-items:center;gap:6px 14px}
 .set-row>.set-note{grid-column:2}
 .set-sound{display:flex;align-items:center;gap:14px}
-.set-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:17px;color:#d9cdb9}
+.set-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:17px;color:var(--mute)}
 .set-note .ui-btn{font-size:18px;min-height:44px;padding:4px 16px}
 .set-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-right:6px}
 @media(max-width:420px){.set-row{grid-template-columns:1fr}.set-row>.set-note{grid-column:1}}
