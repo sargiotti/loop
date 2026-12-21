@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import testLoop from '../tracks/test-loop.json';
+import { getTrack } from '../tracks';
 import { buildTrack } from './track';
 import { createSimState, stepSim } from './loop';
 import type { SimState } from './loop';
@@ -74,4 +75,50 @@ describe('Bot', () => {
     run(s, 200);
     expect(s.race.racers.filter((r) => r.finished).length).toBeGreaterThanOrEqual(6);
   });
+});
+
+describe('B-03a: los Bots y el salto del rosetón', () => {
+  afterEach(() => {
+    botConfig.difficulty = 'normal';
+  });
+  const nave = getTrack('nave-quemada');
+  const jumpBranch = nave.branches.findIndex((b) => b.id === 'roseton');
+  const fork = nave.branches[jumpBranch].from;
+
+  // 5 semillas de 8 Bots: pasadas por la bifurcación, saltos y caídas al foso.
+  function count(difficulty: 'easy' | 'normal' | 'hard'): { passes: number; jumps: number; falls: number } {
+    botConfig.difficulty = difficulty;
+    const c = { passes: 0, jumps: 0, falls: 0 };
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const s = createSimState(nave, 8, seed, Array(8).fill(true));
+      const near = s.karts.map(() => false);
+      const jumping = s.karts.map(() => false);
+      for (let i = 0; i < 60 * 260 && s.race.phase !== 'finished'; i++) {
+        stepSim(s, DT);
+        s.karts.forEach((k, j) => {
+          const at = nave.branches[k.branch].samples[k.trackHint].s;
+          const inside = k.branch === jumpBranch || (k.branch === 0 && at > fork - 30 && at < fork + 60);
+          if (inside && !near[j]) c.passes++;
+          near[j] = inside;
+          if (k.branch === jumpBranch && k.airborne && !jumping[j]) {
+            jumping[j] = true;
+            c.jumps++;
+          }
+          if (jumping[j] && k.respawnTime > 0) c.falls++;
+          if (!k.airborne) jumping[j] = false;
+        });
+      }
+    }
+    return c;
+  }
+
+  it.each(['normal', 'hard'] as const)('%s: salta entre el 15 y el 35 % de las pasadas y casi no cae', (difficulty) => {
+    const c = count(difficulty);
+    expect(c.jumps / c.passes).toBeGreaterThan(0.15);
+    expect(c.jumps / c.passes).toBeLessThan(0.35);
+    expect(c.falls / c.jumps).toBeLessThan(0.05);
+  }, 120000);
+  it('fácil: no lo toma', () => {
+    expect(count('easy').jumps).toBe(0);
+  }, 120000);
 });

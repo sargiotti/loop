@@ -4,7 +4,8 @@ import { forwardSpeed, NO_INPUT } from './kart';
 import type { KartInput } from './kart';
 import { kartConfig } from './kartConfig';
 import { nextRandom } from './items';
-import { sampleAhead } from './track';
+import { branchSampleAt, sampleAhead } from './track';
+import type { Branch, Track } from './track';
 import type { SimState } from './loop';
 
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
@@ -46,6 +47,9 @@ const OIL_RANGE = 15;
 const OIL_MAX_HOLD = 8; // s: si no hay nadie atrás, lo suelta igual
 const STRAIGHT_KAPPA = 0.004; // 1/m: por debajo, recta
 const FORK_DECIDE = 80; // m antes de una bifurcación en que el Bot elige rama
+const GATE_MARGIN = 1.03; // margen sobre la velocidad de la puerta de un salto
+const PAD_LOOK_MIN = 6; // m: mira mínima al apuntar a un pad
+const PAD_LEAD = 1.5; // m que apunta más allá del pad al venir de la principal: entra corrido hacia ese lado
 const FORK_FORGET = 20; // m después de la bifurcación en que olvida la elección
 
 export interface BotState {
@@ -54,7 +58,7 @@ export interface BotState {
   laneTimer: number; // s hasta el próximo cambio de carril
   itemHold: number; // s con el mismo Ítem en mano
   take: number; // rama que eligió para la bifurcación que viene (0 = seguir por la principal)
-  abort: boolean; // sale de la ruta B (arrancó sin la velocidad del salto)
+  abort: boolean; // sale de la ruta B (no llega al salto con la velocidad de la puerta)
   bias: number; // m: empuje lateral hacia el interior de la curva que viene (para no rozar el muro exterior)
   decidedFor: number; // rama de la bifurcación ya sorteada en esta aproximación (0 = ninguna)
 }
@@ -79,6 +83,65 @@ function cornerSpeed(kappa: number, safety: number): number {
   return v * safety;
 }
 
+// Pads de turbo de una rama en coordenadas de esa rama (s del centro, lateral). Una vez por Pista.
+interface PadSpot {
+  s: number;
+  lateral: number;
+  half: number; // m, semilargo
+  away: number; // lado contrario a la principal, de donde se llega (+ = izquierda)
+}
+const padCache = new WeakMap<Track, PadSpot[][]>();
+function padsOf(track: Track, branch: number): PadSpot[] {
+  let all = padCache.get(track);
+  if (!all) {
+    const main = track.branches[0];
+    all = track.branches.map((br, bi) => {
+      const fork = main.samples[branchSampleAt(main, br.from)];
+      return track.pads
+        .filter((p) => p.branch === bi)
+        .map((p) => {
+          let best = br.samples[0];
+          let bd = Infinity;
+          for (const sm of br.samples) {
+            const d = Math.hypot(sm.x - p.x, sm.z - p.z);
+            if (d < bd) {
+              bd = d;
+              best = sm;
+            }
+          }
+          const lateral = (p.x - best.x) * best.tz - (p.z - best.z) * best.tx;
+          return { s: best.s, lateral, half: p.len / 2, away: Math.sign((best.x - fork.x) * fork.tz - (best.z - fork.z) * fork.tx) };
+        });
+    });
+    padCache.set(track, all);
+  }
+  return all[branch];
+}
+
+// Velocidad (m/s) con que llegaría al borde de la rampa acelerando a fondo desde `s0` (s de la ruta; negativo: antes de la
+// boca), con el impulso que lleva y el de los pads que le quedan por pisar. Mismo modelo longitudinal que `stepKart`.
+const RAMP_STEP = 1; // m
+function lipSpeed(track: Track, branch: number, s0: number, speed: number, boostLeft: number, cap: number): number {
+  const c = kartConfig;
+  const br: Branch = track.branches[branch];
+  const pads = padsOf(track, branch);
+  const ds = br.length / (br.samples.length - 1);
+  const top = c.maxSpeed + c.boostSpeed;
+  let v = Math.max(speed, 1);
+  let boost = boostLeft;
+  for (let s = s0; s < br.holes[0][0]; s += RAMP_STEP) {
+    if (pads.some((p) => Math.abs(s - p.s) <= p.half)) boost = Math.max(boost, c.boostTime[Math.min(2, c.padBoost - 1)]);
+    const dt = RAMP_STEP / v;
+    const slope = s < 0 ? 0 : br.samples[Math.min(br.samples.length - 1, Math.round(s / ds))].slope;
+    const pull = (c.gravity * c.slopeFactor * slope) / Math.sqrt(1 + slope * slope);
+    v += ((boost > 0 || v < cap ? c.accel : 0) - v * c.drag - pull) * dt;
+    if (boost > 0) v = Math.min(top, v + c.boostAccel * dt);
+    v = Math.max(v, 1);
+    boost = Math.max(0, boost - dt);
+  }
+  return v;
+}
+
 export function botInput(state: SimState, index: number, cfg: BotConfig): KartInput {
   const bot = state.bots[index];
   if (!bot) return NO_INPUT;
@@ -93,8 +156,13 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
   const cur = track.branches[kart.branch] ?? track.branches[0];
   const here = cur.samples[Math.min(kart.trackHint, cur.samples.length - 1)];
 
-  // Bifurcaciones: a unos metros de cada una sortea con botWeight (el RNG de la sim). Los saltos con puerta
-  // solo se intentan si el kart ya viaja a la velocidad que piden; los Bots fáciles no toman rutas con riesgo.
+  // Tope de velocidad por dificultad.
+  const cruise = kartConfig.accel / kartConfig.drag;
+  let cap = cruise * dp.speedScale;
+
+  // Bifurcaciones: a unos metros de cada una sortea con botWeight (el RNG de la sim). Los saltos con puerta solo se
+  // intentan si al borde de la rampa va a llegar con la velocidad que piden, contando los pads de esa ruta; los Bots
+  // fáciles no toman rutas con riesgo.
   if (racing && kart.branch === 0) {
     for (let b = 1; b < track.branches.length; b++) {
       const r = track.branches[b];
@@ -104,7 +172,7 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
           bot.decidedFor = b;
           const risky = r.gateSpeed > 0 || r.botWeight < 0.3;
           const weight = cfg.difficulty === 'easy' && risky ? 0 : r.botWeight;
-          const fast = r.gateSpeed === 0 || speed >= r.gateSpeed * 1.08;
+          const fast = r.gateSpeed === 0 || lipSpeed(track, b, -toFork, speed, kart.boostTimeLeft, cap) >= r.gateSpeed * GATE_MARGIN;
           bot.take = nextRandom(state.rng) < weight && fast ? b : 0;
         }
       } else if ((toFork <= -FORK_FORGET || toFork >= FORK_DECIDE) && bot.decidedFor === b) {
@@ -113,8 +181,11 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
       }
     }
   }
-    if (kart.branch === 0) bot.abort = false;
-  else if (cur.gateSpeed > 0 && here.s < cur.holes[0][0] - 10 && speed < cur.gateSpeed * 1.02 && !kart.airborne && kart.respawnTime <= 0 && racing) bot.abort = true;
+  if (kart.branch === 0) bot.abort = false;
+  else if (cur.gateSpeed > 0 && here.s < cur.holes[0][0] - 10 && !kart.airborne && kart.respawnTime <= 0 && racing) {
+    // Los pads que ya pasó no cuentan: si no pisó el de la rampa (o alguien lo frenó), abandona.
+    if (lipSpeed(track, kart.branch, here.s, speed, kart.boostTimeLeft, cap) < cur.gateSpeed * GATE_MARGIN) bot.abort = true;
+  }
   const ahead = (d: number) => sampleAhead(track, kart.branch, kart.trackHint, d, bot.take, bot.abort);
 
   // En el aire no hay control: espera aterrizar derecho.
@@ -128,13 +199,19 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
       const range = cfg.laneRange * (here.w / 2);
       bot.laneTarget = clamp((nextRandom(state.rng) * 2 - 1) * range + (nextRandom(state.rng) * 2 - 1) * dp.lineError, -range, range);
     }
-    // En la rampa de un salto va por el centro: la zona de aterrizaje y el despegue piden entrar derecho.
-    if (cur.gateSpeed > 0) bot.laneTarget = 0;
+    // Hacia un salto apunta al pad de la rampa y, pasado el pad, al centro: el aterrizaje y el despegue piden ir derecho.
+    const jump = cur.gateSpeed > 0 ? kart.branch : bot.take > 0 && track.branches[bot.take].gateSpeed > 0 ? bot.take : 0;
+    if (jump > 0) {
+      const next = padsOf(track, jump).find((p) => kart.branch !== jump || here.s < p.s + p.half);
+      bot.laneTarget = next ? next.lateral + PAD_LEAD * next.away : 0;
+    }
     bot.lane += clamp(bot.laneTarget - bot.lane, -cfg.laneRate * dt, cfg.laneRate * dt);
   }
 
   // Línea: punto de la Pista `lookAhead` m adelante, sobre el carril.
-  const look = cfg.lookAhead + cfg.lookAheadSpeed * speed;
+  // En la ruta de un salto no mira más allá del pad: si no, la curva de entrada lo hacía pasar por al lado.
+  const pad = cur.gateSpeed > 0 && !bot.abort ? padsOf(track, kart.branch).find((p) => here.s < p.s) : undefined;
+  const look = Math.min(cfg.lookAhead + cfg.lookAheadSpeed * speed, pad ? Math.max(PAD_LOOK_MIN, pad.s - here.s) : Infinity);
   const tp = ahead(look);
   const lane = bot.lane + bot.bias;
   const tx = tp.x + tp.tz * lane;
@@ -173,10 +250,8 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
   const biasTarget = kappaMid > 0.006 && cur.gateSpeed === 0 ? midSign * Math.min(1, kappaMid * 120) * Math.max(0, Math.min(2.2, here.w / 2 - 3.5)) : 0;
   bot.bias += (biasTarget - bot.bias) * Math.min(1, 2.5 * dt);
 
-  // Tope de velocidad por dificultad (+3 % si va muy atrás).
+  // +3 % de tope si va muy atrás.
   const leader = race.racers.reduce((m, r) => Math.max(m, r.progress), -Infinity);
-  const cruise = kartConfig.accel / kartConfig.drag;
-  let cap = cruise * dp.speedScale;
   if (leader - race.racers[index].progress > cfg.rubberGap) cap *= 1 + cfg.rubberBand;
 
   const boosting = kart.boostTimeLeft > 0;
