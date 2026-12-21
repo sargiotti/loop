@@ -79,6 +79,7 @@ const AUDIO_RANGES: Record<keyof typeof audioConfig, [number, number, number]> =
   turbo: [0, 1, 0.01],
   nitro: [0, 1, 0.01],
   scrape: [0, 1, 0.01],
+  wallHit: [0, 1, 0.01],
   hit: [0, 1.5, 0.01],
   land: [0, 1.5, 0.01],
   spin: [0, 1, 0.01],

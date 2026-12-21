@@ -10,6 +10,7 @@ export const audioConfig = {
   nitro: 0.6,
   scrape: 0.3, // roce contra un muro u otro kart
   hit: 0.95, // choque
+  wallHit: 0.2, // golpes contra un muro, respecto de los golpes entre karts
   land: 0.75, // aterrizaje
   spin: 0.3, // Trompo
   rivals: 0.75, // los otros karts, respecto de lo mismo en el propio

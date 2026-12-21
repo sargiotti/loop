@@ -11,6 +11,7 @@ import type { SoundName } from './synth';
 const SOUND_SPEED = 343; // m/s
 const DOPPLER_MAX = 0.12; // cambio de tono máximo
 const SWAP_FADE = 0.12; // s de silencio de una voz antes de pasar a otro kart
+const KART_BESIDE = 3.5; // m entre centros: más cerca, el golpe es entre karts
 const EAR_BACK = 3; // m detrás del kart propio: desde donde se escucha
 const CRUISE = 28; // m/s
 const SHIFT_CUT = 0.07; // s que el motor afloja al subir de marcha
@@ -229,12 +230,24 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
   let hits = 0;
   let shiftCut = 0;
   let lastGear = 0;
+  let atWall = false; // el kart cuyos eventos se están leyendo no tiene otro al lado: si golpea, es contra un muro
   let hearing: Voice | null = null; // voz del kart cuyos eventos se están leyendo
   const near: { i: number; d: number }[] = []; // karts por distancia (se reusa)
   const byDistance = (a: { d: number }, b: { d: number }): number => (a.d === b.d ? 0 : a.d - b.d);
 
+  // `impact` no dice contra qué fue el golpe: si no hay otro kart pegado, fue un muro.
+  function kartBeside(frames: readonly KartFrame[], i: number): boolean {
+    const f = frames[i];
+    for (let j = 0; j < frames.length; j++) {
+      const o = frames[j];
+      if (j !== i && Math.hypot(o.x - f.x, o.y - f.y, o.z - f.z) < KART_BESIDE) return true;
+    }
+    return false;
+  }
+
   // ---- eventos ----
   function hitSound(pool: Channels, kind: DriveEvent, v: number, scale: number, side: number): void {
+    if (atWall) scale *= c.wallHit;
     const vary = 1 + (((hits++ * 0.618) % 1) - 0.5) * 0.14; // dos golpes seguidos no suenan calcados
     if (kind === 'scrape') {
       play(pool, 'scrapeShot', c.scrape * (0.7 + 0.5 * clamp01(v / c.scrapeMax)) * scale, vary, 9000, side);
@@ -389,6 +402,7 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
       for (let i = 0; i < frames.length; i++) {
         hearing = null;
         for (const vo of voices) if (vo.kart === i) hearing = vo;
+        atWall = !kartBeside(frames, i);
         trackers[i].update(frames[i], dt, c, i === focus ? ownEvent : rivalEvent);
       }
       updateOwn(trackers[focus], f, dt, t);
