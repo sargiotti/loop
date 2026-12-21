@@ -25,6 +25,19 @@ const names = (e: [DriveEvent, number][]): DriveEvent[] => e.map(([k]) => k);
 // `impact` como en la sim: salta y decae.
 const bump = (t: number, t0: number, v: number): number => (t < t0 ? 0 : v * Math.exp(-35 * (t - t0)));
 
+describe('motor a velocidad sostenida', () => {
+  it('pasa a segundo plano a los pocos segundos y vuelve enseguida al derrapar', () => {
+    const tr = createKartTracker();
+    const go = (seconds: number, f: Partial<DriveInput>): void => {
+      for (let i = 0; i < seconds * 60; i++) tr.update({ ...still, speed: 28, vz: 0, ...f }, DT, c, () => {});
+    };
+    go(6, { accelLong: 0 });
+    expect(tr.cruise).toBeGreaterThan(0.9);
+    go(0.5, { drifting: true });
+    expect(tr.cruise).toBeLessThan(0.1);
+  });
+});
+
 describe('marchas', () => {
   it('el tono crece dentro de cada marcha y cae al subir', () => {
     let gear = 0;

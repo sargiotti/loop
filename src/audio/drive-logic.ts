@@ -51,12 +51,17 @@ const SPEED_SLACK = 3; // m/s de cambio que explican el giro y el motor, sin cho
 const LAND_QUIET = 0.2; // s en que `impact` es el del aterrizaje
 const LAND_WAIT = 0.07; // s como mucho entre que toca el piso y suena
 const BOOST_FADE = 12; // m/s²: lo que la sim frena por encima de la velocidad máxima al terminar un turbo
+const RPM_LAG = 0.6; // s: contra este promedio se mira si el giro del motor está quieto
+const RPM_STEADY = 0.05; // diferencia con el promedio hasta la que cuenta como quieto
+const CRUISE_OUT = 0.2; // s que tarda el motor en volver al frente al soltar o derrapar
+const CRUISE_DRIFT = 0.8; // s, si solo cambió la velocidad
 const MIN_AIR = 0.12; // s en el aire para que cuente
 
 export interface KartTracker {
   readonly gear: number; // 0..3
   readonly rpm: number; // ver gearRpm
   readonly load: number; // 0..1: cuánto empuja el motor (deducido: KartFrame no trae el acelerador)
+  readonly cruise: number; // 0..1: hace rato que el motor va parejo
   readonly contact: number; // 0..1: rozando algo
   update(f: DriveInput, dt: number, c: AudioConfig, emit: (kind: DriveEvent, value: number) => void): void;
   reset(): void; // el próximo frame solo toma nota, sin eventos
@@ -68,6 +73,8 @@ export function createKartTracker(): KartTracker {
   let gear = 0;
   let rpm = 0;
   let load = 0;
+  let rpmLag = 0;
+  let cruise = 0;
   let contact = 0;
   const prev = { x: 0, y: 0, z: 0, speed: 0, level: 0, boosting: false, nitro: false, spinning: false, impact: 0 };
   // Aire.
@@ -110,6 +117,10 @@ export function createKartTracker(): KartTracker {
     const push = (f.accelLong + drag * v + fade) / Math.max(0.1, kartConfig.accel);
     const want = f.respawning || f.spinning ? 0 : f.airborne ? 0.75 : f.boosting ? 1 : smoothstep(0.2, 0.75, push);
     load += (want - load) * (1 - Math.exp(-dt / (want > load ? 0.08 : 0.2)));
+    rpmLag += (rpm - rpmLag) * (1 - Math.exp(-dt / RPM_LAG));
+    const working = v < c.gear1 || want < 0.6 || f.drifting; // acá el motor cuenta algo: al frente
+    const steady = !working && Math.abs(rpm - rpmLag) < RPM_STEADY;
+    if (working || !f.boosting) cruise += ((steady ? 1 : 0) - cruise) * (1 - Math.exp(-dt / (working ? CRUISE_OUT : steady ? Math.max(0.05, c.cruiseTime) : CRUISE_DRIFT)));
   }
 
   function landing(f: DriveInput, dt: number, c: AudioConfig, live: boolean, emit: (kind: DriveEvent, value: number) => void): void {
@@ -174,6 +185,9 @@ export function createKartTracker(): KartTracker {
     },
     get load() {
       return load;
+    },
+    get cruise() {
+      return cruise;
     },
     get contact() {
       return contact;

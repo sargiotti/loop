@@ -260,6 +260,9 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
   // ---- capas continuas ----
   const engineRate = (tr: KartTracker, f: KartFrame): number =>
     ((c.idleHz + (c.topHz - c.idleHz) * tr.rpm) * (f.airborne ? c.airPitch : 1) * (f.boosting ? (f.nitro ? c.nitroPitch : c.boostPitch) : 1)) / ENGINE_BASE_HZ;
+  // Esfuerzo: las curvas y las subidas le bajan un poco el giro, las bajadas lo sueltan.
+  const strainOf = (f: KartFrame): number =>
+    f.airborne || f.respawning ? 0 : c.strain * (0.045 * Math.abs(f.steer) + Math.max(-0.05, Math.min(0.07, 0.4 * f.pitch)));
   // Chirrido 0..1: apertura del Derrape por velocidad.
   const squealOf = (f: KartFrame): number => {
     if (f.airborne || f.spinning || f.respawning) return 0;
@@ -273,20 +276,23 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
     if (tr.gear > lastGear) shiftCut = SHIFT_CUT;
     lastGear = tr.gear;
     shiftCut = Math.max(0, shiftCut - dt);
-    const load = tr.load * (shiftCut > 0 ? 0.35 : 1);
+    const soft = c.cruiseSoft * tr.cruise;
+    const strain = strainOf(f);
+    const load = tr.load * (shiftCut > 0 ? 0.35 : 1) * (1 - 0.55 * soft * (1 - Math.min(1, Math.max(0, strain) * 9)));
     const rev = Math.min(1.25, tr.rpm);
-    const wander = 1 + 0.006 * Math.sin(clock * 1.7) + 0.005 * Math.sin(clock * 4.3 + 1) + (v < 0.5 ? 0.012 * Math.sin(clock * 9) : 0);
+    const wander = 1 + 0.006 * Math.sin(clock * 1.7) + 0.005 * Math.sin(clock * 4.3 + 1) + (v < 0.5 ? 0.012 * Math.sin(clock * 9) : 0) +
+      tr.cruise * (0.011 * Math.sin(clock * 0.61) + 0.009 * Math.sin(clock * 0.97 + 2)) - strain;
     const rate = engineRate(tr, f) * wander;
     k.engOnRate.to(rate, t);
     k.engOffRate.to(rate, t);
     const low = 1 - Math.min(1, rev); // en ralentí el tono es tan grave que hay que subirlo para que se oiga
     k.engOn.to(Math.max(0.12 + 0.35 * low, load), t);
     k.engOff.to(1 - 0.45 * load, t);
-    k.engLow.to(480 + 700 * Math.max(rev, 0.9 * low) + load * (900 + 1900 * rev), t);
-    k.engine.to(c.engine * (c.offLoad + (1 - c.offLoad) * load) * (1 + 1.3 * low * low), t);
+    k.engLow.to((480 + 700 * Math.max(rev, 0.9 * low) + load * (900 + 1900 * rev)) * (1 - 0.45 * soft), t);
+    k.engine.to(c.engine * (c.offLoad + (1 - c.offLoad) * load) * (1 + 1.3 * low * low) * (1 - 0.65 * soft), t);
     // Piso.
     const ground = f.airborne || f.respawning ? 0 : 1;
-    k.road.to(ground * c.road * vn ** 1.5 * (f.offTrack ? 0.5 : 1), t);
+    k.road.to(ground * c.road * vn ** 1.5 * (f.offTrack ? 0.5 : 1) * (1 + 0.4 * soft), t); // el viento ocupa el lugar del motor
     k.roadLow.to(f.offTrack ? 260 : 350 + 1100 * vn, t);
     k.gravel.to(f.offTrack ? ground * c.gravel * Math.min(1, vn * 1.2) : 0, t);
     k.gravelRate.to(0.65 + 0.5 * vn, t);
@@ -358,9 +364,9 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
       const closing = -((f.vx - me.vx) * dx + (f.vz - me.vz) * dz) / r; // m/s, + = se acerca
       const dop = 1 + Math.max(-DOPPLER_MAX, Math.min(DOPPLER_MAX, (c.doppler * closing) / SOUND_SPEED));
       const tone = 1 + (((i * 0.382) % 1) - 0.5) * 0.14; // cada kart, su motor
-      vo.rate.to(engineRate(tr, f) * tone * dop, t);
+      vo.rate.to(engineRate(tr, f) * tone * dop * (1 - strainOf(f)), t);
       vo.low.to((700 + 2200 * tr.load) * (0.45 + 0.55 * clamp01(1.3 - r / 40)), t); // lejos se oye apagado
-      vo.engine.to(c.engine * (c.offLoad + (1 - c.offLoad) * tr.load), t);
+      vo.engine.to(c.engine * (c.offLoad + (1 - c.offLoad) * tr.load) * (1 - 0.4 * c.cruiseSoft * tr.cruise), t);
       vo.squeal.to(c.squeal * squealOf(f), t);
       vo.squealRate.to(tone * dop, t);
     }

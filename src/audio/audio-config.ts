@@ -1,7 +1,7 @@
 // Valores del audio de manejo (S-01). El panel de ajuste los edita en vivo; un volumen en 0 apaga ese sonido.
 export const audioConfig = {
   // Volumen de cada capa.
-  engine: 0.24,
+  engine: 0.21,
   road: 0.2,
   gravel: 0.24, // fuera de la Pista
   squeal: 0.16, // chirrido del Derrape
@@ -26,6 +26,10 @@ export const audioConfig = {
   airPitch: 1.08,
   boostPitch: 1.05,
   nitroPitch: 1.1,
+  // A velocidad sostenida el motor pasa a segundo plano: si no, es la misma nota toda la Carrera.
+  cruiseSoft: 0.8, // 0..1: cuánto se afloja
+  cruiseTime: 1, // s que tarda
+  strain: 1, // cuánto lo mueven las curvas y las pendientes
   // Golpes (m/s contra el obstáculo).
   hitMin: 1.5, // por debajo no es un choque
   scrapeMax: 6, // hasta acá suena a raspón
