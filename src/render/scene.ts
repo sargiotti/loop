@@ -100,7 +100,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   const camera = new THREE.PerspectiveCamera(
     60,
     window.innerWidth / window.innerHeight,
-    1, // near alto: con 0.1 la profundidad no alcanza a 400 m y el asfalto parpadea
+    0.3, // con 1, en los peraltes la esquina de la pantalla cortaba el asfalto; con 0.1 la profundidad no alcanza a 400 m
     5000,
   );
   let focusFrame: KartFrame | null = null;

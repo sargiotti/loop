@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { quality } from './quality';
 import { branchSampleAt, SHOULDER_W, WALL_MARGIN, WALL_T } from '../sim/track';
-import { cryptRoofY, GROUND_Y, getNaveTerrain } from './terrain';
+import { cryptRoofY, GROUND_Y, getNaveTerrain, terrainCell } from './terrain';
 import type { Branch, Track, TrackSample } from '../sim/track';
 import naveData from '../tracks/nave-quemada.json';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -189,6 +189,7 @@ function lodMaterial<T extends THREE.Material>(base: T, inB: number, outB: numbe
   const h = FADE / 2;
   // Rampas centradas en la frontera entre niveles (iguales a ambos lados: sin solape); el fin del dibujo se funde hacia adentro.
   const u = new THREE.Vector4(inB - h, inB + h, farEnd ? outB - FADE : outB - h, farEnd ? outB : outB + h);
+  m.userData.lodCut = [inB, farEnd ? outB - h : outB]; // la tinta corta ahí en vez de fundir (ink-pass)
   const prev = base.onBeforeCompile;
   m.onBeforeCompile = (shader, r) => {
     prev.call(m, shader, r);
@@ -518,7 +519,9 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   const taken: { x: number; z: number; r: number }[] = []; // huellas de piezas al costado (la ambientación no las pisa)
 
   const terrain = getNaveTerrain(track);
+  const cell = terrainCell(quality.level === 'low');
   const gy = (x: number, z: number): number => terrain.heightAt(x, z);
+  const seat = (x: number, z: number, r: number): number => terrain.seatAt(x, z, r, cell); // para apoyar piezas: en las laderas, el lado bajo del suelo dibujado
   const yawToward = (dx: number, dz: number): number => Math.atan2(dx, dz);
   const tunnel = DATA.tunnels[0];
   const iT0 = tunnel ? branchSampleAt(main, tunnel.from * sc) : -1;
@@ -554,8 +557,8 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       const [x, z] = pushOut(lm.x, lm.z, 6);
       if (blocked(grid, x, gy(x, z), z, 6, 4, 0, -1000)) continue;
       taken.push({ x, z, r: (lm.h ?? 45) * 0.22 });
-      if (lm.kind === 'tower') L.tower.add(x, gy(x, z), z, facing(lm.x, lm.z) + 0.5, lm.h ?? 50);
-      else L.chim.add(x, gy(x, z), z, lm.id.startsWith('coro') ? yawToward(-lm.x, -lm.z) : yawToward(0, 1), lm.h ?? 40);
+      if (lm.kind === 'tower') L.tower.add(x, seat(x, z, 4), z, facing(lm.x, lm.z) + 0.5, lm.h ?? 50);
+      else L.chim.add(x, seat(x, z, 4), z, lm.id.startsWith('coro') ? yawToward(-lm.x, -lm.z) : yawToward(0, 1), lm.h ?? 40);
     }
     else if (lm.kind === 'column' || lm.kind === 'candles') {
       const idx = nearestMain(lm.x, lm.z).i;
@@ -646,13 +649,13 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       const lat = EDGE(sm) + 3.2 + thick / 2 + (high ? 10 : 0);
       const [x, z] = lateralPt(sm, side * lat);
       if (blocked(grid, x, gy(x, z), z, 7.5, size, 0, sm.s)) continue;
-      L.wall.add(x, gy(x, z), z, yawToward(sm.x - x, sm.z - z) + (rand() - 0.5) * 0.05, size);
+      L.wall.add(x, seat(x, z, size * 0.4), z, yawToward(sm.x - x, sm.z - z) + (rand() - 0.5) * 0.05, size);
       // Columna delante del muro, sobre el borde de la nave.
       if (!high && Math.floor(s / WALL_STEP) % 3 === 0) {
         const csz = jit(9);
         const [cx, cz] = lateralPt(sm, side * (EDGE(sm) + 1.6));
         if (!blocked(grid, cx, gy(cx, cz), cz, 2.2, csz, 0, sm.s)) {
-          L.column.add(cx, gy(cx, cz), cz, yawToward(sm.x - cx, sm.z - cz), csz);
+          L.column.add(cx, seat(cx, cz, 1.6), cz, yawToward(sm.x - cx, sm.z - cz), csz);
           taken.push({ x: cx, z: cz, r: 2.2 });
         }
       }
@@ -671,7 +674,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     const wall = rand() < 0.65;
     const size = wall ? 24 + rand() * 14 : 20 + rand() * 10;
     if (blocked(grid, x, gy(x, z), z, size * 0.5, size, 0, sm.s)) continue;
-    (wall ? L.farWall : L.farColumn).add(x, gy(x, z), z, yawToward(sm.x - x, sm.z - z) + (rand() - 0.5) * 0.6, size);
+    (wall ? L.farWall : L.farColumn).add(x, seat(x, z, size * 0.3), z, yawToward(sm.x - x, sm.z - z) + (rand() - 0.5) * 0.6, size);
   }
 
   // Puentes de hierro bajo los tramos elevados -----------------------------------------------------------
@@ -819,7 +822,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       for (const side of [1, -1]) {
         const lat = sm.w / 2 + SHOULDER + 8 - 0.6;
         const [x, z] = lateralPt(sm, side * lat);
-        L.ossuary.add(x, floorY(x, z), z, yawToward(sm.x - x, sm.z - z), 6.6);
+        L.ossuary.add(x, Math.max(FLOOR_Y, seat(x, z, 2.4)), z, yawToward(sm.x - x, sm.z - z), 6.6);
       }
     }
   }
@@ -853,7 +856,10 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
         if (side === inner || rand() < 0.25) continue;
         const [x, z] = lateralPt(sm, side * (sm.w / 2 + SHOULDER + SAFE + 0.6 + rand() * 1.2));
         if (blocked(grid, x, gy(x, z), z, 1, 1.5, 0, sm.s)) continue;
-        L.candles.add(x, gy(x, z), z, rand() * 6.28, jit(1.2));
+        const yaw = rand() * 6.28;
+        const size = jit(1.2);
+        if (inTunnel(i)) continue; // sobre el techo de la cripta no se ven desde la Pista, pero su halo colgaba adentro
+        L.candles.add(x, seat(x, z, 0.8), z, yaw, size);
         taken.push({ x, z, r: 1.2 });
         halos.push(x, gy(x, z) + 0.9, z);
       }
@@ -864,7 +870,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     if (lm.kind !== 'candles') continue;
     const [x, z] = pushOut(lm.x, lm.z, 0);
     if (inTunnel(nearestMain(x, z).i, 6) || blocked(grid, x, gy(x, z), z, 1, 1.5, 0, -1000)) continue;
-    L.candles.add(x, gy(x, z), z, rand() * 6.28, jit(1.3));
+    L.candles.add(x, seat(x, z, 0.8), z, rand() * 6.28, jit(1.3));
     halos.push(x, gy(x, z) + 0.9, z);
     taken.push({ x, z, r: 1.2 });
   }
@@ -882,6 +888,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   const surfaceAt = (sm: TrackSample, lat: number): number => sm.y - lat * Math.tan(sm.bank);
   const otherRoad = (x: number, z: number, sm: TrackSample): boolean => blocked(grid, x, GROUND_Y, z, 1, 400, 0, sm.s);
   const DSTEP = 6;
+  const piles: { x: number; z: number; size: number }[] = [];
   for (let s = 10; s < main.length - 6; s += DSTEP) {
     const i = branchSampleAt(main, s);
     const sm = main.samples[i];
@@ -893,10 +900,10 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     // Brasero en el lado de afuera de la curva (cada ~30 m).
     if (inner !== 0 && k % 5 === 0 && (low || high)) {
       const side = -inner;
-      const lat = low ? EDGE(sm) + 1.2 : sm.w / 2 + SHOULDER_W + WALL_T + 1.1; // elevado: sobre un poste pegado al muro
+      const lat = low ? EDGE(sm) + 1.2 : sm.w / 2 + SHOULDER_W + WALL_T + 0.65; // elevado: el zócalo es una ménsula metida en el canto de la losa
       const [x, z] = lateralPt(sm, side * lat);
-      const y = low ? gy(x, z) : surfaceAt(sm, side * (sm.w / 2 + SHOULDER_W)) - 1.2;
-      if ((low ? !blocked(grid, x, y, z, 1.4, 4, 0, sm.s) : !otherRoad(x, z, sm)) && free(x, z, 1.4)) {
+      const y = low ? seat(x, z, 0.8) : surfaceAt(sm, side * lat) - 0.9;
+      if ((low ? !blocked(grid, x, gy(x, z), z, 1.4, 4, 0, sm.s) : !otherRoad(x, z, sm)) && free(x, z, 1.4)) {
         place(dress.brazier, x, y, z, rd() * 6.28);
         fireTops.push({ x, y: y + 3.6, z });
         taken.push({ x, z, r: 1.4 });
@@ -907,8 +914,8 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       const side = inner !== 0 ? -inner : k % 12 === 3 ? 1 : -1;
       const lat = high ? sm.w / 2 + SHOULDER_W + WALL_T / 2 : EDGE(sm) + 0.8;
       const [x, z] = lateralPt(sm, side * lat);
-      const y = high ? surfaceAt(sm, side * lat) + 0.7 : gy(x, z);
-      if ((high ? !otherRoad(x, z, sm) : !blocked(grid, x, y, z, 2.6, 8, 0, sm.s)) && free(x, z, 2.6)) {
+      const y = high ? surfaceAt(sm, side * lat) + 0.7 : seat(x, z, 0.3);
+      if ((high ? !otherRoad(x, z, sm) : !blocked(grid, x, gy(x, z), z, 2.6, 8, 0, sm.s)) && free(x, z, 2.6)) {
         place(dress.banner, x, y, z, Math.atan2(side * sm.tx, side * sm.tz) + Math.PI / 2, high ? 0.85 : 1); // +X del modelo hacia afuera
         taken.push({ x, z, r: 2.6 });
       }
@@ -920,7 +927,13 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       const [x, z] = lateralPt(sm, side * (EDGE(sm) + 0.8 + rd() * 2.6));
       const y = gy(x, z);
       if (!blocked(grid, x, y, z, 1.8, 2, 0, sm.s) && free(x, z, 1.6)) {
-        place(dress.rubble, x, y - 0.1, z, rd() * 6.28, 0.7 + rd() * 0.7);
+        const yaw = rd() * 6.28;
+        const size = 0.7 + rd() * 0.7;
+        // Dos pilas que se tocan se veían como piedras cruzadas; en las laderas, media pila quedaba en el aire.
+        if (piles.every((p) => Math.hypot(p.x - x, p.z - z) > 1.9 * (p.size + size))) {
+          piles.push({ x, z, size });
+          place(dress.rubble, x, seat(x, z, 1.7 * size) - 0.2 * size, z, yaw, size);
+        }
         taken.push({ x, z, r: 1.6 });
       }
     }
@@ -930,7 +943,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       const [x, z] = lateralPt(sm, side * (EDGE(sm) + 1.4));
       const y = gy(x, z);
       if (!blocked(grid, x, y, z, 1.8, 4, 0, sm.s) && free(x, z, 1.8)) {
-        place(dress.glass, x, y, z, yawToward(sm.x - x, sm.z - z) + (rd() - 0.5) * 0.5, 0.9 + rd() * 0.3);
+        place(dress.glass, x, seat(x, z, 1.2), z, yawToward(sm.x - x, sm.z - z) + (rd() - 0.5) * 0.5, 0.9 + rd() * 0.3);
         taken.push({ x, z, r: 1.8 });
       }
     }
@@ -1082,7 +1095,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     lavaMesh = new THREE.Mesh(lg, new THREE.MeshBasicMaterial({ map: lava, color: 0xffd0a0, side: THREE.DoubleSide }));
     group.add(lavaMesh);
   }
-  const { ground, under } = terrain.mesh(quality.level === 'low' ? 6 : 4, stone);
+  const { ground, under } = terrain.mesh(cell, stone);
   stone.repeat.set(1 / 14, 1 / 14);
   group.add(ground, under);
 
@@ -1134,7 +1147,21 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   if (halos.length) {
     const hg = new THREE.BufferGeometry();
     hg.setAttribute('position', new THREE.Float32BufferAttribute(halos, 3));
-    const halo = new THREE.Points(hg, new THREE.PointsMaterial({ map: radialTex('rgba(255,210,120,0.9)', 'rgba(255,140,40,0)'), size: 5, color: 0x8a5a2a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const haloMat = new THREE.PointsMaterial({ map: radialTex('rgba(255,210,120,0.9)', 'rgba(255,140,40,0)'), size: 5, color: 0x8a5a2a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    // El halo es un plano: el muro o la calzada que lo cruzaban lo cortaban con un borde recto. Se dibuja hasta su radio más
+    // cerca de la cámara (en el mismo lugar de la pantalla) y se apaga de cerca, donde el corte llegaba a verse igual.
+    haloMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = 'varying float vNear;\n' + shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+float haloD = length(mvPosition.xyz);
+gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - min(0.5, 2.5 / haloD)), 1.0);
+vNear = smoothstep(4.0, 14.0, haloD);`,
+      );
+      shader.fragmentShader = 'varying float vNear;\n' + shader.fragmentShader.replace('#include <map_particle_fragment>', '#include <map_particle_fragment>\ndiffuseColor.a *= vNear;');
+    };
+    haloMat.customProgramCacheKey = () => 'halo';
+    const halo = new THREE.Points(hg, haloMat);
     halo.frustumCulled = false;
     group.add(halo);
   }
@@ -1194,6 +1221,24 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       sun.position.set(fx + sunDir.x * 110, fy + sunDir.y * 110, fz + sunDir.z * 110);
       sun.target.updateMatrixWorld();
       sky.update(dt, fx, fz);
+      // Dentro de la cripta, el cielo que se ve por la boca de salida se pierde en la niebla como todo lo demás: sin esto
+      // quedaba una franja clara flotando al fondo, a más de 100 m.
+      let veil = 0;
+      if (dark > 0 && iT1 > iT0) {
+        let near = iT0;
+        let bd = Infinity;
+        for (let i = iT0; i <= iT1; i++) {
+          const d = (main.samples[i].x - fx) ** 2 + (main.samples[i].z - fz) ** 2;
+          if (d < bd) {
+            bd = d;
+            near = i;
+          }
+        }
+        const inside = main.samples[near].s - main.samples[iT0].s; // la cámara entra 5 m después que el kart
+        const left = main.samples[iT1].s - main.samples[near].s;
+        veil = THREE.MathUtils.smoothstep(inside, 6, 14) * THREE.MathUtils.smoothstep(left * 1.4, fog.near, fog.far);
+      }
+      sky.veil(fog.color, veil);
       for (const c of chunks) {
         const d = Math.hypot(c.cx - fx, c.cz - fz);
         for (const g of c.groups) g.obj.visible = d + c.r > g.lo && d - c.r < g.hi;

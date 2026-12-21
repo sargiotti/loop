@@ -29,6 +29,7 @@ export interface TerrainOpts {
 export interface Terrain {
   heightAt(x: number, z: number): number; // superficie de arriba (sobre la cripta, su techo a GROUND_Y)
   groundAt(x: number, z: number): number; // suelo que se pisa (en la cripta, su piso o la trinchera)
+  seatAt(x: number, z: number, r: number, cell: number): number; // altura donde se apoya una pieza de radio r: el punto más bajo del suelo dibujado con `mesh(cell)`
   mesh(cell: number, texture: THREE.Texture): { ground: THREE.Mesh; under: THREE.Mesh };
 }
 
@@ -44,6 +45,9 @@ export function cryptRoofY(sm: TrackSample, lat: number): number {
 interface Entry {
   x: number; y: number; z: number; tx: number; tz: number; tan: number; dc: number; pit: boolean; tunnel: boolean;
 }
+
+export const terrainCell = (low: boolean): number => (low ? 6 : 4); // m de la grilla que se dibuja
+const SEAT_SINK = 1.2; // m que se puede hundir una pieza para apoyar en el lado bajo
 
 export function createTerrain(track: Track, opts: TerrainOpts = {}): Terrain {
   const cells = new Map<string, Entry[]>();
@@ -99,7 +103,63 @@ export function createTerrain(track: Track, opts: TerrainOpts = {}): Terrain {
     return h;
   };
 
+  // Suelo dibujado: los triángulos de la grilla (`mesh`), que entre nodos se apartan de `heightAt` hasta ~1 m en las laderas.
+  const nodes = new Map<string, number>();
+  const node = (i: number, j: number, cell: number): number => {
+    const key = `${i},${j},${cell}`;
+    let h = nodes.get(key);
+    if (h === undefined) {
+      h = heightAt(i * cell, j * cell, true);
+      nodes.set(key, h);
+    }
+    return h;
+  };
+  const drawnAt = (x: number, z: number, cell: number): number => {
+    const i = Math.floor(x / cell);
+    const j = Math.floor(z / cell);
+    const u = x / cell - i;
+    const v = z / cell - j;
+    const h00 = node(i, j, cell);
+    const h11 = node(i + 1, j + 1, cell);
+    if (v > u) {
+      const h01 = node(i, j + 1, cell);
+      return h00 + (h11 - h01) * u + (h01 - h00) * v;
+    }
+    const h10 = node(i + 1, j, cell);
+    return h00 + (h10 - h00) * u + (h11 - h10) * v;
+  };
+  // Con la grilla gruesa (6 m, calidad baja) el triángulo entre dos nodos asomaba en la banquina de los peraltes hundidos:
+  // donde el suelo dibujado queda sobre la calzada o la banquina, sus nodos bajan lo que sobra.
+  const settled = new Set<number>();
+  const settle = (cell: number): void => {
+    if (settled.has(cell)) return;
+    settled.add(cell);
+    for (const br of track.branches) {
+      for (const sm of br.samples) {
+        const o = sm.w / 2 + SHOULDER_W;
+        for (let k = -8; k <= 8; k++) {
+          const lat = (k / 8) * o;
+          const x = sm.x + sm.tz * lat;
+          const z = sm.z - sm.tx * lat;
+          const over = drawnAt(x, z, cell) - (sm.y - lat * Math.tan(sm.bank) - 0.05);
+          if (over <= 0) continue;
+          const i = Math.floor(x / cell);
+          const j = Math.floor(z / cell);
+          for (const [a, b] of [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]]) nodes.set(`${a},${b},${cell}`, node(a, b, cell) - over);
+        }
+      }
+    }
+  };
+  const seatAt = (x: number, z: number, r: number, cell: number): number => {
+    settle(cell);
+    const c = drawnAt(x, z, cell);
+    let low = c;
+    for (let k = 0; k < 8; k++) low = Math.min(low, drawnAt(x + Math.sin((k * Math.PI) / 4) * r, z + Math.cos((k * Math.PI) / 4) * r, cell));
+    return Math.max(low, c - SEAT_SINK);
+  };
+
   const mesh = (cell: number, texture: THREE.Texture): { ground: THREE.Mesh; under: THREE.Mesh } => {
+    settle(cell);
     const margin = 36;
     const x0 = Math.floor((minX - margin) / cell) * cell;
     const z0 = Math.floor((minZ - margin) / cell) * cell;
@@ -125,7 +185,7 @@ export function createTerrain(track: Track, opts: TerrainOpts = {}): Terrain {
     flat(x1, z0, big, z1);
     // Grilla de alturas.
     const heights = new Float32Array((nx + 1) * (nz + 1));
-    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) heights[j * (nx + 1) + i] = heightAt(x0 + i * cell, z0 + j * cell, true);
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) heights[j * (nx + 1) + i] = node(x0 / cell + i, z0 / cell + j, cell);
     const H = (i: number, j: number): number => heights[j * (nx + 1) + i];
     for (let j = 0; j < nz; j++) {
       for (let i = 0; i < nx; i++) {
@@ -151,7 +211,7 @@ export function createTerrain(track: Track, opts: TerrainOpts = {}): Terrain {
     under.name = 'terrain-under';
     return { ground, under };
   };
-  return { heightAt, groundAt: (x, z) => heightAt(x, z, true), mesh };
+  return { heightAt, groundAt: (x, z) => heightAt(x, z, true), seatAt, mesh };
 }
 
 // Techo de la cripta (losa con la forma de cryptRoofY) y la fachada de cada portal: de la losa hasta el terreno a los

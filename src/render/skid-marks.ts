@@ -45,7 +45,7 @@ void main() {
 }`;
 
 export function createSkidMarks(scene: THREE.Scene) {
-  const capacity = quality.level === 'low' ? 2048 : 6144;
+  const capacity = quality.level === 'low' ? 3072 : 8192; // 8 karts derrapando, con los tramos de curva divididos en dos, durante toda la vida de la marca
   const buffer = createMarkBuffer(capacity);
   const index = new Uint16Array(capacity * 6);
   for (let i = 0; i < capacity; i++) index.set([i * 4, i * 4 + 1, i * 4 + 3, i * 4, i * 4 + 3, i * 4 + 2], i * 6);

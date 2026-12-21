@@ -25,7 +25,9 @@ const FRAG = /* glsl */ `
 uniform sampler2D tColor;
 uniform sampler2D tNormal;
 uniform sampler2D tDepth;
-uniform vec2 texel; // grosor / resolución
+uniform vec2 inkSize; // px del pase de normales y profundidad
+uniform vec2 span; // grosor en texeles enteros: hacia la izquierda / abajo y hacia la derecha / arriba
+uniform vec2 fogRange; // niebla de la escena (cerca, lejos)
 uniform float cameraNear;
 uniform float cameraFar;
 uniform vec3 inkColor;
@@ -34,6 +36,19 @@ uniform float depthThreshold;
 uniform float normalThreshold;
 uniform float fadeDistance;
 varying vec2 vUv;
+
+const float GRAZE = 1.0; // cuánto puede crecer la pendiente de 1/z entre dos lados sin ser un borde
+const float FOG_LOW = 1.4; // la niebla de altura pesa más cerca del suelo
+
+// Quiebre de 1/z entre dos lados a span.x y span.y texeles: 0 en un plano, aunque los lados no midan lo mismo. En ángulo
+// rasante la pendiente es enorme y cualquier faceta del asfalto la cambia un poco: solo cuenta lo que pasa de esa pendiente.
+float bend(float wa, float wc, float wb) {
+  float sa = (wc - wa) / span.x;
+  float sb = (wb - wc) / span.y;
+  float graze = sa * sb > 0.0 ? min(abs(sa), abs(sb)) : 0.0;
+  float k = 2.0 * span.x * span.y / (span.x + span.y);
+  return max(0.0, abs(sb - sa) - GRAZE * graze) * k;
+}
 
 float viewZ(vec2 uv) {
   float d = texture2D(tDepth, uv).x;
@@ -44,12 +59,14 @@ float viewZ(vec2 uv) {
 void main() {
   vec4 col = texture2D(tColor, vUv);
 
-  vec2 uvL = vUv - vec2(texel.x, 0.0);
-  vec2 uvR = vUv + vec2(texel.x, 0.0);
-  vec2 uvU = vUv + vec2(0.0, texel.y);
-  vec2 uvD = vUv - vec2(0.0, texel.y);
+  // Siempre en el centro de un texel: con medio texel, el redondeo de la GPU elegía uno u otro y tramaba el asfalto lejano.
+  vec2 uvC = (floor(vUv * inkSize) + 0.5) / inkSize;
+  vec2 uvL = uvC - vec2(span.x / inkSize.x, 0.0);
+  vec2 uvR = uvC + vec2(span.y / inkSize.x, 0.0);
+  vec2 uvU = uvC + vec2(0.0, span.y / inkSize.y);
+  vec2 uvD = uvC - vec2(0.0, span.x / inkSize.y);
 
-  float zc = viewZ(vUv);
+  float zc = viewZ(uvC);
   float zl = viewZ(uvL);
   float zr = viewZ(uvR);
   float zu = viewZ(uvU);
@@ -57,12 +74,12 @@ void main() {
 
   // 1/z es lineal en pantalla para planos: la segunda derivada solo reacciona a cantos y siluetas.
   float wc = 1.0 / zc;
-  float eh = abs(1.0 / zl + 1.0 / zr - 2.0 * wc);
-  float ev = abs(1.0 / zu + 1.0 / zd - 2.0 * wc);
+  float eh = bend(1.0 / zl, wc, 1.0 / zr);
+  float ev = bend(1.0 / zd, wc, 1.0 / zu);
   float depthEdge = max(eh, ev) / wc;
   float dEdge = smoothstep(depthThreshold, depthThreshold * 2.0, depthEdge);
 
-  vec3 nc = texture2D(tNormal, vUv).xyz * 2.0 - 1.0;
+  vec3 nc = texture2D(tNormal, uvC).xyz * 2.0 - 1.0;
   vec3 nl = texture2D(tNormal, uvL).xyz * 2.0 - 1.0;
   vec3 nr = texture2D(tNormal, uvR).xyz * 2.0 - 1.0;
   vec3 nu = texture2D(tNormal, uvU).xyz * 2.0 - 1.0;
@@ -74,6 +91,7 @@ void main() {
 
   float edge = max(dEdge, nEdge);
   edge *= 1.0 - smoothstep(fadeDistance * 0.5, fadeDistance, zc);
+  edge *= 1.0 - smoothstep(fogRange.x, fogRange.y, zc * FOG_LOW); // lo que la niebla tapa no conserva su contorno
 
   col.rgb = mix(col.rgb, inkColor, clamp(edge * intensity, 0.0, 1.0));
   gl_FragColor = col;
@@ -108,7 +126,30 @@ export function createInkPass(
   // normales dibuja exactamente las mismas caras que el de color (las mallas abiertas de doble cara de la ambientación
   // escriben normal y profundidad también de espaldas, y las de una cara no aparecen donde el color no las muestra).
   const normalMaterials = [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide].map((side) => new THREE.MeshNormalMaterial({ side }));
-  const toNormal = (m: THREE.Material): THREE.Material => normalMaterials[m.side];
+  // Las piezas con niveles de detalle (`userData.lodCut`, ver scenery) solo existen entre dos distancias: el color las funde
+  // con un tramado y acá se cortan en la mitad del fundido. Sin esto, los niveles que no se ven dejaban su contorno.
+  const lodMaterials = new Map<string, THREE.Material>();
+  const lodNormal = (side: THREE.Side, cut: [number, number]): THREE.Material => {
+    const key = `${side}:${cut[0]}:${cut[1]}`;
+    let m = lodMaterials.get(key);
+    if (!m) {
+      m = new THREE.MeshNormalMaterial({ side });
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.uCut = { value: new THREE.Vector2(cut[0], cut[1]) };
+        shader.vertexShader = 'varying float vCutD;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvCutD = length(mvPosition.xyz);');
+        shader.fragmentShader =
+          'uniform vec2 uCut;\nvarying float vCutD;\n' +
+          shader.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vCutD < uCut.x || vCutD > uCut.y) discard;');
+      };
+      m.customProgramCacheKey = () => 'normal-lod-cut';
+      lodMaterials.set(key, m);
+    }
+    return m;
+  };
+  const toNormal = (m: THREE.Material): THREE.Material => {
+    const cut = m.userData.lodCut as [number, number] | undefined;
+    return cut ? lodNormal(m.side, cut) : normalMaterials[m.side];
+  };
   const quadMaterial = new THREE.ShaderMaterial({
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -118,7 +159,9 @@ export function createInkPass(
       tColor: { value: colorTarget.texture },
       tNormal: { value: normalTarget.texture },
       tDepth: { value: depthTexture },
-      texel: { value: new THREE.Vector2() },
+      inkSize: { value: new THREE.Vector2() },
+      span: { value: new THREE.Vector2() },
+      fogRange: { value: new THREE.Vector2() },
       cameraNear: { value: camera.near },
       cameraFar: { value: camera.far },
       inkColor: { value: new THREE.Color(INK_COLOR) },
@@ -204,8 +247,12 @@ export function createInkPass(
 
       // 3) Pantalla completa: bordes + tonemapping + sRGB.
       const u = quadMaterial.uniforms;
-      const px = inkConfig.thickness * renderer.getPixelRatio();
-      (u.texel.value as THREE.Vector2).set(px / size.x, px / size.y);
+      // Ancho total de la línea en texeles enteros del pase de normales (impar: un lado mide uno más).
+      const total = Math.max(2, Math.floor(2 * inkConfig.thickness * renderer.getPixelRatio() * (normalTarget.width / size.x) + 1e-3));
+      (u.span.value as THREE.Vector2).set(Math.floor(total / 2), Math.ceil(total / 2));
+      (u.inkSize.value as THREE.Vector2).set(normalTarget.width, normalTarget.height);
+      const fog = scene.fog as THREE.Fog | null;
+      (u.fogRange.value as THREE.Vector2).set(fog?.near ?? 1e8, fog?.far ?? 2e8);
       u.cameraNear.value = camera.near;
       u.cameraFar.value = camera.far;
       u.intensity.value = inkConfig.intensity;

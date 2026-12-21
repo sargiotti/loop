@@ -1,4 +1,5 @@
 import { toMainS } from '../sim/track';
+import { buildRoadIndex, edgeCover } from './road-overlap';
 import type { Branch, Track } from '../sim/track';
 
 // Altura visual del asfalto sobre la superficie de la simulación: único lugar que la define.
@@ -12,7 +13,8 @@ const GREY_CURB_W = 1;
 const ROUTE_RAISE = 0.04;
 export const STRIPE_RAISE = 0.02; // bordes a rayas, sobre el asfalto de su rama
 export const STRIPE_W = 0.5; // m de ancho del borde a rayas
-export const MARK_RAISE = 0.05; // pads de turbo y línea de largada, sobre la superficie de la simulación
+export const SEAM_W = 1.5; // m en los que la losa de una ruta B baja a la principal: sin escalón no hay línea de tinta que la cruce
+export const MARK_RAISE = 0.05; // pads de turbo y línea de largada, sobre la losa de su rama
 export const START_CELL = 1.5; // m de lado (a lo largo) de los cuadros de la largada: dos filas desde s = 0
 
 export const branchRaise = (branch: number): number => (branch > 0 ? ROUTE_RAISE : 0);
@@ -43,6 +45,9 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
   const lo = new Float32Array(nMain).fill(1);
   const hi = new Float32Array(nMain).fill(-1);
   const joins = track.branches.map((br) => new Uint8Array(br.samples.length));
+  // Dónde hay borde a rayas: la misma regla que la malla.
+  const index = buildRoadIndex(track);
+  const edges = grey ? [] : track.branches.map((br, bi) => edgeCover(index, br, bi));
   for (let bi = 1; bi < track.branches.length; bi++) {
     const br = track.branches[bi];
     const n = br.samples.length;
@@ -74,21 +79,25 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
     }
   }
 
-  function liftAt(br: Branch, bi: number, i: number, along: number, lat: number, w: number, x: number, z: number): number {
+  // `i`: muestra más cercana; `ip` e `iq`: puntas del tramo de malla que contiene el punto.
+  function liftAt(br: Branch, bi: number, i: number, ip: number, iq: number, along: number, lat: number, w: number, x: number, z: number): number {
     const side = Math.abs(lat);
     if (grey) return side <= w / 2 ? GREY_ASPHALT : side <= w / 2 + GREY_CURB_W ? GREY_CURB : 0;
     const join = bi > 0 ? joins[bi][i] === 1 : lo[i] <= hi[i];
     let raise = branchRaise(bi);
     if (join) {
-      if (bi === 0) raise = lat >= lo[i] && lat <= hi[i] ? ROUTE_RAISE : 0;
-      else if (side > w / 2 || Math.abs(along) > 1) raise = 0; // al lado de la ruta, o pasada su punta: la principal
-    } else if (side <= w / 2 && side >= w / 2 - STRIPE_W) raise += STRIPE_RAISE;
+      // Al lado de la ruta, o pasada su punta, está la principal: la losa baja a ella en SEAM_W metros.
+      const off = bi === 0 ? Math.max(0, lo[i] - lat, lat - hi[i]) : Math.max(0, side - w / 2, Math.abs(along) - 1);
+      raise = ROUTE_RAISE * Math.max(0, 1 - off / SEAM_W);
+    }
+    const edge = edges[bi][lat > 0 ? 0 : 1];
+    if (side <= w / 2 && side >= w / 2 - STRIPE_W && edge[ip] < 2 && edge[iq] < 2) raise = Math.max(raise, branchRaise(bi) + STRIPE_RAISE);
     for (let p = 0; p < track.pads.length; p++) {
       const pad = track.pads[p];
       if (pad.branch !== bi) continue;
       const dx = x - pad.x;
       const dz = z - pad.z;
-      if (Math.abs(dx * pad.tx + dz * pad.tz) <= pad.len / 2 && Math.abs(dx * pad.tz - dz * pad.tx) <= pad.w / 2) return Math.max(raise, MARK_RAISE);
+      if (Math.abs(dx * pad.tx + dz * pad.tz) <= pad.len / 2 && Math.abs(dx * pad.tz - dz * pad.tx) <= pad.w / 2) return Math.max(raise, branchRaise(bi) + MARK_RAISE);
     }
     if (bi === 0 && side <= w / 2) {
       const s = br.samples[i].s + along;
@@ -142,7 +151,7 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
         const ql = q.y - (q.w / 2) * tq;
         y = u > v ? pr + u * (qr - pr) + v * (ql - qr) : pr + v * (pl - pr) + u * (ql - pl);
       }
-      out.lift = liftAt(br, bi, i, along, lat, w, x, z);
+      out.lift = liftAt(br, bi, i, ip, iq, along, lat, w, x, z);
       out.y = y + out.lift;
       out.gx = slope * sm.tx - tb * sm.tz;
       out.gz = slope * sm.tz + tb * sm.tx;

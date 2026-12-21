@@ -73,13 +73,16 @@ void main() {
   float n = fbm(vec2(uv.x * 0.6, uv.y * 1.5));
   float th = mix(0.6, 0.45, smoothstep(0.05, 0.5, h));
   float mask = smoothstep(0.015, 0.1, h);
-  float dens = (n - th) * mask;
-  float cloud = smoothstep(0.0, 0.012, dens);
+  // El borde sale del ruido solo y la máscara apaga la nube: multiplicar antes dejaba densidad ~0 (borde entintado)
+  // en toda la franja del horizonte y se veía una banda negra detrás de la ciudad.
+  float edge = n - th;
+  float dens = edge * mask;
+  float cloud = smoothstep(0.0, 0.012, edge) * mask;
   // Sombreado en 3 escalones: más claro hacia el sol y la fundición, más oscuro arriba.
   float lit = clamp(pow(sd, 2.0) * 1.6 + lobe * 0.9 + (1.0 - h) * 0.2 - smoothstep(0.0, 0.5, dens) * 0.5, 0.0, 1.0);
   lit = floor(lit * 3.0) / 3.0;
   vec3 smoke = mix(vec3(0.12, 0.11, 0.105), vec3(0.5, 0.3, 0.17), lit);
-  float inkBand = smoothstep(-0.004, 0.0, dens) * (1.0 - smoothstep(0.002, 0.007, dens));
+  float inkBand = smoothstep(-0.004, 0.0, edge) * (1.0 - smoothstep(0.002, 0.007, edge)) * mask;
   col = mix(col, vec3(1.0, 0.3, 0.14) * 0.55, disc * (1.0 - cloud) * 0.9);
   col = mix(col, smoke, cloud * 0.92);
   col = mix(col, vec3(0.102, 0.09, 0.08), inkBand * 0.9 * step(0.0, h));
@@ -220,6 +223,7 @@ function smokeColumns(seed: number, radius: number, count: number, color: THREE.
 export interface Sky {
   group: THREE.Group;
   update(dt: number, x: number, z: number): void;
+  veil(color: THREE.Color, amount: number): void; // 0..1: cuánto tapa la niebla al cielo entero
   dispose(): void;
 }
 
@@ -267,9 +271,22 @@ export function createSky(opts: { sunDir: THREE.Vector3; glowDir: THREE.Vector3;
   // Los anillos más lejanos se dibujan primero, así los cercanos los tapan.
   rings.forEach((m, i) => (m.renderOrder = -9 - (i + 1) * 0.01));
 
+  // Velo de niebla sobre todo el cielo (solo dentro de la cripta; apagado no se dibuja).
+  const veilMat = new THREE.MeshBasicMaterial({ side: THREE.BackSide, transparent: true, opacity: 0, depthWrite: false, fog: false });
+  const veil = new THREE.Mesh(new THREE.SphereGeometry(900, 16, 8), veilMat);
+  veil.renderOrder = -8;
+  veil.frustumCulled = false;
+  veil.visible = false;
+  group.add(veil);
+
   let clock = 0;
   return {
     group,
+    veil(color: THREE.Color, amount: number): void {
+      veil.visible = amount > 0.001;
+      veilMat.color.copy(color);
+      veilMat.opacity = amount;
+    },
     update(dt: number, x: number, z: number): void {
       clock += dt;
       mat.uniforms.uTime.value = clock;
