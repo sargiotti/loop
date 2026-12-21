@@ -56,6 +56,8 @@ export interface DriveMix {
   reset(): void; // Carrera nueva, otra Pista o vuelta del silencio: sin eventos falsos
   setVolume(v: number): void; // 0..1
   setGate(open: boolean): void; // deja pasar o calla todo, con rampa corta
+  readonly sfx: AudioNode; // mezcla de efectos: acá entran los avisos y de acá toma el eco (S-02)
+  readonly input: AudioNode; // entrada del limitador: la música
 }
 
 export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume = 1): DriveMix {
@@ -386,6 +388,8 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
   }
 
   return {
+    sfx: bus,
+    input: limiter,
     update(frames, focus, dt): void {
       const f = frames[focus];
       if (!f) return;

@@ -14,6 +14,16 @@ export const audioConfig = {
   land: 0.75, // aterrizaje
   spin: 0.3, // Trompo
   rivals: 0.75, // los otros karts, respecto de lo mismo en el propio
+  // Carrera (S-02).
+  music: 0.36, // la música entera
+  duck: 0.45, // 0..1: cuánto baja al sonar un aviso
+  bpm: 156,
+  lastLapBpm: 166,
+  cues: 0.55, // semáforo, Ítems, vueltas
+  cuesRival: 0.6, // los de otros karts, respecto de los propios
+  ambience: 0.04,
+  farBell: 0.5, // campana lejana, respecto del ambiente
+  echo: 0.5, // eco de la cripta
   // Motor.
   idleHz: 48, // explosiones por segundo en ralentí
   topHz: 172, // y a tope de cada marcha

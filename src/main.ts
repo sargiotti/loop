@@ -166,11 +166,13 @@ function createEngine(firstTrack: string) {
       }
       lastPhase = view.race.phase;
       if (lastPhase === 'finished') pause.close();
-      scene.render(fr, focus, dt / 1000, source.boxes(), source.objects());
+      const boxes = source.boxes();
+      const objects = source.objects();
+      scene.render(fr, focus, dt / 1000, boxes, objects);
       drawn = true;
       const ping = view.pingMs == null ? '' : ` · ${view.pingMs} ${t('ping')}`;
       hud.update(view, dt / 1000, fr, getTrack(tid), measuring ? fpsText + ping : '');
-      gameAudio.frame(fr, focus, dt / 1000, !loading.covering && !frozen);
+      gameAudio.frame(fr, focus, dt / 1000, !loading.covering && !frozen, { race: view.race, raceTime: view.raceTime, item: view.item, boxes, objects, trackId: tid });
       input.touch.setGameActive(!loading.covering && view.race.phase !== 'finished' && !pause.isOpen && !view.spectator);
       rollClock += dt / 1000;
       const it = view.item;

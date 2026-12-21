@@ -5,7 +5,7 @@ export const ENGINE_BASE_HZ = 100; // explosiones por segundo de los lazos de mo
 const TAU = Math.PI * 2;
 type Rng = () => number; // -1..1
 
-function rng(seed: number): Rng {
+export function rng(seed: number): Rng {
   let s = seed;
   return () => {
     s = (s + 0x6d2b79f5) | 0;
@@ -16,7 +16,7 @@ function rng(seed: number): Rng {
 }
 
 // Filtro de estado variable: grave y banda a la vez; la frecuencia puede cambiar en cada muestra.
-function filter(sr: number) {
+export function filter(sr: number) {
   let a = 0;
   let b = 0;
   let lastHz = 0;
@@ -39,7 +39,7 @@ function filter(sr: number) {
 
 const LOOP_RMS = 0.25;
 // Lazos: sin componente continua y todos con el mismo RMS.
-function loopLevel(d: Float32Array): Float32Array {
+export function loopLevel(d: Float32Array): Float32Array {
   let mean = 0;
   for (let i = 0; i < d.length; i++) mean += d[i] / d.length;
   let sq = 0;
@@ -50,7 +50,7 @@ function loopLevel(d: Float32Array): Float32Array {
 }
 
 // Lazo de `n` muestras a partir de un generador con memoria: la cola se funde con el principio.
-function seamless(n: number, xf: number, gen: () => number): Float32Array {
+export function seamless(n: number, xf: number, gen: () => number): Float32Array {
   const raw = new Float32Array(n + xf);
   for (let i = 0; i < raw.length; i++) raw[i] = gen();
   const d = raw.slice(0, n);
@@ -62,7 +62,7 @@ function seamless(n: number, xf: number, gen: () => number): Float32Array {
 }
 
 // Sonido suelto de pico conocido, con entrada y salida sin clic.
-function shot(sr: number, seconds: number, gen: (t: number) => number): Float32Array {
+export function shot(sr: number, seconds: number, gen: (t: number) => number): Float32Array {
   const n = Math.round(seconds * sr);
   const d = new Float32Array(n);
   const fade = 0.012 * sr;
