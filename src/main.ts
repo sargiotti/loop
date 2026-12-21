@@ -25,7 +25,9 @@ import { showLobby } from './ui/lobby';
 import type { BotChoice, LobbyHandlers } from './ui/lobby';
 import { createSettings } from './ui/settings';
 import type { Settings } from './ui/settings';
-import { installTheme } from './ui/theme';
+import { iconButton, installTheme, onBack } from './ui/theme';
+import { createPause } from './ui/pause';
+import type { PauseMenu } from './ui/pause';
 import { createHostSession } from './net/host-session';
 import { createClientSession, kartStateFromSnap } from './net/client-session';
 
@@ -51,8 +53,8 @@ interface Source {
   trackId(): string; // Pista de la Carrera en curso (cambia entre Carreras de un Torneo)
   boxes(): boolean[]; // cajas activas
   objects(): ItemObject[]; // Tuercas y manchas
-  extraText(): string;
-  restart?(): void;
+  menu: PauseMenu; // qué ofrece la pausa; sin `sync` además congela la Carrera
+  restart?(): void; // tecla R, con la Carrera terminada
   dispose(): void;
 }
 
@@ -70,6 +72,9 @@ const waitView = (w: { slots: number[]; left: number | null } | null, names: str
 
 installTheme();
 
+let settings: Settings | null = null;
+const getSettings = (): Settings => (settings ??= createSettings(document.body, gameAudio));
+
 // Botón de sonido: del lobby a la Carrera y de vuelta. Las herramientas (`?kart`, `?nettest`) no lo llevan.
 const soundControl = params.has('kart') || params.has('nettest') ? null : createSoundControl(document.body, gameAudio);
 
@@ -85,13 +90,7 @@ function createEngine(firstTrack: string) {
   }
   let rollClock = 0;
   const hud = createHud(document.body);
-  const overlay = document.createElement('div');
-  overlay.style.cssText =
-    'position:fixed;bottom:8px;left:8px;padding:4px 8px;border-radius:4px;' +
-    'background:rgba(0,0,0,0.5);color:#fff;font:14px monospace;pointer-events:none;white-space:pre;';
-  if (touchEnabled()) overlay.style.cssText += 'bottom:2px;left:50%;transform:translateX(-50%);font-size:11px;padding:1px 6px;text-align:center;';
-  overlay.textContent = t('title');
-  document.body.appendChild(overlay);
+  const measuring = import.meta.env.DEV || params.has('perf'); // FPS y ping a la vista
   const loading = createLoadingScreen(document.body);
 
   let source: Source | null = null;
@@ -103,15 +102,47 @@ function createEngine(firstTrack: string) {
   let raf = 0;
   let lastPhase = '';
   let drawn = false; // la escena ya recibió los karts de esta Carrera
+  let stale = false; // en pausa cambió el tamaño de la ventana: hay que volver a dibujar
+  let dropBack: (() => void) | null = null;
+
+  // Pausa. En práctica congela la Carrera y calla el audio; en una Sala todo sigue y el kart queda sin controles.
+  const pause = createPause(document.body, getSettings(), (open) => {
+    pauseButton.style.display = open ? 'none' : '';
+    if (!open) return;
+    input.touch.setGameActive(false);
+    if (!source?.sync) gameAudio.frame(null, 0, 0, false);
+  });
+  const openPause = (): void => {
+    if (source && !loading.covering && lastPhase !== 'finished') pause.open(source.menu);
+  };
+  const pauseButton = iconButton('pause', t('pause'), openPause);
+  pauseButton.classList.add('pause-btn');
+  pauseButton.style.display = 'none';
+  document.body.appendChild(pauseButton);
+  onLangChange(() => {
+    pauseButton.title = t('pause');
+    pauseButton.setAttribute('aria-label', t('pause'));
+  });
+  window.addEventListener('resize', () => (stale = true));
 
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'KeyR') source?.restart?.();
+    if (e.code === 'KeyR' && !e.repeat) source?.restart?.();
+    if (e.code === 'KeyP' && !e.repeat && source) {
+      if (pause.isOpen) pause.close();
+      else openPause();
+    }
   });
 
   function frame(now: number): void {
     if (!source) return;
     const dt = now - last;
     last = now;
+    if (pause.isOpen && !source.sync && !stale) {
+      raf = requestAnimationFrame(frame); // congelada: queda en pantalla lo último que se dibujó
+      return;
+    }
+    const frozen = pause.isOpen && !source.sync;
+    stale = false;
     const tid = source.trackId();
     if (tid !== sceneTrack) {
       sceneTrack = tid;
@@ -120,7 +151,7 @@ function createEngine(firstTrack: string) {
     const ready = drawn && scene.ready();
     if (ready) source.sync?.loaded();
     loading.update({ trackKey: trackLabelKey(tid), progress: scene.progress(), ready, waiting: source.sync?.waiting() ?? null }, now);
-    if (source.sync || !loading.covering) source.advance(dt);
+    if (source.sync || (!loading.covering && !frozen)) source.advance(dt);
     const fr = source.frames();
     if (fr) {
       fr.forEach((f, i) => {
@@ -134,18 +165,17 @@ function createEngine(firstTrack: string) {
         gameAudio.restart();
       }
       lastPhase = view.race.phase;
+      if (lastPhase === 'finished') pause.close();
       scene.render(fr, focus, dt / 1000, source.boxes(), source.objects());
       drawn = true;
-      hud.update(view, dt / 1000);
-      gameAudio.frame(fr, focus, dt / 1000, !loading.covering);
-      input.touch.setGameActive(!loading.covering && view.race.phase !== 'finished');
+      const ping = view.pingMs == null ? '' : ` · ${view.pingMs} ${t('ping')}`;
+      hud.update(view, dt / 1000, fr, getTrack(tid), measuring ? fpsText + ping : '');
+      gameAudio.frame(fr, focus, dt / 1000, !loading.covering && !frozen);
+      input.touch.setGameActive(!loading.covering && view.race.phase !== 'finished' && !pause.isOpen && !view.spectator);
       rollClock += dt / 1000;
       const it = view.item;
       const rolling = !!it && it.roll > 0;
-      const itemText = rolling ? t(ITEM_KINDS[Math.floor(rollClock * 12) % ITEM_KINDS.length]) : it?.item ? t(it.item) : '';
-      input.touch.setItem(itemText, !!it?.item && !rolling);
-      const speedText = `${Math.round(Math.abs(fr[focus].speed) * 3.6)} ${t('kmh')}`;
-      overlay.textContent = `${t('title')} · ${fpsText}${source.extraText()}\n${speedText}`;
+      input.touch.setItem(rolling ? ITEM_KINDS[Math.floor(rollClock * 12) % ITEM_KINDS.length] : (it?.item ?? null), !!it?.item && !rolling);
     }
     frames++;
     fpsWindow += dt;
@@ -158,12 +188,14 @@ function createEngine(firstTrack: string) {
   }
 
   return {
-    // Controles del Jugador: sueltos mientras la pantalla de carga tapa el juego.
-    readInput: (): KartInput => (loading.covering ? { ...NO_INPUT } : input.read()),
+    // Controles del Jugador: sueltos mientras la pantalla de carga tapa el juego o está abierta la pausa.
+    readInput: (): KartInput => (loading.covering || pause.isOpen ? { ...NO_INPUT } : input.read()),
     hud,
     run(s: Source): void {
       this.stop();
       source = s;
+      dropBack = onBack(openPause);
+      pauseButton.style.display = '';
       document.documentElement.classList.add('racing');
       input.touch.setRaceOpen(true);
       soundControl?.setPlace('race');
@@ -172,12 +204,18 @@ function createEngine(firstTrack: string) {
       lastPhase = '';
       drawn = false;
       loading.show();
+      hud.show();
       input.touch.setGameActive(false);
       last = performance.now();
       raf = requestAnimationFrame(frame);
     },
     stop(): void {
       cancelAnimationFrame(raf);
+      dropBack?.();
+      dropBack = null;
+      pause.close();
+      pauseButton.style.display = 'none';
+      hud.hide();
       source?.dispose();
       source = null;
       loading.hide();
@@ -195,12 +233,10 @@ let renameBots: (() => void) | null = null;
 onLangChange(() => renameBots?.());
 
 // Menús. Las URLs de depuración entran directo a la Carrera: ahí se crean recién al salir.
-let settings: Settings | null = null;
 let lobby: ReturnType<typeof showLobby> | null = null;
 function openMenu(): void {
   if (lobby) return lobby.home();
-  settings ??= createSettings(document.body, gameAudio);
-  lobby = showLobby(document.body, { onPractice: startPractice, onStartRace, onLeaveRace: () => engine?.stop() }, settings);
+  lobby = showLobby(document.body, { onPractice: startPractice, onStartRace, onLeaveRace: () => engine?.stop() }, getSettings());
 }
 // Salir de una práctica, sin recargar la página.
 function goToMenu(): void {
@@ -245,7 +281,9 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
     }
     restartSim(state, tour?.grid, tour ? getTrack(tour.tracks[tour.raceIndex]) : undefined);
   };
-  e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: goToMenu });
+  // Desde la pausa: la misma Carrera desde la parrilla (en Torneo, sin tocar los Puntos).
+  const replay = (): void => restartSim(state, tour?.grid, tour ? getTrack(tour.tracks[tour.raceIndex]) : undefined);
+  e.hud.configure({ onNext: restart, onExit: goToMenu, exitKey: 'exitToMenu' });
   const loop = createFixedStepLoop((dt) => {
     state.inputs[0] = e.readInput();
     stepSim(state, dt);
@@ -259,7 +297,7 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
     trackId: () => (tour ? tour.tracks[tour.raceIndex] : firstId),
     boxes: () => boxesOf(state),
     objects: () => state.objects,
-    extraText: () => '',
+    menu: { onRestart: replay, onExit: goToMenu, exitKey: 'exitToMenu' },
     restart,
     dispose: () => {
       renameBots = null;
@@ -268,7 +306,7 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
   renameBots = refreshNames;
 }
 
-const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bots, mode, track: pickedTrack }) => {
+const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bots, mode, track: pickedTrack, leave }) => {
   const firstId = room.isHost ? (mode === 'tournament' ? tournamentTrackIds[0] : pickedTrack) : start?.track ?? DEFAULT_TRACK;
   const e = (engine ??= createEngine(firstId));
   if (room.isHost) {
@@ -292,7 +330,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
       if (session.sim.race.phase === 'finished') session.restart();
     };
     const back = (): void => room.endRace();
-    e.hud.configure({ onRestart: restart, onNextRace: restart, onBack: back, backToRoom: true });
+    e.hud.configure({ onNext: restart, onExit: back, exitKey: 'backToRoom', askExit: true });
     session.begin();
     e.run({
       sync: { loaded: () => session.loaded(), waiting: () => waitView(session.waiting(), names, session.selfIndex) },
@@ -311,7 +349,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
       trackId: () => session.trackId,
       boxes: () => boxesOf(session.sim),
       objects: () => session.sim.objects,
-      extraText: () => '',
+      menu: { noteKey: 'raceGoesOn', onExit: back, exitKey: 'backToRoom', askExit: true },
       restart,
       dispose: () => session.dispose(),
     });
@@ -329,7 +367,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     refreshNames();
     e.hud.notify(t('botTakesOver').replace('{name}', session.slots[i].name));
   });
-  e.hud.configure({ waitingHost: true });
+  e.hud.configure({ onExit: leave, exitKey: 'leaveRoom' });
   const inputLoop = createFixedStepLoop(() => session.sendInput(e.readInput()));
   const leader = (): number => {
     const v = session.view();
@@ -351,15 +389,13 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     hud: () => {
       const v = session.view()!;
       const f = focus();
-      return { race: v.race, raceTime: v.raceTime, names, tournament: session.tournament(), focus: f, item: { item: v.karts[f].item, roll: v.karts[f].itemRoll }, spinTime: v.karts[f].spinTime };
+      return { race: v.race, raceTime: v.raceTime, names, tournament: session.tournament(), focus: f, item: { item: v.karts[f].item, roll: v.karts[f].itemRoll }, spinTime: v.karts[f].spinTime, spectator: session.selfIndex < 0, pingMs: session.pingMs };
     },
     focus,
     trackId: () => session.trackId,
     boxes: () => session.view()?.boxes ?? [],
     objects: () => session.view()?.objects ?? [],
-    extraText: () =>
-      (session.selfIndex < 0 ? ` · ${t('spectating')}` : '') +
-      (session.pingMs !== null ? ` · ${session.pingMs} ${t('ping')}` : ''),
+    menu: { noteKey: session.selfIndex < 0 ? 'raceGoesOnWatch' : 'raceGoesOn', onExit: leave, exitKey: 'leaveRoom' },
     dispose: () => session.dispose(),
   });
 };

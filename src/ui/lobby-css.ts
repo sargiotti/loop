@@ -80,13 +80,13 @@ export const LOBBY_CSS = `
   .solo .cards{grid-template-columns:1fr}
   .solo .ui-card img{aspect-ratio:auto;height:max(76px,calc(50vh - 66px))}
   .room .cards{gap:10px}
-  .room .ui-card img{aspect-ratio:auto;height:35px}
+  .room .ui-card img{aspect-ratio:auto;height:32px}
   .room .ui-card .name{font-size:16px;padding:3px 14px 3px 8px}
   .room .ui-card .mark{width:30px;height:24px}.room .ui-card .mark svg{width:16px;height:16px}
   .races{gap:6px}.ui .races li{font-size:19px}.races li>span{font-size:25px}.races img{width:70px}
   .room .races{grid-template-columns:1fr 1fr}.room .races img{display:none}.ui .room .races li{font-size:16px;gap:6px}
   .code{font-size:33px;letter-spacing:.04em}
-  .room .col{gap:5px}.room .opt{grid-template-columns:minmax(0,4.7em) minmax(0,1fr)}.room .ui-seg span{padding:0 6px;letter-spacing:0}
+  .room .col{gap:4px}.room .opt{row-gap:2px}.room .opt{grid-template-columns:minmax(0,4.7em) minmax(0,1fr)}.room .ui-seg span{padding:0 6px;letter-spacing:0}
   .codebox .ui-btn{font-size:16px;padding:3px 10px;min-height:44px}
   .codebox{gap:4px 12px}
   .cols.room{grid-template-columns:minmax(0,.94fr) minmax(0,1fr)}

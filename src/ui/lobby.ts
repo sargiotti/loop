@@ -32,6 +32,7 @@ const CONNECT_TIMEOUT_MS = 20000;
 const NAME_KEY = 'loop.name';
 const SOLO_KEY = 'loop.solo';
 const ROOM_KEY = 'loop.room';
+const REJOIN_KEY = 'loop.rejoin'; // sessionStorage: Sala a la que se vuelve después de recargar
 const CODE_LENGTH = 6;
 const TEST_TRACK = 'test-loop'; // la Pista de prueba va al final
 
@@ -102,6 +103,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
   let attempt = 0; // cada intento de conexión; al cancelar, el que estaba en curso ya no cuenta
   const solo = loadSetup(SOLO_KEY, 3);
   const roomSetup = loadSetup(ROOM_KEY, 0);
+  const visited = new Set<string>(); // Salas en las que ya entró esta página
 
   let inGame = false;
   let dropBack: (() => void) | null = null;
@@ -322,6 +324,17 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     const name = myName();
     const retry = (): void => void enterRoom(code, host);
     renderConnecting();
+    // El transporte tarda unos 20 s en volver a aceptar la misma identidad en la misma Sala: se vuelve a entrar con
+    // la página recién cargada, que trae otra.
+    if (!host && visited.has(code)) {
+      try {
+        sessionStorage.setItem(REJOIN_KEY, code);
+      } catch {
+        // Sin almacenamiento: queda la pantalla de Invitación, con un toque más.
+      }
+      location.replace(inviteLink(location.href, code));
+      return;
+    }
     let transport: Transport;
     try {
       transport = await (await import('../net/trystero-transport')).createTrysteroTransport(code);
@@ -361,6 +374,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     });
     r.onChange(() => {
       if (r !== room) return;
+      if (r.state) visited.add(code);
       if (r.status === 'full') return message('roomFull');
       if (r.status === 'closed') {
         leaveGame();
@@ -466,7 +480,15 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     };
   };
 
-  if (isValidRoomCode(roomParam)) renderInvite();
+  let rejoin: string | null = null;
+  try {
+    rejoin = sessionStorage.getItem(REJOIN_KEY);
+    sessionStorage.removeItem(REJOIN_KEY);
+  } catch {
+    // Sin almacenamiento.
+  }
+  if (isValidRoomCode(roomParam) && rejoin === roomParam) void enterRoom(roomParam, false);
+  else if (isValidRoomCode(roomParam)) renderInvite();
   else renderHome();
   return { home: goHome };
 }

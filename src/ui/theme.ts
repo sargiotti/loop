@@ -80,6 +80,8 @@ dialog.ui::backdrop{background:radial-gradient(rgba(20,17,15,.5) 26%,transparent
 .ui-row{display:flex;flex-wrap:wrap;gap:12px 18px}
 .ui-row>.ui-btn{flex:1 1 auto}
 @media(max-height:480px){.ui{font-size:18px}.ui-label{font-size:15px}.ui-btn{font-size:21px;min-height:46px;padding:4px 18px}.ui-seg span{font-size:17px;padding:0 9px}.ui-dialog{gap:9px;padding:10px 18px 14px}.ui-input{height:44px}}
+.pause-btn{position:fixed;left:16px;bottom:16px;z-index:16}
+.touch .pause-btn{left:auto;bottom:auto;top:calc(8px + var(--st));right:calc(10px + var(--sr))}
 html:not(.racing) .lil-gui.autoPlace{display:none}
 @media(prefers-reduced-motion:reduce){.ui *,.ui *::before,.ui *::after{transition:none!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
 `;

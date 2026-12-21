@@ -14,7 +14,7 @@ const CSS = `
 .set-note .ui-btn{font-size:18px;min-height:44px;padding:4px 16px}
 .set-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-right:6px}
 @media(max-width:420px){.set-row{grid-template-columns:1fr}.set-row>.set-note{grid-column:1}}
-@media(max-height:480px){.set-row{gap:4px 12px}.set-note{font-size:15px}}
+@media(max-height:480px){.set-row{gap:4px 12px}.set .ui-dialog{padding-bottom:9px;gap:7px}.set-note{font-size:15px}}
 `;
 
 export interface Settings {

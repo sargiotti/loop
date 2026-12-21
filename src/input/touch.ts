@@ -1,5 +1,7 @@
 // Controles táctiles: palanca de dirección (mitad izquierda) y botones (mitad derecha). Multitouch por pointerId.
 import type { KartInput } from '../sim/kart';
+import type { ItemKind } from '../sim/items';
+import { createItemIcon } from '../ui/item-icons';
 import { onLangChange, t } from '../ui/strings';
 import { addCss, h, installTheme, svgIcon } from '../ui/theme';
 
@@ -109,7 +111,17 @@ const BTN_LABEL: Record<PadButton, () => string> = {
   item: () => '',
 };
 
-const ROTATE_CSS = `
+const CSS = `
+.pad{position:fixed;inset:0;z-index:10;pointer-events:none;display:none;touch-action:none;user-select:none;-webkit-user-select:none;font:italic 800 16px/1 var(--font);letter-spacing:.02em;color:var(--cream)}
+.pad-btn{position:fixed;box-sizing:border-box;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;border:3px solid var(--cream);border-radius:50%;background:rgba(20,17,15,.5);box-shadow:inset 0 0 0 3px var(--ink);opacity:.86;-webkit-text-stroke:.14em var(--ink);paint-order:stroke fill}
+.pad-btn.on{background:rgba(255,138,42,.8);border-color:var(--ink);box-shadow:inset 0 0 0 3px var(--amber)}
+.pad-btn .item-icon{width:62%;height:62%}
+.pad-btn.empty{opacity:.55}
+.pad-btn.ready{opacity:1;border-color:var(--orange);background:rgba(43,41,38,.75)}
+.pad-btn.ready.on{background:rgba(255,138,42,.8)}
+.pad-stick,.pad-knob{position:fixed;border-radius:50%;pointer-events:none;display:none;box-sizing:content-box}
+.pad-stick{border:3px solid var(--cream);background:rgba(20,17,15,.4);box-shadow:inset 0 0 0 3px var(--ink)}
+.pad-knob{background:rgba(255,138,42,.85);border:3px solid var(--ink);box-shadow:inset 0 0 0 2px var(--amber)}
 .rotate{position:fixed;inset:0;z-index:40;display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:24px;text-align:center;background:var(--dots),var(--dark);touch-action:none}
 .rotate .ui-title{font-size:44px}
 .rotate-icon{padding:16px;background:var(--orange);color:var(--ink);border:4px solid var(--ink);outline:2px solid var(--cream);transform:skewX(-8deg)}
@@ -118,7 +130,7 @@ const ROTATE_CSS = `
 
 export function createTouch(parent: HTMLElement) {
   const root = document.createElement('div');
-  root.style.cssText = 'position:fixed;inset:0;z-index:10;pointer-events:none;display:none;touch-action:none;user-select:none;-webkit-user-select:none;font:bold 16px monospace;color:#fff;text-shadow:0 1px 3px #000;';
+  root.className = 'pad';
   parent.appendChild(root);
 
   const stickZone = document.createElement('div');
@@ -127,17 +139,14 @@ export function createTouch(parent: HTMLElement) {
   btnZone.style.cssText = 'position:absolute;right:0;top:25%;width:50%;bottom:0;pointer-events:auto;touch-action:none;';
   const stickBase = document.createElement('div');
   const stickKnob = document.createElement('div');
-  const ring = 'position:fixed;border-radius:50%;pointer-events:none;display:none;';
-  stickBase.style.cssText = ring + 'border:3px solid rgba(255,255,255,0.7);background:rgba(0,0,0,0.3);';
-  stickKnob.style.cssText = ring + 'background:rgba(255,255,255,0.55);border:3px solid #fff;';
+  stickBase.className = 'pad-stick';
+  stickKnob.className = 'pad-knob';
   root.append(stickZone, btnZone, stickBase, stickKnob);
 
   const btnEl = {} as Record<PadButton, HTMLDivElement>;
   (Object.keys(BTN_LABEL) as PadButton[]).forEach((b) => {
     const d = document.createElement('div');
-    d.style.cssText =
-      'position:fixed;box-sizing:border-box;border:3px solid #fff;border-radius:50%;background:rgba(0,0,0,0.45);pointer-events:none;' +
-      'display:flex;align-items:center;justify-content:center;text-align:center;opacity:0.8;';
+    d.className = `pad-btn${b === 'item' ? ' empty' : ''}`;
     d.textContent = BTN_LABEL[b]();
     root.appendChild(d);
     btnEl[b] = d;
@@ -199,9 +208,7 @@ export function createTouch(parent: HTMLElement) {
   const refresh = (): void => {
     pressed = pressedButtons(fingers.values());
     (Object.keys(btnEl) as PadButton[]).forEach((b) => {
-      const on = pressed.has(b);
-      btnEl[b].style.borderColor = on ? '#ffd400' : '#fff';
-      btnEl[b].style.background = on ? 'rgba(255,212,0,0.35)' : 'rgba(0,0,0,0.45)';
+      btnEl[b].classList.toggle('on', pressed.has(b));
     });
   };
   btnZone.addEventListener('pointerdown', (e) => {
@@ -233,7 +240,7 @@ export function createTouch(parent: HTMLElement) {
 
   // Cartel de vertical.
   installTheme();
-  addCss(ROTATE_CSS);
+  addCss(CSS);
   const rotateIcon = h('div', 'rotate-icon');
   rotateIcon.innerHTML = svgIcon('rotate');
   const rotateText = h('p', 'ui-title');
@@ -260,7 +267,8 @@ export function createTouch(parent: HTMLElement) {
   sync();
 
   const itemEl = btnEl.item;
-  let lastItemText = '';
+  const showItem = createItemIcon(itemEl);
+  let itemClass = 'empty';
   return {
     // Entrada del kart (mismo formato que el teclado).
     read: (): KartInput => padInput(active, getAutoAccel(), pressed, stick.value),
@@ -275,14 +283,13 @@ export function createTouch(parent: HTMLElement) {
       raceOpen = on;
       sync();
     },
-    // Texto del Ítem actual en el botón (vacío: sin Ítem).
-    setItem(text: string, has: boolean): void {
-      if (text !== lastItemText) {
-        lastItemText = text;
-        itemEl.textContent = text;
-      }
-      itemEl.style.fontSize = `${11 * s}px`;
-      itemEl.style.opacity = has ? '1' : '0.6';
+    // Ítem en su botón (null: sin Ítem). `has`: listo para usar, terminó la ruleta.
+    setItem(kind: ItemKind | null, has: boolean): void {
+      showItem(kind);
+      const cls = has ? 'ready' : kind ? 'rolling' : 'empty';
+      if (cls === itemClass) return;
+      itemEl.classList.replace(itemClass, cls);
+      itemClass = cls;
     },
     requestFullscreen(): void {
       if (!active) return;

@@ -13,10 +13,11 @@ const CSS = `
 .snd.off .ui-icon{color:var(--amber)}
 .snd.lobby{top:calc(12px + var(--st));right:calc(14px + var(--sr));z-index:21}
 .snd.lobby input{display:none}
-.snd.race{bottom:14px;left:14px;z-index:16}
+.snd.race{bottom:16px;left:72px;z-index:16}
 .snd.race input{opacity:0;pointer-events:none;transition:opacity .15s}
 .snd.race:hover input,.snd.race.open input{opacity:1;pointer-events:auto}
-.snd.touch.race{top:32px;bottom:auto;left:auto;right:max(8px,var(--sr));flex-direction:row-reverse}
+.snd.touch.race{top:calc(8px + var(--st));bottom:auto;left:auto;right:calc(62px + var(--sr));flex-direction:row-reverse}
+.snd.touch.race:not(.open) input{display:none}
 @media(max-height:480px){.snd.lobby{top:calc(8px + var(--st))}}
 `;
 
