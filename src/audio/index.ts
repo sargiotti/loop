@@ -1,12 +1,27 @@
-// Audio del juego (S-01): un solo AudioContext, creado con el primer toque, clic o tecla. Decide cuándo se oye algo y
+// Audio del juego (S-01 y S-02): un solo AudioContext, creado con el primer toque, clic o tecla. Decide cuándo se oye algo y
 // guarda el volumen y el silencio. Si Web Audio falta o falla, el juego sigue igual, mudo.
 import type { KartFrame } from '../render/scene';
 import { quality } from '../render/quality';
 import { createDriveMix } from './mix';
 import type { DriveMix } from './mix';
 import { prepareNextSound } from './synth';
+import { createMusic } from './music';
+import type { Music } from './music';
+import { createStage } from './stage';
+import type { Stage } from './stage';
+import { createRaceEvents } from './race-events';
+import type { RaceInput } from './race-events';
+import { createRaceSoundBank, prepareNextRaceSound } from './race-synth';
+import { getTrack, trackRegistry } from '../tracks';
+import { createBoxes } from '../sim/items';
+import type { ItemObject } from '../sim/items';
+import type { Race } from '../sim/race';
 
 const VOLUME_KEY = 'loop.volume';
+const MUSIC_KEY = 'loop.musicVolume';
+const DEFAULT_MUSIC = 0.8;
+const PUMP_MS = 60; // cada cuánto se agenda la música
+const AHEAD = 0.3; // s de anticipación
 const MUTED_KEY = 'loop.muted';
 const DEFAULT_VOLUME = 0.8;
 const SUSPEND_MS = 250; // el contexto se duerme cuando la rampa de silencio ya terminó
@@ -28,6 +43,37 @@ const write = (key: string, v: string): void => {
   }
 };
 const loudness = (v: number): number => v * v; // el oído no es lineal
+const storedVolume = (key: string, fallback: number): number => {
+  const v = parseFloat(read(key) ?? '');
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fallback;
+};
+
+// Lo que el audio de Carrera lee además de los karts.
+export interface RaceView {
+  race: Race;
+  raceTime: number;
+  item: RaceInput['item'];
+  boxes: readonly boolean[];
+  objects: readonly ItemObject[];
+  trackId: string;
+}
+
+// Pista como la ve el audio: Cajas, y dónde están la catedral y la cripta (datos de la Pista, sin tocarlos).
+function audioTrack(id: string) {
+  const track = getTrack(id);
+  const data = trackRegistry[id] as unknown as { world?: string; length?: number; tunnels?: { id: string; from: number; to: number }[] } | undefined;
+  const crypt = data?.tunnels?.find((x) => x.id === 'cripta');
+  const scale = data?.length ? track.length / data.length : 1;
+  return {
+    id,
+    boxSpots: createBoxes(track),
+    cathedral: data?.world === 'catedral-de-chatarra',
+    inCrypt(f: KartFrame): boolean {
+      const s = f.branch === 0 ? track.samples[f.hint]?.s : undefined;
+      return !!crypt && s !== undefined && s >= crypt.from * scale && s <= crypt.to * scale;
+    },
+  };
+}
 
 function createGameAudio() {
   let ctx: AudioContext | null = null;
@@ -36,8 +82,12 @@ function createGameAudio() {
   let racing = false; // hay una Carrera a la vista (sin pantalla de carga)
   let open = false; // la compuerta deja pasar
   let sleep = 0;
-  const saved = parseFloat(read(VOLUME_KEY) ?? '');
-  let volume = Number.isFinite(saved) ? Math.max(0, Math.min(1, saved)) : DEFAULT_VOLUME;
+  let volume = storedVolume(VOLUME_KEY, DEFAULT_VOLUME);
+  let musicVolume = storedVolume(MUSIC_KEY, DEFAULT_MUSIC);
+  let music: Music | null = null;
+  let stage: Stage | null = null;
+  const events = createRaceEvents();
+  let where: ReturnType<typeof audioTrack> | null = null;
   let muted = read(MUTED_KEY) === '1';
   const listeners: (() => void)[] = [];
 
@@ -91,13 +141,62 @@ function createGameAudio() {
         return;
       }
       ctx = new Ctor({ latencyHint: 'interactive' });
-      mix = createDriveMix(ctx, quality.level === 'low' ? 2 : 4, loudness(volume));
+      const low = quality.level === 'low';
+      mix = createDriveMix(ctx, low ? 2 : 4, loudness(volume));
+      const bank = createRaceSoundBank(ctx);
+      music = createMusic(ctx, mix.input, bank, low, loudness(musicVolume));
+      stage = createStage(ctx, mix.sfx, mix.input, bank, low);
+      window.setInterval(pump, PUMP_MS);
       void ctx.resume().catch(() => {});
       sleepSoon();
     });
     sync();
   };
-  const prepare = (): void => attempt(() => void (prepareNextSound() && window.setTimeout(prepare, PREPARE_MS)));
+  const prepare = (): void => attempt(() => void ((prepareNextSound() || prepareNextRaceSound()) && window.setTimeout(prepare, PREPARE_MS)));
+  // La música y las campanas se agendan por reloj propio, no por frames. Con el audio callado el reloj del contexto
+  // se detiene, así que retoman donde estaban.
+  const pump = (): void =>
+    attempt(() => {
+      if (!open || !ctx || ctx.state !== 'running') return;
+      music?.pump(ctx.currentTime + AHEAD);
+      stage?.pump(ctx.currentTime + AHEAD);
+    });
+  const silenceRace = (): void => {
+    events.reset();
+    attempt(() => {
+      music?.stop();
+      stage?.stop();
+    });
+  };
+  // Avisos, música y ambiente, a partir de lo que se ve.
+  function raceFrame(frames: readonly KartFrame[], focus: number, dt: number, view: RaceView): void {
+    const me = frames[focus];
+    if (!me || !music || !stage) return;
+    if (where?.id !== view.trackId) where = audioTrack(view.trackId);
+    const cue = events.update(
+      {
+        phase: view.race.phase,
+        countdownLeft: view.race.countdownLeft,
+        raceTime: view.raceTime,
+        racers: view.race.racers,
+        focus,
+        item: view.item,
+        boxes: view.boxes,
+        boxSpots: where.boxSpots,
+        objects: view.objects,
+        karts: frames,
+      },
+      dt,
+      (e) => {
+        if (!open) return;
+        if (e.kind === 'finish') music!.finish(e.n <= 3);
+        else if (stage!.event(e, me)) music!.duck();
+        if (e.kind === 'lastLap') music!.lastLapHit();
+      },
+    );
+    music.setCue(cue);
+    stage.place(where.cathedral, where.inCrypt(me));
+  }
   window.setTimeout(prepare, PREPARE_MS);
   for (const g of GESTURES) window.addEventListener(g, unlock, { capture: true, passive: true });
   document.addEventListener('visibilitychange', sync);
@@ -113,6 +212,14 @@ function createGameAudio() {
     },
     get muted(): boolean {
       return muted;
+    },
+    get musicVolume(): number {
+      return musicVolume;
+    },
+    setMusicVolume(v: number): void {
+      musicVolume = Math.max(0, Math.min(1, v));
+      write(MUSIC_KEY, String(musicVolume));
+      attempt(() => music?.setVolume(loudness(musicVolume)));
     },
     setVolume(v: number): void {
       volume = Math.max(0, Math.min(1, v));
@@ -135,21 +242,24 @@ function createGameAudio() {
       listeners.push(f);
     },
     // Una vez por frame. `audible`: la Carrera se ve (no la tapa la pantalla de carga).
-    frame(frames: readonly KartFrame[] | null, focus: number, dt: number, audible: boolean): void {
+    frame(frames: readonly KartFrame[] | null, focus: number, dt: number, audible: boolean, view?: RaceView): void {
       if (racing !== audible) {
         racing = audible;
         sync();
       }
       if (open && frames) attempt(() => mix?.update(frames, focus, dt));
+      if (racing && frames && view) attempt(() => raceFrame(frames, focus, dt, view));
     },
     // Carrera nueva: los karts saltan a la parrilla.
     restart(): void {
       attempt(() => mix?.reset());
+      silenceRace();
     },
     // Se salió de la Carrera.
     stop(): void {
       racing = false;
       sync();
+      silenceRace();
     },
   };
 }

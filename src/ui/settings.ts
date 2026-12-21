@@ -51,6 +51,21 @@ export function createSettings(root: HTMLElement, audio: GameAudio): Settings {
     };
     drawSound();
 
+    const music = h('input', 'ui-range');
+    music.type = 'range';
+    music.min = '0';
+    music.max = '100';
+    music.setAttribute('aria-label', t('musicVolume'));
+    const drawMusic = (): void => {
+      music.value = String(Math.round(audio.musicVolume * 100));
+      music.style.setProperty('--v', `${music.value}%`);
+    };
+    music.addEventListener('input', () => {
+      audio.setMusicVolume(Number(music.value) / 100);
+      drawMusic();
+    });
+    drawMusic();
+
     const note = h('div', 'set-note');
     const drawNote = (): void => {
       note.replaceChildren();
@@ -69,6 +84,7 @@ export function createSettings(root: HTMLElement, audio: GameAudio): Settings {
     const box = h('div', 'ui-panel ui-dialog',
       h('div', 'set-head', h('h2', 'ui-title', t('settings')), done),
       row(t('sound'), h('div', 'set-sound', mute, range)),
+      row(t('music'), h('div', 'set-sound', music)),
       row(t('language'), segmented(t('language'), LANGS, getLang(), setLang)),
       row(t('quality'), segmented(t('quality'), levels, getQualityChoice(), pickQuality), note),
     );
