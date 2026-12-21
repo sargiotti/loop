@@ -11,6 +11,8 @@ const CSS = `
   --line:rgba(245,242,236,.18);--fill:rgba(245,242,236,.1);--glass:rgba(16,18,21,.72);
   --font:Loop,"Barlow Condensed","Arial Narrow",Impact,system-ui,sans-serif;
   --sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+/* Chrome para iPhone ya corre la página al costado de la cámara y además informa ese margen: no se suma dos veces. */
+:root.crios{--sl:0px;--sr:0px}
 .ui,.ui *{box-sizing:border-box}
 .ui{color:var(--cream);font:600 20px/1.25 var(--font);letter-spacing:.01em}
 .ui h1,.ui h2,.ui h3,.ui p,.ui ul,.ui ol{margin:0;padding:0;list-style:none}
@@ -87,6 +89,7 @@ export function installTheme(): void {
   if (installed) return;
   installed = true;
   addCss(CSS);
+  if (/CriOS/.test(navigator.userAgent)) document.documentElement.classList.add('crios');
 }
 export function addCss(css: string): void {
   const style = document.createElement('style');

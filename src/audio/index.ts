@@ -54,14 +54,24 @@ function createGameAudio() {
   const sleepSoon = (): void => {
     window.clearTimeout(sleep);
     sleep = window.setTimeout(() => {
-      if (!open) void ctx?.suspend().catch(() => {});
+      if (open) return;
+      claimSession(false);
+      void ctx?.suspend().catch(() => {});
     }, SUSPEND_MS);
+  };
+
+  // En iPhone, sin esto el modo silencio del teléfono calla el juego aunque el volumen esté alto. Con el juego callado se
+  // devuelve, para no cortar la música de otra app.
+  const claimSession = (on: boolean): void => {
+    const s = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (s) s.type = on ? 'playback' : 'ambient';
   };
 
   const sync = (): void =>
     attempt(() => {
       if (!ctx || !mix) return;
       const want = racing && !muted && volume > 0 && !document.hidden;
+      if (want && !open) claimSession(true);
       if (want && ctx.state !== 'running') void ctx.resume().catch(() => {});
       if (want === open) return;
       open = want;
