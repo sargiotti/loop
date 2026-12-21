@@ -626,6 +626,19 @@ export function queryTrack(track: Track, x: number, z: number, hint?: number, br
   };
 }
 
+// ¿El punto, pasado el muro de su rama (`q`), está en la calzada de la otra rama del empalme? Ahí no hay muro.
+export function onOtherRoad(track: Track, q: TrackQuery, x: number, z: number): boolean {
+  for (let b = 0; b < track.branches.length; b++) {
+    const br = track.branches[b];
+    if (b === q.branch || (!br.closed && (q.s < br.from - FORK_REACH || q.s > br.to + FORK_REACH))) continue;
+    const at = br.closed ? q.s / br.length : (q.s - br.from) / (br.to - br.from);
+    const o = scan(br, x, z, Math.round(Math.max(0, Math.min(1, at)) * (br.samples.length - 1)), HINT_WINDOW);
+    const sm = br.samples[o.i];
+    if (o.d2 < Infinity && Math.abs(o.lateral) < sm.w / 2 + kartWallMargin(track) && Math.abs(sm.y - o.lateral * Math.tan(sm.bank) - q.y) < 1.5) return true;
+  }
+  return false;
+}
+
 // Muestra a `dist` m por delante de (rama, índice): sigue la rama y, al terminar una ruta B, la principal.
 // Con `take` (id de una ruta), desde la principal entra a esa ruta en su bifurcación.
 export function sampleAhead(track: Track, branch: number, index: number, dist: number, take?: number, leave = false): TrackSample {

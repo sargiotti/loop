@@ -3,20 +3,24 @@ export interface KartConfig {
   maxSpeed: number;
   accel: number;
   brake: number;
-  reverseMax: number;
   drag: number;
   steerRate: number;
   steerAtMax: number;
   grip: number;
   offTrackMaxSpeed: number;
-  wallBounce: number;
+  wallBounce: number; // 0..1: fracción de la velocidad contra el obstáculo con que rebota
   kartBounce: number; // 0..1: rebote entre karts (componente normal de la velocidad relativa)
   // Feel (H1-04).
   steerResponse: number; // 1/s: el giro real crece hacia el pedido
   steerRelease: number; // 1/s: el giro real se suelta
   steerInputRate: number; // 1/s: suavizado de la dirección del teclado
-  wallAlign: number; // 0..1 por choque: cuánto gira el rumbo hacia la tangente de la pared
+  // Choques y encauzado (H1-05).
+  wallTurnTime: number; // s que tarda el rumbo en quedar a lo largo del obstáculo
   wallSpeedLoss: number; // 0..1: fracción de velocidad perdida en un choque de frente
+  wallScrape: number; // m/s²: frenada mientras roza el obstáculo
+  wrongWayDelay: number; // s acelerando en contramano antes de girar solo
+  wrongWayRate: number; // rad/s de ese giro
+  stuckTime: number; // s acelerando sin avanzar antes de destrabarse
   offTrackDecel: number; // m/s²: frenada hacia offTrackMaxSpeed fuera de la Pista
   // Derrape y Mini-turbo (H1-03).
   driftMinSpeed: number; // m/s para entrar y sostener el Derrape
@@ -47,19 +51,22 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   maxSpeed: 34, // ×0.7 (era 48.5): crucero accel/drag = 28 m/s
   accel: 11.2, // era 16
   brake: 21, // era 30
-  reverseMax: 5.6, // era 8
   drag: 0.4,
   steerRate: 1.4, // era 2: mismos radios de giro a 0.7× la velocidad
   steerAtMax: 0.3, // era 0.06: a tope casi no doblaba (radio ~400 m); ahora ~80 m
   grip: 8,
   offTrackMaxSpeed: 22, // ~78 % del crucero (28 m/s): fuera de la Pista solo frena un poco
-  wallBounce: 0.3,
+  wallBounce: 0.1, // era 0.3
   kartBounce: 0.3,
   steerResponse: 8,
   steerRelease: 10,
   steerInputRate: 10,
-  wallAlign: 0.2, // era 0.5
-  wallSpeedLoss: 0.5,
+  wallTurnTime: 0.25,
+  wallSpeedLoss: 0.42,
+  wallScrape: 5,
+  wrongWayDelay: 0.3,
+  wrongWayRate: 7,
+  stuckTime: 0.7,
   offTrackDecel: 4.9, // frenada suave
   // Valores ajustados por el usuario jugando (H1-03). Ojo: con drag lineal, la velocidad de crucero ronda accel/drag = 40 m/s,
   // por debajo de maxSpeed.

@@ -75,6 +75,7 @@ export function kartStateFromSnap(k: KartSnap, accelLong: number): KartState {
     impact: k.impact, accelLong, offTrack: k.offTrack, spinTime: k.spinTime, spinImmune: 0,
     y: k.y, vy: k.vy, airborne: k.airborne, airTime: 0, branch: k.branch, groundY: k.y, safeBranch: 0, safeIndex: 0,
     respawnTime: k.respawnTime, respawnSpeed: 0,
+    wallTurn: 0, wallHeading: 0, wallSpeed: 0, wallTouch: 0, wrongTime: 0, autoTurn: 0, stuckTime: 0,
   };
 }
 

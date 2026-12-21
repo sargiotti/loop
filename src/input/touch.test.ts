@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { KartInput } from '../sim/kart';
 import { combineInputs } from './index';
-import { buttonsAt, padLayout, padScale, pressedButtons, stickValue, stickyOf } from './touch';
+import { buttonsAt, padInput, padLayout, padScale, pressedButtons, stickValue, stickyOf } from './touch';
 
 const idle: KartInput = { throttle: 0, brake: 0, steer: 0, drift: false, item: false };
 
@@ -37,5 +37,14 @@ describe('botones', () => {
   it('Ítem y Frenar no son pegajosos', () => {
     const hits = buttonsAt(layout, layout.item.cx, layout.item.cy, s);
     expect(stickyOf(hits).size).toBe(0);
+  });
+});
+
+describe('padInput', () => {
+  it('sin controles táctiles activos no aporta nada; en celular acelera solo y el freno corta', () => {
+    expect(padInput(false, true, new Set(), 0)).toEqual(idle);
+    expect(padInput(true, true, new Set(), 0).throttle).toBe(1);
+    expect(padInput(true, true, new Set(['brake']), 0)).toMatchObject({ throttle: 0, brake: 1 });
+    expect(padInput(true, false, new Set(), 0).throttle).toBe(0);
   });
 });

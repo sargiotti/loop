@@ -62,6 +62,19 @@ export function pressedButtons(
 
 export const stickyOf = (hits: Set<PadButton>): Set<PadButton> => new Set(STICKY.filter((b) => hits.has(b)));
 
+// Controles que aporta el pad. Sin controles táctiles activos (PC) no aporta nada: se acelera con el teclado.
+export function padInput(on: boolean, auto: boolean, pressed: ReadonlySet<PadButton>, stick: number): KartInput {
+  if (!on) return { throttle: 0, brake: 0, steer: 0, drift: false, item: false };
+  const brake = pressed.has('brake');
+  return {
+    throttle: auto ? (brake ? 0 : 1) : pressed.has('accel') ? 1 : 0,
+    brake: brake ? 1 : 0,
+    steer: -stick, // arrastrar a la izquierda = +1 (igual que el teclado)
+    drift: pressed.has('drift'),
+    item: pressed.has('item'),
+  };
+}
+
 // ---- activación --------------------------------------------------------------------------------------------
 
 const AUTO_KEY = 'loop.autoAccel';
@@ -226,17 +239,7 @@ export function createTouch(parent: HTMLElement) {
   let lastItemText = '';
   return {
     // Entrada del kart (mismo formato que el teclado).
-    read(): KartInput {
-      const brake = pressed.has('brake');
-      const auto = getAutoAccel();
-      return {
-        throttle: auto ? (brake ? 0 : 1) : pressed.has('accel') ? 1 : 0,
-        brake: brake ? 1 : 0,
-        steer: -stick.value, // arrastrar a la izquierda = +1 (igual que el teclado)
-        drift: pressed.has('drift'),
-        item: pressed.has('item'),
-      };
-    },
+    read: (): KartInput => padInput(active, getAutoAccel(), pressed, stick.value),
     // El pad solo se muestra durante la Carrera (no en los resultados).
     setGameActive(on: boolean): void {
       if (gameOn === on) return;

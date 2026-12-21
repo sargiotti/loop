@@ -40,9 +40,6 @@ export const botConfig = {
 export type BotConfig = typeof botConfig;
 
 const STEP = 1 / 60;
-export const BOT_STUCK_SPEED = 2; // m/s
-export const BOT_STUCK_TIME = 1.5; // s
-export const BOT_REVERSE_TIME = 1; // s
 const BOLT_RANGE = 25;
 const BOLT_CONE = (10 * Math.PI) / 180;
 const OIL_RANGE = 15;
@@ -55,9 +52,6 @@ export interface BotState {
   lane: number; // m, desplazamiento lateral actual (+ = izquierda)
   laneTarget: number;
   laneTimer: number; // s hasta el próximo cambio de carril
-  stuckTime: number;
-  reverseTime: number;
-  reverseSteer: number;
   itemHold: number; // s con el mismo Ítem en mano
   take: number; // rama que eligió para la bifurcación que viene (0 = seguir por la principal)
   abort: boolean; // sale de la ruta B (arrancó sin la velocidad del salto)
@@ -66,7 +60,7 @@ export interface BotState {
 }
 
 export function createBotState(index: number): BotState {
-  return { lane: 0, laneTarget: 0, laneTimer: 0.5 + index * 0.6, stuckTime: 0, reverseTime: 0, reverseSteer: 0, itemHold: 0, take: 0, abort: false, bias: 0, decidedFor: 0 };
+  return { lane: 0, laneTarget: 0, laneTimer: 0.5 + index * 0.6, itemHold: 0, take: 0, abort: false, bias: 0, decidedFor: 0 };
 }
 
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
@@ -208,25 +202,6 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
     if (kappaMid * speed > cfg.driftYawMin && speed > plainSpeed(kappa) * 0.9 && steer * midSign > 0.35) drift = true;
   }
   if (drift && !kart.drifting && Math.abs(steer) < 0.35) steer = steer < 0 ? -0.5 : 0.5;
-
-  // Atascado: marcha atrás 1 s girando al revés.
-  if (racing && kart.spinTime <= 0 && kart.respawnTime <= 0) {
-    if (bot.reverseTime > 0) {
-      bot.reverseTime -= dt;
-    } else if (speed < BOT_STUCK_SPEED) {
-      bot.stuckTime += dt;
-      if (bot.stuckTime >= BOT_STUCK_TIME) {
-        bot.stuckTime = 0;
-        bot.reverseTime = BOT_REVERSE_TIME;
-        bot.reverseSteer = delta >= 0 ? -1 : 1;
-      }
-    } else {
-      bot.stuckTime = 0;
-    }
-  }
-  if (bot.reverseTime > 0 && racing) {
-    return { throttle: 0, brake: 1, steer: bot.reverseSteer, drift: false, item: false };
-  }
 
   // Ítems.
   let item = false;

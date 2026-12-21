@@ -4,6 +4,7 @@ import { buildTrack } from './track';
 import { createSimState, stepSim } from './loop';
 import type { SimState } from './loop';
 import { botConfig } from './bot';
+import { kartConfig } from './kartConfig';
 import { computePositions } from './race';
 
 const DT = 1 / 60;
@@ -20,14 +21,14 @@ describe('Bot', () => {
   it('un Bot solo completa una vuelta en menos de 2 x la vuelta de referencia, sin quedar atascado', () => {
     botConfig.difficulty = 'normal';
     const s = createSimState(track, 1, 1, [true]);
-    let reversed = false;
+    let stuck = 0;
     for (let i = 0; i < 60 * 2 * REFERENCE_LAP + 60 * 4 && s.race.racers[0].lapTimes.length < 1; i++) {
       stepSim(s, DT);
-      if (s.bots[0]!.reverseTime > 0) reversed = true;
+      stuck = Math.max(stuck, s.karts[0].stuckTime);
     }
     expect(s.race.racers[0].lapTimes.length).toBe(1);
     expect(s.race.racers[0].lapTimes[0]).toBeLessThan(2 * REFERENCE_LAP);
-    expect(reversed).toBe(false);
+    expect(stuck).toBeLessThan(kartConfig.stuckTime / 2);
   });
 
   it('con la misma semilla, dos corridas dan las mismas posiciones', () => {

@@ -1,6 +1,6 @@
 // Manejo arcade del kart. Puro: sin three ni DOM, determinista, solo dt.
-import type { Track } from './track';
-import { kartWallMargin, queryTrack, KART_HALF_W, START_INDEX } from './track';
+import type { Track, TrackQuery, TrackSample } from './track';
+import { kartWallMargin, onOtherRoad, queryTrack, KART_HALF_W, START_INDEX } from './track';
 import type { KartConfig } from './kartConfig';
 import { itemConfig } from './items';
 
@@ -45,13 +45,36 @@ export interface KartState {
   safeIndex: number;
   respawnTime: number; // s de penalización restantes (el kart queda quieto)
   respawnSpeed: number; // m/s con que sale al terminar la penalización (carrerilla de un salto)
+  // Choques y encauzado (H1-05). No viajan por la red.
+  wallTurn: number; // s restantes de la salida de un choque: rumbo y velocidad van hacia wallHeading (0 = manejo normal)
+  wallHeading: number; // rad: rumbo de salida, a lo largo del obstáculo y en el sentido de la Pista
+  wallSpeed: number; // m/s de salida
+  wallTouch: number; // s desde los que se considera que sigue rozando: el Derrape no carga
+  wrongTime: number; // s acelerando en contramano
+  autoTurn: 0 | 1 | -1; // giro automático hacia adelante en curso (+ = izquierda)
+  stuckTime: number; // s acelerando sin avanzar
 }
 
 export const NO_INPUT: KartInput = { throttle: 0, brake: 0, steer: 0, drift: false, item: false };
 
 const FULL_STEER_SPEED = 4; // m/s a partir de los que el giro es completo
 const IMPACT_DECAY = 35; // 1/s: el impact llega a ~0 en 0.2 s
-const STOP_EPS = 0.3; // m/s: por debajo, el freno pasa a marcha atrás
+const PUSH_BACK_MAX = 5.6; // m/s: lo más rápido que un golpe de otro kart lo lleva hacia atrás
+const PUSH_BACK_DECEL = 11.2; // m/s²: frenada de ese retroceso (no hay marcha atrás)
+const WALL_NOSE_MIN = 0.03; // la trompa apunta al muro más que esto (seno): el choque endereza el rumbo
+const WALL_TURN_HOLD = 1.3; // la salida dura esto × wallTurnTime desde el último contacto
+const WALL_REHIT = 4; // m/s contra el obstáculo que cuentan como otro choque mientras dura la salida del anterior
+const WALL_DEFLECT_MAX = (35 * Math.PI) / 180; // desvío máximo del rumbo de salida respecto de la Pista (postes y puntas de isla)
+const BLUNT = 0.6; // tangente que avanza menos que esto (coseno): el obstáculo se choca de frente
+const BLUNT_SLIP = 0.7; // fracción de la velocidad de salida con que se escurre de costado
+const WALL_TOUCH_TIME = 0.1; // s
+const WRONG_WAY_COS = Math.cos((95 * Math.PI) / 180); // más de 95° del sentido de la Pista
+const WRONG_WAY_STEER = 0.3; // |steer| con el que el volante elige el lado del giro
+const WRONG_WAY_DONE = 0.3; // rad que faltan al devolver el control
+const WRONG_WAY_EASE = 6; // 1/s: el giro se afloja al llegar
+const STUCK_SPEED = 2; // m/s
+const STUCK_EXIT_SPEED = 6; // m/s con que se despega del obstáculo
+const STUCK_REACH = 0.6; // m: obstáculos de los que se separa al destrabarse
 const DRIFT_STEER_MIN = 0.3; // |steer| mínimo para entrar al Derrape
 const DRIFT_SLIDE_RATE = 10; // 1/s, suavizado de la apertura visual
 const BOOST_FADE = 12; // m/s² de caída suave al terminar el Mini-turbo
@@ -94,6 +117,13 @@ export function createKart(track: Track): KartState {
     safeIndex: START_INDEX,
     respawnTime: 0,
     respawnSpeed: 0,
+    wallTurn: 0,
+    wallHeading: 0,
+    wallSpeed: 0,
+    wallTouch: 0,
+    wrongTime: 0,
+    autoTurn: 0,
+    stuckTime: 0,
   };
 }
 
@@ -106,6 +136,17 @@ function endDrift(k: KartState): void {
   k.driftDir = 0;
   k.driftCharge = 0;
   k.driftLevel = 0;
+}
+
+const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+
+// Suelta los controles automáticos (salida de un choque, giro hacia adelante y destrabado).
+function clearAssist(k: KartState): void {
+  k.wallTurn = 0;
+  k.wallTouch = 0;
+  k.wrongTime = 0;
+  k.autoTurn = 0;
+  k.stuckTime = 0;
 }
 
 // Reaparece en la última muestra válida (estilo Lakitu): quieto, sin control durante cfg.respawnTime.
@@ -131,30 +172,110 @@ function respawn(k: KartState, track: Track, cfg: KartConfig): void {
   k.boostExtra = 0;
   k.spinTime = 0;
   k.impact = 0;
+  clearAssist(k);
   endDrift(k);
   k.respawnTime = cfg.respawnTime;
   k.respawnSpeed = br.gateSpeed * RESPAWN_RUNUP; // en una ruta con salto, sale ya a la velocidad de la puerta
 }
 
-// Respuesta a un muro: (nx, nz) = normal unitaria que apunta hacia el muro, (tx, tz) = su tangente.
-function wallHit(k: KartState, cfg: KartConfig, nx: number, nz: number, tx: number, tz: number, fx: number, fz: number): void {
+// Respuesta a un obstáculo: (nx, nz) = normal unitaria que apunta hacia él; `sm` = muestra de la Pista en ese punto.
+// `side` (islas): lado de la Pista por el que se la esquiva si se la choca de frente (+ = izquierda, 0 = el más cercano).
+// La velocidad sale a lo largo del obstáculo y siempre en el sentido de la Pista; el rumbo la sigue en `wallTurnTime`.
+function wallHit(k: KartState, cfg: KartConfig, nx: number, nz: number, sm: TrackSample, side: number, drift: boolean, dt: number): void {
   const vn = k.vx * nx + k.vz * nz;
   if (vn <= 0) return;
+  const spinning = k.spinTime > 0;
+  const air = k.airborne;
+  const ahead = nx * sm.tz - nz * sm.tx; // cuánto avanza por la Pista la tangente (-nz, nx)
+  const left = -nz * sm.tz - nx * sm.tx; // y cuánto va hacia la izquierda
+  const forward = (side !== 0 && Math.abs(ahead) < BLUNT ? left * side : ahead) >= 0 ? 1 : -1;
+  const tx = -nz * forward;
+  const tz = nx * forward;
   const spd = Math.hypot(k.vx, k.vz);
-  const f = (1 + cfg.wallBounce) * vn;
-  k.vx -= nx * f;
-  k.vz -= nz * f;
+  const vt = k.vx * tx + k.vz * tz;
   k.impact = Math.max(k.impact, vn);
-  // Pérdida de velocidad ∝ sin²(ángulo): de refilón casi nada, de frente bastante.
-  const sinA = Math.min(1, vn / Math.max(spd, 0.001));
-  const loss = 1 - cfg.wallSpeedLoss * sinA * sinA;
-  k.vx *= loss;
-  k.vz *= loss;
-  // El rumbo gira (poco) hacia la tangente de la pared para resbalar a lo largo; nunca más de 90° hacia ella.
-  const ts = fx * tx + fz * tz >= 0 ? 1 : -1;
-  let d = Math.atan2(ts * tx, ts * tz) - k.heading;
-  d = Math.atan2(Math.sin(d), Math.cos(d));
-  k.heading += d * cfg.wallAlign;
+  k.wallTouch = WALL_TOUCH_TIME;
+  // Pérdida ∝ 1 - cos(ángulo con la salida): rozando casi nada, de frente wallSpeedLoss, en contramano hasta el doble.
+  const keep = Math.max(0, 1 - cfg.wallSpeedLoss * (1 - vt / Math.max(spd, 0.001)));
+  const out = Math.max(0, spd * keep - cfg.wallScrape * dt); // y el roce sostenido frena
+  // Rebote: la componente contra el obstáculo se invierte, chica.
+  k.vx -= nx * vn * (1 + cfg.wallBounce);
+  k.vz -= nz * vn * (1 + cfg.wallBounce);
+  const fx = Math.sin(k.heading);
+  const fz = Math.cos(k.heading);
+  const along = fx * tx + fz * tz;
+  const busy = k.wallTurn > 0;
+  if (spinning || (!busy && along > 0 && fx * nx + fz * nz < WALL_NOSE_MIN)) {
+    // En Trompo, o con la trompa ya hacia afuera: resbala con el rumbo que lleva.
+    const add = (spinning ? vt * keep : out) - vt;
+    k.vx += tx * add;
+    k.vz += tz * add;
+    return;
+  }
+  if (k.drifting) {
+    endDrift(k); // sin Mini-turbo: apoyarse en el muro no sostiene un Derrape
+    k.driftLocked = drift;
+  }
+  const track = Math.atan2(sm.tx, sm.tz);
+  k.wallHeading = track + Math.max(-WALL_DEFLECT_MAX, Math.min(WALL_DEFLECT_MAX, wrap(Math.atan2(tx, tz) - track)));
+  k.wallSpeed = !busy ? out : vn > WALL_REHIT ? Math.min(k.wallSpeed, out) : Math.max(0, k.wallSpeed - cfg.wallScrape * dt);
+  if (Math.abs(ahead) < BLUNT && !air) {
+    // Poste o punta de isla de frente: se escurre de costado enseguida, sin quedar apretado contra él.
+    const add = Math.max(0, k.wallSpeed * BLUNT_SLIP - vt);
+    k.vx += tx * add;
+    k.vz += tz * add;
+  }
+  k.wallTurn = cfg.wallTurnTime * WALL_TURN_HOLD;
+  k.autoTurn = 0;
+  k.wrongTime = 0;
+}
+
+// Separadores (islas) de los empalmes y postes que toca el kart con `reach` m de más: cápsulas iguales a lo visible.
+// `hit(ux, uz, depth)`: normal que apunta al kart y m que se mete.
+function touchGores(k: KartState, track: Track, reach: number, hit: (ux: number, uz: number, depth: number, post: boolean) => void): void {
+  for (const gore of track.gores) {
+    const pts = gore.pts;
+    for (let i = 0; i + 1 < pts.length || (pts.length === 1 && i === 0); i++) {
+      const a = pts[i];
+      const b = pts[Math.min(i + 1, pts.length - 1)];
+      const ex = b.x - a.x;
+      const ez = b.z - a.z;
+      const l2 = ex * ex + ez * ez;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((k.x - a.x) * ex + (k.z - a.z) * ez) / l2)) : 0;
+      const dx = k.x - (a.x + ex * t);
+      const dz = k.z - (a.z + ez * t);
+      const d = Math.hypot(dx, dz);
+      const hw = a.hw + (b.hw - a.hw) * t;
+      // En la punta de una isla el radio crece con su semiancho (sin colisión invisible sobre el asfalto); el poste es entero.
+      const need = hw + reach + (gore.kind === 'post' ? KART_HALF_W : KART_HALF_W * Math.min(1, hw / 0.8));
+      if (d >= need || Math.abs(a.y + (b.y - a.y) * t - k.y) > 2) continue;
+      hit(d > 1e-6 ? dx / d : 1, d > 1e-6 ? dz / d : 0, need - d, gore.kind === 'post');
+    }
+  }
+}
+
+// Trabado: sale despacio hacia adelante y alejándose de los obstáculos que tiene pegados.
+function unstick(k: KartState, track: Track, q: TrackQuery, cfg: KartConfig): void {
+  const sm = track.branches[q.branch].samples[q.index];
+  let ax = 0;
+  let az = 0;
+  if (Math.abs(q.lateral) > q.w / 2 + kartWallMargin(track) - STUCK_REACH && !onOtherRoad(track, q, k.x, k.z)) {
+    const side = q.lateral > 0 ? 1 : -1;
+    ax -= sm.tz * side;
+    az += sm.tx * side;
+  }
+  touchGores(k, track, STUCK_REACH, (ux, uz) => {
+    ax += ux;
+    az += uz;
+  });
+  let lat = Math.max(-1, Math.min(1, ax * sm.tz - az * sm.tx)); // + = hacia la izquierda
+  if (Math.abs(lat) < 0.3 && (ax !== 0 || az !== 0)) lat = -Math.sign(q.lateral); // encajado: hacia el centro
+  k.wallHeading = Math.atan2(sm.tx, sm.tz) + lat * WALL_DEFLECT_MAX;
+  k.wallSpeed = STUCK_EXIT_SPEED;
+  k.wallTurn = cfg.wallTurnTime * WALL_TURN_HOLD;
+  k.autoTurn = 0;
+  k.wrongTime = 0;
+  k.stuckTime = 0;
 }
 
 export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: KartConfig, dt: number): void {
@@ -171,6 +292,7 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
     }
     k.accelLong = 0;
     k.offTrack = false;
+    clearAssist(k);
     return;
   }
   // Trompo: se ignora el input, se corta Derrape y Mini-turbo; al terminar, inmunidad breve.
@@ -199,8 +321,60 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
   let fz = Math.cos(k.heading);
   let vf = k.vx * fx + k.vz * fz;
   const vf0 = vf;
+  k.wallTouch = Math.max(0, k.wallTouch - dt);
 
-  if (air) {
+  const trackDir = track.branches[q0.branch].samples[q0.index];
+  const gas = input.throttle === 1 && input.brake === 0 && !air && !spinning;
+  // Trabado: acelera y no avanza (karts atravesados, un hueco entre obstáculos).
+  k.stuckTime = gas && Math.hypot(k.vx, k.vz) < STUCK_SPEED ? k.stuckTime + dt : 0;
+  if (k.stuckTime >= cfg.stuckTime) unstick(k, track, q0, cfg);
+  // Contramano: acelera mirando para atrás; el giro va por el lado más corto o por el que pide el volante.
+  if (!gas || k.drifting || k.wallTurn > 0) {
+    k.wrongTime = 0;
+    k.autoTurn = 0;
+  } else if (k.autoTurn === 0) {
+    k.wrongTime = fx * trackDir.tx + fz * trackDir.tz < WRONG_WAY_COS ? k.wrongTime + dt : 0;
+    if (k.wrongTime >= cfg.wrongWayDelay) {
+      const short = wrap(Math.atan2(trackDir.tx, trackDir.tz) - k.heading);
+      k.autoTurn = (Math.abs(input.steer) > WRONG_WAY_STEER ? input.steer : short) >= 0 ? 1 : -1;
+      k.wrongTime = 0;
+    }
+  }
+  if (spinning) k.wallTurn = 0;
+
+  if (k.wallTurn > 0) {
+    // Salida de un choque: el rumbo va a wallHeading con un resorte crítico (sin salto) y la velocidad lo acompaña.
+    k.wallTurn = Math.max(0, k.wallTurn - dt);
+    k.driftLocked = k.driftLocked && input.drift;
+    k.driftSlide += (0 - k.driftSlide) * (1 - Math.exp(-DRIFT_SLIDE_RATE * dt));
+    if (k.boostTimeLeft > 0) k.boostTimeLeft = Math.max(0, k.boostTimeLeft - dt);
+    if (k.boostTimeLeft === 0) k.boostExtra = 0;
+    const w = 4 / cfg.wallTurnTime; // 1/s: a wallTurnTime falta < 10 % del giro
+    // El volante desvía apenas la salida, sin pelearla. Solución exacta del resorte: estable con cualquier dt.
+    const aim = k.wallHeading + (2 * k.steerSmooth * cfg.steerRate * cfg.steerAtMax) / w;
+    const err = wrap(aim - k.heading);
+    const b = w * err - k.yawRate;
+    const decay = Math.exp(-w * dt);
+    const next = (err + b * dt) * decay;
+    k.yawRate = w * next - b * decay;
+    k.heading += err - next;
+    let acc = 0;
+    if (!air) {
+      acc = (input.throttle ? cfg.accel : 0) - (input.brake ? cfg.brake : 0) - k.wallSpeed * cfg.drag;
+      const cap = offTrack ? Math.min(cfg.maxSpeed, cfg.offTrackMaxSpeed) : k.boostTimeLeft > 0 ? Infinity : cfg.maxSpeed;
+      const v0 = k.wallSpeed;
+      k.wallSpeed = Math.max(0, v0 + acc * dt);
+      if (k.wallSpeed > cap) k.wallSpeed = Math.max(cap, k.wallSpeed - (offTrack ? cfg.offTrackDecel : BOOST_FADE) * dt);
+      acc = dt > 0 ? (k.wallSpeed - v0) / dt : 0;
+    }
+    const ease = 1 - decay;
+    k.vx += (Math.sin(k.wallHeading) * k.wallSpeed - k.vx) * ease;
+    k.vz += (Math.cos(k.wallHeading) * k.wallSpeed - k.vz) * ease;
+    k.x += k.vx * dt;
+    k.z += k.vz * dt;
+    k.accelLong = acc;
+    if (k.wallTouch === 0 && Math.abs(next) < WALL_NOSE_MIN && Math.abs(k.yawRate) < 0.5) k.wallTurn = 0;
+  } else if (air) {
     // En el aire: sin Derrape, giro reducido, la velocidad horizontal no cambia (ni agarre ni arrastre).
     if (k.drifting) {
       endDrift(k);
@@ -249,12 +423,17 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
       const inward = k.steerSmooth * k.driftDir; // -1..1
       const turn = cfg.driftTurnMin + (cfg.driftTurnMax - cfg.driftTurnMin) * ((inward + 1) / 2);
       yawTarget = k.driftDir * turn * Math.max(0, Math.min(1, vf / FULL_STEER_SPEED));
-      k.driftCharge += dt * (inward >= 0 ? 1 + 0.5 * inward : 1 + 0.4 * inward);
+      if (k.wallTouch === 0) k.driftCharge += dt * (inward >= 0 ? 1 + 0.5 * inward : 1 + 0.4 * inward);
       let lvl = 0;
       for (let i = 0; i < cfg.driftLevels.length; i++) if (k.driftCharge >= cfg.driftLevels[i]) lvl = i + 1;
       k.driftLevel = lvl;
+    } else if (k.autoTurn !== 0) {
+      const left = wrap(Math.atan2(trackDir.tx, trackDir.tz) - k.heading) * k.autoTurn;
+      const rest = left < -WRONG_WAY_DONE ? left + 2 * Math.PI : left; // por el lado elegido, aunque sea el largo
+      if (rest < WRONG_WAY_DONE) k.autoTurn = 0;
+      else yawTarget = k.autoTurn * Math.min(cfg.wrongWayRate, rest * WRONG_WAY_EASE);
     } else {
-      // Giro: escala con la velocidad; en marcha atrás se invierte.
+      // Giro: escala con la velocidad; si un golpe lo lleva hacia atrás se invierte.
       const speedRatio = Math.min(1, Math.abs(vf) / cfg.maxSpeed);
       const lowSpeed = Math.min(1, Math.abs(vf) / FULL_STEER_SPEED);
       const steerScale = 1 + (cfg.steerAtMax - 1) * speedRatio;
@@ -290,12 +469,16 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
 
     // Longitudinal.
     if (input.throttle) vf += cfg.accel * dt;
-    if (input.brake) vf -= (vf > STOP_EPS ? cfg.brake : cfg.accel) * dt;
+    if (input.brake && vf > 0) vf = Math.max(0, vf - cfg.brake * dt); // el freno solo frena
+    if (vf < 0) vf = Math.min(0, vf + PUSH_BACK_DECEL * dt);
     // En Derrape el piso frena un poco más (driftDrag se suma al arrastre).
     vf -= vf * (cfg.drag + (k.drifting ? cfg.driftDrag : 0) + (spinning ? itemConfig.spinDrag : 0)) * dt;
     // Pendiente: la gravedad a lo largo del rumbo, atenuada por slopeFactor.
     const sf = q0.gx * fx + q0.gz * fz;
-    vf -= ((cfg.gravity * cfg.slopeFactor * sf) / Math.sqrt(1 + sf * sf)) * dt;
+    const pull = ((cfg.gravity * cfg.slopeFactor * sf) / Math.sqrt(1 + sf * sf)) * dt;
+    // Sin marcha atrás: la subida lo detiene pero no lo hace retroceder; con el freno puesto tampoco se va cuesta abajo.
+    if (vf > pull && !(input.brake && vf === 0)) vf -= pull;
+    else if (vf > 0) vf = 0;
 
     // Mini-turbo: empuja hacia maxSpeed + boostSpeed; al acabar, vuelve suave a maxSpeed.
     const boosting = k.boostTimeLeft > 0 && !offTrack;
@@ -306,7 +489,7 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
 
     const cap = offTrack ? Math.min(cfg.maxSpeed, cfg.offTrackMaxSpeed) : boosting ? boostTarget : cfg.maxSpeed;
     if (vf > cap) vf = Math.max(cap, vf - (offTrack ? cfg.offTrackDecel : BOOST_FADE) * dt);
-    if (vf < -cfg.reverseMax) vf = -cfg.reverseMax;
+    if (vf < -PUSH_BACK_MAX) vf = -PUSH_BACK_MAX;
 
     k.vx = fx * vf + fz * vl;
     k.vz = fz * vf - fx * vl;
@@ -321,7 +504,7 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
   k.trackHint = q.index;
   k.branch = q.branch;
   const limit = q.w / 2 + kartWallMargin(track);
-  if (Math.abs(q.lateral) > limit) {
+  if (Math.abs(q.lateral) > limit && !onOtherRoad(track, q, k.x, k.z)) {
     pushed = true;
     const sm = track.branches[q.branch].samples[q.index];
     const nx = sm.tz; // normal izquierda
@@ -330,42 +513,22 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
     const push = (Math.abs(q.lateral) - limit) * sign;
     k.x -= nx * push;
     k.z -= nz * push;
-    wallHit(k, cfg, nx * sign, nz * sign, sm.tx, sm.tz, fx, fz);
+    wallHit(k, cfg, nx * sign, nz * sign, sm, 0, input.drift, dt);
   }
-  // Separadores (islas) de los empalmes: capsulas con la colisión igual a lo visible.
-  for (const gore of track.gores) {
-    const pts = gore.pts;
-    for (let i = 0; i + 1 < pts.length || (pts.length === 1 && i === 0); i++) {
-      const a = pts[i];
-      const b = pts[Math.min(i + 1, pts.length - 1)];
-      const ex = b.x - a.x;
-      const ez = b.z - a.z;
-      const l2 = ex * ex + ez * ez;
-      const t = l2 > 0 ? Math.max(0, Math.min(1, ((k.x - a.x) * ex + (k.z - a.z) * ez) / l2)) : 0;
-      const cx = a.x + ex * t;
-      const cz = a.z + ez * t;
-      const dx = k.x - cx;
-      const dz = k.z - cz;
-      const d = Math.hypot(dx, dz);
-      const hw = a.hw + (b.hw - a.hw) * t;
-      // En la punta de una isla el radio crece con su semiancho (sin colisión invisible sobre el asfalto); el poste es entero.
-      const need = hw + (gore.kind === 'post' ? KART_HALF_W : KART_HALF_W * Math.min(1, hw / 0.8));
-      if (d >= need || Math.abs(a.y + (b.y - a.y) * t - k.y) > 2) continue;
-      const ux = d > 1e-6 ? dx / d : 1;
-      const uz = d > 1e-6 ? dz / d : 0;
-      k.x += ux * (need - d);
-      k.z += uz * (need - d);
-      pushed = true;
-      const el = Math.sqrt(l2);
-      // Poste (sin dirección): la tangente es la perpendicular a la normal; el signo lo elige wallHit según el rumbo.
-      wallHit(k, cfg, -ux, -uz, el > 0 ? ex / el : uz, el > 0 ? ez / el : -ux, fx, fz);
-    }
-  }
+  touchGores(k, track, 0, (ux, uz, depth, post) => {
+    k.x += ux * depth;
+    k.z += uz * depth;
+    pushed = true;
+    // Una isla se esquiva por el lado en que está el kart; si ahí no hay calzada, hacia el centro de su rama.
+    const sm = track.branches[q.branch].samples[q.index];
+    const side = post ? 0 : onOtherRoad(track, q, k.x, k.z) ? Math.sign(ux * sm.tz - uz * sm.tx) : -Math.sign(q.lateral);
+    wallHit(k, cfg, -ux, -uz, sm, side, input.drift, dt);
+  });
   if (pushed) {
     // Tras empujar contra una isla, vuelve a limitar contra el muro del borde.
     q = queryTrack(track, k.x, k.z, q.index, q.branch, k.y);
     const lim2 = q.w / 2 + kartWallMargin(track);
-    if (Math.abs(q.lateral) > lim2) {
+    if (Math.abs(q.lateral) > lim2 && !onOtherRoad(track, q, k.x, k.z)) {
       const sm2 = track.branches[q.branch].samples[q.index];
       const sg = q.lateral > 0 ? 1 : -1;
       const pu = (Math.abs(q.lateral) - lim2) * sg;
