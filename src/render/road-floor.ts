@@ -9,7 +9,7 @@ import { quality } from './quality';
 // (s, lateral), la clase de superficie y el peso de cada zona, y el shader dibuja losas, hiladas, chapas o grietas.
 // Los dibujos con dirección salen de (s, lateral) y siguen la curva; las manchas, de la posición en el mundo.
 
-export const FLOOR = { none: 0, road: 1, painted: 2, clean: 3, skirt: 4 }; // clase: sin dibujo de zona, asfalto, pintado encima (se ve el relieve), liso, pared
+export const FLOOR = { none: 0, road: 1, painted: 2, clean: 3, skirt: 4, inner: 5 }; // clase: sin dibujo de zona, asfalto, pintado encima (se ve el relieve), liso, pared
 
 // Zonas a lo largo de la principal (s del diseño, longitud DESIGN_LENGTH). Orden de los pesos: [ábside, metal, ceniza, cripta]; la nave es lo que falta.
 const DESIGN_LENGTH = 1961.71;

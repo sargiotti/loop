@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SHOULDER_W, WALL_T } from '../sim/track';
-import type { Branch, Gore, Track } from '../sim/track';
+import type { Branch, Gore, Track, TrackSample } from '../sim/track';
 import type { Terrain } from './terrain';
 import { CELL, buildRoadIndex, edgeCover, freeBeyond, overlap, STRIPE_RAISE, stripeLift, stripeSpans, surf, tipSpan } from './road-overlap';
 import type { RoadIndex } from './road-overlap';
@@ -49,6 +49,7 @@ const NAVE_ROAD = {
   edgeB: new THREE.Color(0xe08a2a),
 };
 export type RoadPalette = Partial<Record<keyof typeof NAVE_ROAD, number>>;
+let innerWalls = false; // la cara interior de los muros lleva dibujo propio (coordenadas en `road`)
 let C = NAVE_ROAD; // colores de la malla que se está armando (createRoadMesh)
 
 type V3 = [number, number, number];
@@ -77,10 +78,10 @@ class Mesher {
     this.tri(a, c, d, color);
   }
   // Pared vertical con su dibujo de ladrillo (ver road-floor). `uv` de cada punta: m a lo largo y m bajo el borde.
-  wallFace(a: V3, b: V3, c: V3, d: V3, color: THREE.Color, uv: [number, number][]): void {
+  wallFace(a: V3, b: V3, c: V3, d: V3, color: THREE.Color, uv: [number, number][], kind = FLOOR.skirt, extra = 0): void {
     const at = this.road.length;
     this.quad(a, b, c, d, color);
-    [0, 1, 2, 0, 2, 3].forEach((k, v) => this.road.splice(at + v * 4, 4, uv[k][0], uv[k][1], FLOOR.skirt, 0));
+    [0, 1, 2, 0, 2, 3].forEach((k, v) => this.road.splice(at + v * 4, 4, uv[k][0], uv[k][1], kind, extra));
   }
   get triangles(): number {
     return this.pos.length / 9;
@@ -283,14 +284,19 @@ interface WallEnd {
   bottom: number;
   high: boolean; // tramo elevado: lleva baranda
   s: number; // m a lo largo, para el dibujo de la pared
+  bend: number; // 1 = tramo en curva
 }
 const lift = (p: V3, up: number): V3 => [p[0], p[1] + up, p[2]];
 const mix = (p: V3, q: V3, t: number): V3 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
 const mid = (p: V3, q: V3, up: number): V3 => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2 + up, (p[2] + q[2]) / 2];
 
 function wallEnd(br: Branch, plan: Plan, i: number, k: number): WallEnd {
+  const n = br.samples.length;
+  const near = (d: number): TrackSample => br.samples[br.closed ? (i + d + n) % n : Math.max(0, Math.min(n - 1, i + d))];
+  const [p, q] = [near(-6), near(6)];
+  const bend = p.tx * q.tx + p.tz * q.tz < Math.cos(0.14) ? 1 : 0;
   const o = br.samples[i].w / 2 + SHOULDER;
-  return { in: surf(br, i, SIDES[k] * o), out: surf(br, i, SIDES[k] * (o + WALL_T)), bottom: plan.bottoms[i][k], high: br.samples[i].y > HIGH_Y, s: br.samples[i].s };
+  return { in: surf(br, i, SIDES[k] * o), out: surf(br, i, SIDES[k] * (o + WALL_T)), bottom: plan.bottoms[i][k], high: br.samples[i].y > HIGH_Y, s: br.samples[i].s, bend };
 }
 
 // Muro bajo entre dos puntas, de la cara interior hacia afuera (la pared invisible llega a esa cara), con su faldón hasta
@@ -301,7 +307,12 @@ function wallPiece(m: Mesher, a: WallEnd, b: WallEnd, side: number): void {
   const tb = lift(b.in, WALL_H);
   const ua = lift(a.out, WALL_H);
   const ub = lift(b.out, WALL_H);
-  face(ta, a.in, b.in, tb, C.wall); // cara interior
+  if (innerWalls) {
+    const s2 = a.s + Math.hypot(b.in[0] - a.in[0], b.in[2] - a.in[2]);
+    const at: [number, number][] = [[a.s, 0], [a.s, WALL_H], [s2, WALL_H], [s2, 0]];
+    if (side > 0) m.wallFace(ta, a.in, b.in, tb, C.wall, at, FLOOR.inner, a.bend);
+    else m.wallFace(ta, tb, b.in, a.in, C.wall, [at[0], at[3], at[2], at[1]], FLOOR.inner, a.bend);
+  } else face(ta, a.in, b.in, tb, C.wall); // cara interior
   face(ta, tb, ub, ua, C.wallTop);
   face(ua, ub, b.out, a.out, C.wall); // cara exterior
   // Del pie al suelo. La longitud se cuenta desde la s de `a`: en el cierre de la vuelta la de `b` vuelve a 0.
@@ -353,7 +364,7 @@ function buildMouthWalls(track: Track, plans: Plan[], group: THREE.Group, mat: T
           const p = surf(br, tip, lat);
           return [p[0] + sm.tx * along, p[1] + sm.slope * along, p[2] + sm.tz * along];
         };
-        path.splice(1, 0, { in: at(SIDES[k] * o, out), out: at(SIDES[k] * (o + WALL_T), out - inward * WALL_T), bottom: Math.min(em.bottom, eb.bottom), high: em.high, s: em.s + Math.abs(out) });
+        path.splice(1, 0, { in: at(SIDES[k] * o, out), out: at(SIDES[k] * (o + WALL_T), out - inward * WALL_T), bottom: Math.min(em.bottom, eb.bottom), high: em.high, s: em.s + Math.abs(out), bend: 0 });
       }
       // Piso entre el muro nuevo y la calzada: los pies del muro y los mismos puntos corridos hacia adentro.
       const inner = (b: Branch, i: number): V3 => surf(b, i, SIDES[k] * (b.samples[i].w / 2 - 0.5));
@@ -667,7 +678,8 @@ function buildPillars(track: Track, terrain: Terrain | undefined, group: THREE.G
 }
 
 // `palette`: colores del Mundo; lo que falta sale de los de Nave Quemada.
-export function createRoadMesh(track: Track, terrain?: Terrain, palette: RoadPalette = {}): THREE.Group {
+export function createRoadMesh(track: Track, terrain?: Terrain, palette: RoadPalette = {}, drawInner = false): THREE.Group {
+  innerWalls = drawInner;
   C = { ...NAVE_ROAD };
   for (const [k, hex] of Object.entries(palette)) C[k as keyof typeof NAVE_ROAD] = new THREE.Color(hex);
   const group = new THREE.Group();

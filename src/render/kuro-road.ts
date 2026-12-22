@@ -37,7 +37,16 @@ float kLine(float d, float w, float f) { return clamp((w - d) / f + 0.5, 0.0, 1.
 `;
 
 const BODY = /* glsl */ `
-if (vRoad.z > 3.5) {
+if (vRoad.z > 4.5) {
+  // Cara interior del muro: tubo de neón corrido, celeste en las rectas, rosa en las curvas y verde en el canal.
+  vec2 p = vRoad.xy;
+  vec2 f = max(vec2(length(vec2(dFdx(p.x), dFdy(p.x))), length(vec2(dFdx(p.y), dFdy(p.y)))), 1e-4);
+  vec3 neon = p.x > 1640.0 && p.x < 1832.0 ? vec3(0.08, 0.9, 0.38) : (vRoad.w > 0.5 ? vec3(1.0, 0.06, 0.38) : vec3(0.03, 0.75, 0.85));
+  float gap = 1.0 - kLine(abs(fract(p.x / 6.0) - 0.5) * 6.0, 0.12, f.x);
+  float tube = kLine(abs(p.y - 0.26), 0.055, f.y) * gap;
+  diffuseColor.rgb *= 0.9 - 0.4 * (1.0 - gap);
+  roadGlow = neon * (tube * 1.1 + 0.2 * exp(-abs(p.y - 0.26) * 5.0));
+} else if (vRoad.z > 3.5) {
   // Muro de contención: paños de hormigón, manchas y un tubo de neón bajo la cornisa. x = s, y = m bajo el borde.
   vec2 p = vRoad.xy;
   vec2 f = max(vec2(length(vec2(dFdx(p.x), dFdy(p.x))), length(vec2(dFdx(p.y), dFdy(p.y)))), 1e-4);
@@ -74,12 +83,35 @@ if (vRoad.z > 3.5) {
   float along = market ? (fract((p.x - 250.5) / 19.0) - 0.5) * 19.0 : p.x - 14.0 - 24.0 * k;
   float across = market ? p.y * 0.55 : p.y - (mod(k, 2.0) < 0.5 ? -1.0 : 1.0) * 6.5;
   vec3 lamp = market ? vec3(1.0, 0.5, 0.25) : (vWPos.y > 10.0 ? vec3(1.0, 0.2, 0.55) : (mod(k, 4.0) < 1.5 ? vec3(0.12, 0.75, 0.9) : vec3(1.0, 0.62, 0.3)));
-  float r2 = (along * along + across * across) / 30.0;
-  roadGlow = lamp * (0.075 * exp(-r2) + 0.035 * step(r2, 0.75)) * (1.0 + patchy);
+  if (p.x > 1640.0 && p.x < 1832.0) lamp = vec3(0.2, 0.95, 0.5); // canal
+  float r2 = (along * along + across * across) / (market ? 34.0 : 13.0);
+  roadGlow = lamp * (market ? 0.05 : 0.085) * exp(-r2) * (1.0 + patchy);
 } else {
   roadGlow = diffuseColor.rgb * 0.3; // pianos, pads y rayas: pintura que se lee de noche
 }
 `;
+
+// Normales continuas en la calzada: con caras planas, los peraltes torcidos vistos al ras se llenaban de tinta falsa.
+function smoothFloor(g: THREE.BufferGeometry): void {
+  const pos = g.getAttribute('position');
+  const nor = g.getAttribute('normal');
+  const road = g.getAttribute('road');
+  if (!road) return;
+  const sums = new Map<string, THREE.Vector3>();
+  const n = new THREE.Vector3();
+  const floor = (i: number): boolean => road.getZ(i) > 0.5 && road.getZ(i) < 3.5 && nor.getY(i) > 0.6;
+  const key = (i: number): string => `${Math.round(pos.getX(i) * 20)},${Math.round(pos.getY(i) * 4)},${Math.round(pos.getZ(i) * 20)}`;
+  for (let i = 0; i < pos.count; i++) {
+    if (!floor(i)) continue;
+    const k = key(i);
+    (sums.get(k) ?? sums.set(k, new THREE.Vector3()).get(k)!).add(n.fromBufferAttribute(nor, i));
+  }
+  for (let i = 0; i < pos.count; i++) {
+    if (!floor(i)) continue;
+    n.copy(sums.get(key(i))!).normalize();
+    nor.setXYZ(i, n.x, n.y, n.z);
+  }
+}
 
 function dress(road: THREE.Object3D): void {
   const done = new Set<THREE.Material>();
@@ -87,6 +119,7 @@ function dress(road: THREE.Object3D): void {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
     m.receiveShadow = true;
+    smoothFloor(m.geometry);
     const mat = m.material as THREE.MeshStandardMaterial;
     if (!mat.vertexColors || done.has(mat)) return;
     done.add(mat);
@@ -134,7 +167,7 @@ function pavingTexture(): THREE.CanvasTexture {
 
 export function createKuroRoad(track: Track): THREE.Group {
   const terrain = getKuroTerrain(track);
-  const group = createRoadMesh(track, terrain, PALETTE);
+  const group = createRoadMesh(track, terrain, PALETTE, true);
   dress(group);
   const { ground, under } = terrain.mesh(terrainCell(quality.level === 'low'), pavingTexture());
   (ground.material as THREE.MeshStandardMaterial).color.set(0xffffff);

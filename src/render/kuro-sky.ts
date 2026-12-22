@@ -53,9 +53,9 @@ void main() {
   col += star * 0.55 * smoothstep(0.25, 0.5, h);
   // Luna con dos manchas y halo.
   float md = dot(d, uMoon);
-  float disc = smoothstep(0.9924, 0.993, md);
+  float disc = smoothstep(0.9957, 0.9961, md);
   vec3 off = d - uMoon;
-  float spots = step(length(off - vec3(0.03, 0.03, 0.0)), 0.03) + step(length(off + vec3(0.045, 0.02, 0.0)), 0.018);
+  float spots = step(length(off - vec3(0.022, 0.022, 0.0)), 0.022) + step(length(off + vec3(0.033, 0.015, 0.0)), 0.013);
   col += vec3(0.5, 0.36, 0.8) * pow(max(md, 0.0), 60.0) * 0.45;
   col = mix(col, vec3(0.98, 0.92, 0.86) - 0.13 * min(spots, 1.0), disc);
   // Reflectores: conos finos que salen del horizonte y se mecen.

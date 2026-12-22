@@ -9,6 +9,7 @@ const VERT = /* glsl */ `
 #include <common>
 #include <fog_pars_vertex>
 uniform float uTime;
+uniform vec3 uRise; // corrimiento por el viento, altura y vaivén (m)
 attribute vec2 aStrip; // lado (-1..1) y altura (0..1)
 attribute vec2 aSmoke; // radio de la boca y fase
 varying vec2 vStrip;
@@ -16,9 +17,9 @@ varying float vHalf;
 varying float vPhase;
 vec3 axis(float t) {
   vec3 c = position;
-  c.x += 52.0 * pow(t, 1.4) + sin(t * 5.0 - uTime * 0.35 + aSmoke.y) * 3.0 * t;
-  c.y += 46.0 * t;
-  c.z += 13.0 * pow(t, 1.4) + cos(t * 4.0 - uTime * 0.3 + aSmoke.y) * 2.5 * t;
+  c.x += uRise.x * pow(t, 1.4) + sin(t * 5.0 - uTime * 0.35 + aSmoke.y) * uRise.z * t;
+  c.y += uRise.y * t;
+  c.z += uRise.x * 0.25 * pow(t, 1.4) + cos(t * 4.0 - uTime * 0.3 + aSmoke.y) * uRise.z * 0.83 * t;
   return c;
 }
 void main() {
@@ -37,6 +38,9 @@ const FRAG = /* glsl */ `
 #include <common>
 #include <fog_pars_fragment>
 uniform float uTime;
+uniform vec3 uDark;
+uniform vec3 uLight;
+uniform float uAlpha;
 varying vec2 vStrip;
 varying float vHalf;
 varying float vPhase;
@@ -61,16 +65,19 @@ void main() {
   if (a <= 0.0) discard;
   // Dos tonos: claro del lado del sol, con su propio borde de volutas.
   float lit = step(u, -0.12 + 0.5 * puffs(s * 0.8 + 11.0) - 0.3);
-  vec3 col = mix(vec3(0.17, 0.145, 0.125), vec3(0.38, 0.27, 0.18), lit);
-  col = mix(vec3(0.102, 0.09, 0.08), col, smoothstep(px * 1.6, px * 2.6, edge));
-  gl_FragColor = vec4(pow(col, vec3(2.2)), a * 0.94 * (1.0 - smoothstep(0.8, 1.0, t)));
+  vec3 col = mix(uDark, uLight, lit);
+  col = mix(uDark * 0.6, col, smoothstep(px * 1.6, px * 2.6, edge));
+  gl_FragColor = vec4(pow(col, vec3(2.2)), a * uAlpha * (1.0 - smoothstep(0.8, 1.0, t)));
   #include <fog_fragment>
   #include <colorspace_fragment>
 }`;
 
 export interface SmokeSource { x: number; y: number; z: number; r: number } // boca de la chimenea
 
-export function createSmoke(sources: SmokeSource[]): { mesh: THREE.Mesh; update(time: number): void } {
+export interface SmokeStyle { rise: [number, number, number]; dark: [number, number, number]; light: [number, number, number]; alpha: number }
+const CHIMNEY: SmokeStyle = { rise: [52, 46, 3], dark: [0.17, 0.145, 0.125], light: [0.38, 0.27, 0.18], alpha: 0.94 };
+
+export function createSmoke(sources: SmokeSource[], style = CHIMNEY): { mesh: THREE.Mesh; update(time: number): void } {
   const pos: number[] = [];
   const strip: number[] = [];
   const smoke: number[] = [];
@@ -97,7 +104,7 @@ export function createSmoke(sources: SmokeSource[]): { mesh: THREE.Mesh; update(
   const mat = new THREE.ShaderMaterial({
     vertexShader: VERT,
     fragmentShader: FRAG,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: { value: 0 } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: { value: 0 }, uRise: { value: new THREE.Vector3(...style.rise) }, uDark: { value: new THREE.Vector3(...style.dark) }, uLight: { value: new THREE.Vector3(...style.light) }, uAlpha: { value: style.alpha } },
     fog: true,
     transparent: true, // el pase de tinta no lo dibuja: el borde lo pone el shader
     depthWrite: false,

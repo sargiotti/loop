@@ -5,6 +5,10 @@ import { canvasTex, lateralPt, Layer, loadPiece, patchHeightFog, rng, tightCurve
 import type { Chunk, Piece, Scenery, SceneryRig } from './scenery';
 import { createKuroSky } from './kuro-sky';
 import { getKuroTerrain } from './kuro-road';
+import { adsTexture, canalMaterial, glyph, icon, ICONS, screenMaterial } from './kuro-ads';
+import { createSmoke } from './smoke';
+import type { SmokeSource } from './smoke';
+import { GROUND_Y } from './terrain';
 import { quality } from './quality';
 
 // Ambientación de Kuro City (K-03/K-04): edificios con ventanas y carteles, mercado, azoteas, cartel gigante del salto,
@@ -14,7 +18,7 @@ import { quality } from './quality';
 const HAZE = 0x2c1b52;
 const NEON = { pink: 0xff2f8e, cyan: 0x1fe0ee, yellow: 0xffe23a };
 const EDGE = SHOULDER_W + WALL_T; // del asfalto a la cara exterior del muro
-const PIECES = ['templo', 'puerta', 'puesto_a', 'puesto_b', 'expendedora', 'tanque', 'fachada'] as const;
+const PIECES = ['templo', 'puerta', 'puesto_a', 'expendedora', 'tanque', 'fachada'] as const;
 const low = quality.level === 'low';
 
 // ---- medidas contra la Pista ------------------------------------------------------------------------------
@@ -210,88 +214,81 @@ function facadeMaterial(): THREE.MeshStandardMaterial {
 
 // ---- carteles ---------------------------------------------------------------------------------------------
 
-// Signo inventado en un cuadro de lado s: trazos sobre una grilla de 3 x 3.
-function glyph(g: CanvasRenderingContext2D, x: number, y: number, s: number, r: () => number): void {
-  const at = (i: number, j: number): [number, number] => [x + (i * s) / 2, y + (j * s) / 2];
-  g.beginPath();
-  const n = 3 + Math.floor(r() * 3);
-  for (let k = 0; k < n; k++) {
-    const i = Math.floor(r() * 3);
-    const j = Math.floor(r() * 3);
-    g.moveTo(...at(i, j));
-    if (r() < 0.5) g.lineTo(...at(i === 2 ? 0 : 2, j));
-    else {
-      g.lineTo(...at(i, j === 2 ? 0 : 2));
-      if (r() < 0.5) g.lineTo(...at((i + 1) % 3, j === 2 ? 0 : 2));
-    }
-  }
-  g.stroke();
-}
-const V_SIGNS = 8; // verticales de 128 x 512 en la mitad de arriba
-const H_SIGNS = 8; // apaisados de 256 x 256/2 en la de abajo
+const V_SIGNS = 16; // verticales de 128 x 512
+const H_SIGNS = 16; // apaisados de 256 x 128
+const ATLAS_W = 2048;
 function signAtlas(): THREE.CanvasTexture {
   const r = rng(4242);
   const css = ['#ff2f8e', '#1fe0ee', '#ffe23a', '#ff5a3c'];
-  const t = canvasTex(1024, (g) => {
-    g.fillStyle = '#120d20';
-    g.fillRect(0, 0, 1024, 1024);
-    g.lineJoin = g.lineCap = 'round';
-    const panel = (x: number, y: number, w: number, h: number, k: number): [string, string] => {
-      const c = css[k % css.length];
-      const solid = k % 3 !== 1;
-      g.fillStyle = solid ? c : '#1a1230';
-      g.fillRect(x + 4, y + 4, w - 8, h - 8);
-      g.strokeStyle = solid ? '#fff6ea' : c;
-      g.lineWidth = 7;
-      g.strokeRect(x + 13, y + 13, w - 26, h - 26);
-      return [c, solid ? '#1a1024' : c];
-    };
-    for (let k = 0; k < V_SIGNS; k++) {
-      const [, ink] = panel(k * 128, 0, 128, 512, k);
-      g.strokeStyle = ink;
-      g.lineWidth = 11;
-      for (let j = 0; j < 5; j++) glyph(g, k * 128 + 38, 42 + j * 90, 52, r);
-    }
-    for (let k = 0; k < H_SIGNS; k++) {
-      const x = (k % 4) * 256;
-      const y = 512 + Math.floor(k / 4) * 128;
-      const [, ink] = panel(x, y, 256, 128, k + 1);
-      g.strokeStyle = ink;
-      g.lineWidth = 10;
-      for (let j = 0; j < 4; j++) glyph(g, x + 34 + j * 52, y + 42, 38, r);
-    }
-    // Flecha doble de curva (apunta a la derecha) y tablero de bifurcación.
-    g.fillStyle = '#17102a';
-    g.fillRect(0, 768, 512, 256);
-    g.strokeStyle = '#ff2f8e';
-    g.lineWidth = 12;
-    g.strokeRect(12, 780, 488, 232);
-    g.fillStyle = '#ff2f8e';
-    for (const x of [90, 240]) {
-      g.beginPath();
-      g.moveTo(x, 810); g.lineTo(x + 70, 810); g.lineTo(x + 160, 896); g.lineTo(x + 70, 982); g.lineTo(x, 982); g.lineTo(x + 90, 896);
-      g.closePath();
-      g.fill();
-    }
-    g.fillStyle = '#17102a';
-    g.fillRect(512, 768, 256, 256);
-    g.strokeStyle = g.fillStyle = '#1fe0ee';
-    g.strokeRect(524, 780, 232, 232);
+  const cv = document.createElement('canvas');
+  cv.width = ATLAS_W;
+  cv.height = 1024;
+  const g = cv.getContext('2d') as CanvasRenderingContext2D;
+  g.fillStyle = '#120d20';
+  g.fillRect(0, 0, ATLAS_W, 1024);
+  g.lineJoin = g.lineCap = 'round';
+  const panel = (x: number, y: number, w: number, h: number, k: number): string => {
+    const c = css[k % css.length];
+    const solid = k % 3 !== 1;
+    g.fillStyle = solid ? c : '#1a1230';
+    g.fillRect(x + 4, y + 4, w - 8, h - 8);
+    g.strokeStyle = solid ? '#fff6ea' : c;
+    g.lineWidth = 7;
+    g.strokeRect(x + 13, y + 13, w - 26, h - 26);
+    return solid ? '#1a1024' : c;
+  };
+  for (let k = 0; k < V_SIGNS; k++) {
+    const ink = panel(k * 128, 0, 128, 512, k);
+    g.strokeStyle = g.fillStyle = ink;
+    const pic = k % 2 === 0;
+    if (pic) icon(g, ICONS[(k / 2) % ICONS.length], k * 128 + 64, 78, 78);
+    g.strokeStyle = ink;
+    g.lineWidth = 11;
+    for (let j = pic ? 1 : 0; j < 5; j++) glyph(g, k * 128 + 38, 42 + j * 90, 52, r);
+  }
+  for (let k = 0; k < H_SIGNS; k++) {
+    const x = (k % 8) * 256;
+    const y = 512 + Math.floor(k / 8) * 128;
+    const ink = panel(x, y, 256, 128, k + 1);
+    g.strokeStyle = g.fillStyle = ink;
+    const pic = k % 2 === 1;
+    if (pic) icon(g, ICONS[((k - 1) / 2) % ICONS.length], x + 62, y + 64, 74);
+    g.strokeStyle = ink;
+    g.lineWidth = 10;
+    for (let j = pic ? 1.6 : 0; j < 4; j++) glyph(g, x + 34 + j * 52, y + 42, 38, r);
+  }
+  // Flecha doble de curva (apunta a la derecha) y tablero de bifurcación.
+  g.fillStyle = '#17102a';
+  g.fillRect(0, 768, 512, 256);
+  g.strokeStyle = '#ff2f8e';
+  g.lineWidth = 12;
+  g.strokeRect(12, 780, 488, 232);
+  g.fillStyle = '#ff2f8e';
+  for (const x of [90, 240]) {
     g.beginPath();
-    g.moveTo(560, 872); g.lineTo(640, 872); g.lineTo(640, 830); g.lineTo(724, 896); g.lineTo(640, 962); g.lineTo(640, 920); g.lineTo(560, 920);
+    g.moveTo(x, 810); g.lineTo(x + 70, 810); g.lineTo(x + 160, 896); g.lineTo(x + 70, 982); g.lineTo(x, 982); g.lineTo(x + 90, 896);
     g.closePath();
     g.fill();
-    g.fillStyle = '#241a3a'; // liso: cantos y dorsos
-    g.fillRect(768, 768, 256, 256);
-  });
-  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  g.fillStyle = '#17102a';
+  g.fillRect(512, 768, 256, 256);
+  g.strokeStyle = g.fillStyle = '#1fe0ee';
+  g.strokeRect(524, 780, 232, 232);
+  g.beginPath();
+  g.moveTo(560, 872); g.lineTo(640, 872); g.lineTo(640, 830); g.lineTo(724, 896); g.lineTo(640, 962); g.lineTo(640, 920); g.lineTo(560, 920);
+  g.closePath();
+  g.fill();
+  g.fillStyle = '#241a3a'; // liso: cantos y dorsos
+  g.fillRect(768, 768, 256, 256);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
 }
 type UV = [number, number, number, number]; // u0, v0, u1, v1
-const px = (x: number, y: number, w: number, h: number): UV => [x / 1024, 1 - (y + h) / 1024, (x + w) / 1024, 1 - y / 1024];
+const px = (x: number, y: number, w: number, h: number): UV => [x / ATLAS_W, 1 - (y + h) / 1024, (x + w) / ATLAS_W, 1 - y / 1024];
 const uvV = (k: number): UV => px(k * 128, 0, 128, 512);
-const uvH = (k: number): UV => px((k % 4) * 256, 512 + Math.floor(k / 4) * 128, 256, 128);
+const uvH = (k: number): UV => px((k % 8) * 256, 512 + Math.floor(k / 8) * 128, 256, 128);
 const UV_CURVE = px(0, 768, 512, 256);
 const UV_FORK = px(512, 768, 256, 256);
 const UV_FLAT = px(840, 840, 64, 64);
@@ -337,7 +334,8 @@ const SIGN_COLORS = [NEON.pink, NEON.cyan, NEON.yellow, 0xff5a3c];
 
 // De noche, lo muy saturado y claro de la textura (neones, faroles, vidrieras) se ve encendido.
 // `tint` lleva el resto de la pieza a los violetas de la noche; `glow` = cuánto brilla lo encendido.
-function lightUp(p: Piece, tint: string, glow: number, base = 0): void {
+// `flat` acerca lo apagado a un color parejo (menos líneas de tinta); `swizzle` cambia el orden de los canales.
+function lightUp(p: Piece, { tint, glow, base = 0, flat = 0, swizzle = 'rgb' }: Look): void {
   if (p.mat.userData.kuroLit) return;
   p.mat.userData.kuroLit = true;
   p.mat.onBeforeCompile = (sh) => {
@@ -345,19 +343,34 @@ function lightUp(p: Piece, tint: string, glow: number, base = 0): void {
       .replace('#include <map_fragment>', `#include <map_fragment>
 vec3 kGlow;
 {
-  vec3 c = diffuseColor.rgb;
+  vec3 c = diffuseColor.${swizzle};
   float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
   float vivid = smoothstep(0.3, 0.5, hi - lo) * smoothstep(0.35, 0.6, hi);
   float cream = smoothstep(0.62, 0.8, c.r) * smoothstep(0.5, 0.68, c.g);
   float on = max(vivid, cream * 0.8);
   kGlow = c * on * ${glow.toFixed(2)};
-  diffuseColor.rgb *= mix(vec3(${tint}), vec3(1.0), on);
+  diffuseColor.rgb = mix(mix(c, vec3(0.3), ${flat.toFixed(2)}) * vec3(${tint}), c, on);
   kGlow += diffuseColor.rgb * ${base.toFixed(2)};
 }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += kGlow;');
   };
-  p.mat.customProgramCacheKey = () => `kuro-lit|${tint}|${glow}|${base}`;
+  p.mat.customProgramCacheKey = () => `kuro-lit|${tint}|${glow}|${base}|${flat}|${swizzle}`;
   p.mat.needsUpdate = true;
+}
+
+// Copias de una pieza con otra luz. Se guardan: los niveles de detalle se calculan una sola vez por pieza.
+interface Look { tint: string; glow: number; base?: number; flat?: number; swizzle?: string }
+const variants = new Map<string, Piece>();
+function variant(p: Piece, look: Look): Piece {
+  const key = `${p.name}|${JSON.stringify(look)}`;
+  let v = variants.get(key);
+  if (!v) {
+    const mat = p.mat.clone();
+    mat.userData = {};
+    variants.set(key, (v = { ...p, mat }));
+    lightUp(v, look);
+  }
+  return v;
 }
 
 // ---- escena -----------------------------------------------------------------------------------------------
@@ -370,11 +383,12 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
     return p;
   })));
   const P = Object.fromEntries(PIECES.map((n, i) => [n, loaded[i]])) as Record<(typeof PIECES)[number], Piece>;
-  for (const n of PIECES) {
-    if (n === 'templo') lightUp(P[n], '3.4, 0.75, 0.8', 1.5, 0.45);
-    else if (n === 'fachada' || n === 'tanque') lightUp(P[n], '0.62, 0.55, 0.86', 0.85);
-    else lightUp(P[n], '0.9, 0.85, 1.0', 0.8);
-  }
+  lightUp(P.templo, { tint: '3.4, 0.75, 0.8', glow: 1.5, base: 0.45 });
+  lightUp(P.puerta, { tint: '0.9, 0.85, 1.0', glow: 0.8 });
+  lightUp(P.expendedora, { tint: '0.9, 0.85, 1.0', glow: 0.8 });
+  lightUp(P.tanque, { tint: '0.95, 0.6, 0.8', glow: 0.85 });
+  const HOUSES = ['1.05, 0.42, 0.5', '0.35, 0.68, 0.85', '0.95, 0.66, 0.42'].map((tint) => variant(P.fachada, { tint, glow: 0.95, flat: 0.45 }));
+  const STALLS = ['rgb', 'bgr', 'grb'].map((swizzle) => variant(P.puesto_a, { tint: '1.0, 0.9, 1.0', glow: 0.95, swizzle }));
   (P.templo.mat as THREE.MeshToonMaterial).fog = false; // hito: se recorta contra el cielo desde lejos
   const group = new THREE.Group();
   const main = track.branches[0];
@@ -403,11 +417,23 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
   const layers = {
     templo: new Layer(P.templo, { outline: false, shadow: false }),
     puerta: new Layer(P.puerta, { outline: false, shadow: false }),
-    puesto_a: new Layer(P.puesto_a, { outline: false, loose: 1, lod: true, l1: 35, l2: 80, shadow: false }),
-    puesto_b: new Layer(P.puesto_b, { outline: false, loose: 1, lod: true, l1: 35, l2: 80, shadow: false }),
     expendedora: new Layer(P.expendedora, { outline: false, loose: 1, lod: true, l1: 35, l2: 80, shadow: false }),
     tanque: new Layer(P.tanque, { outline: false, loose: 1, lod: true, l1: 45, l2: 100, shadow: false }),
-    fachada: new Layer(P.fachada, { outline: false, loose: 1, lod: true, l1: 50, l2: 110, reach: 16, shadow: false }),
+  };
+
+  const houses = HOUSES.map((p) => new Layer(p, { outline: false, loose: 1, lod: true, l1: 75, l2: 170, reach: 16, shadow: false }));
+  const food = STALLS.map((p) => new Layer(p, { outline: false, loose: 1, lod: true, l1: 35, l2: 80, shadow: false }));
+  const steam: SmokeSource[] = [];
+  // Cartel al azar que no esté ya a la vista: el mismo dibujo no se repite a menos de 140 m.
+  const used: { k: string; x: number; z: number }[] = [];
+  const freshSign = (kind: string, n: number, x: number, z: number): number => {
+    let k = 0;
+    for (let t = 0; t < 40; t++) {
+      k = Math.floor(r() * n);
+      if (!used.some((u) => u.k === kind + k && Math.hypot(u.x - x, u.z - z) < 140 - t * 3)) break;
+    }
+    used.push({ k: kind + k, x, z });
+    return k;
   };
 
   // Tren elevado: corredor recto de este a oeste, por encima de todo.
@@ -438,19 +464,22 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
       taken.push({ x, z, yaw: 0, w: 6, d: 6 });
     }
   }
+  let turn = 0;
   const stalls = (from: number, to: number, step: number): void => {
     for (let s = from; s < to; s += step) {
       const sm = at(s);
       for (const side of [1, -1]) {
         const k = r();
-        const kind = k < 0.5 ? 'puesto_a' : k < 0.75 ? 'expendedora' : 'puesto_b';
-        const size = kind === 'puesto_a' ? [6.6, 4.4] : kind === 'puesto_b' ? [6, 4.3] : [3.8, 1.5];
+        const stall = k < 0.68;
+        const size = stall ? [6.6, 4.4] : [3.8, 1.5];
         const lat = side * (sm.w / 2 + EDGE + 0.8 + size[1] / 2);
         const [x, z] = lateralPt(sm, lat);
         const b: Box = { x, z, yaw: yawTo(-side * sm.tz, side * sm.tx), w: size[0], d: size[1] };
         const y = seat(b) + 0.35;
         if (!space.free(b, y, y + 6) || taken.some((o) => boxesTouch(o, b))) continue;
-        layers[kind].add(x, y, z, b.yaw, kind === 'puesto_a' ? 6.6 : kind === 'puesto_b' ? 6.2 : 3.8);
+        if (stall) food[turn++ % food.length].add(x, y, z, b.yaw, 6.6);
+        else layers.expendedora.add(x, y, z, b.yaw, 3.8);
+        if (stall && turn % 3 === 0) steam.push({ x, y: y + 4.6, z, r: 0.4 });
         taken.push(b);
       }
     }
@@ -484,28 +513,8 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
   }
 
   // ---- cartel gigante del salto: marco con pantallas que el kart atraviesa en el aire ----
-  const screens: THREE.Mesh[] = [];
-  const screenMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } },
-    vertexShader: 'varying vec2 vP;\nvoid main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: /* glsl */ `
-uniform float uTime;
-varying vec2 vP;
-float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-void main() {
-  float t = floor(uTime * 2.0) / 2.0;
-  float row = floor(vP.y / 1.5);
-  vec2 p = vec2(vP.x + uTime * (2.0 + 3.0 * h(vec2(row, 1.0))) * (h(vec2(row, 2.0)) < 0.5 ? -1.0 : 1.0), vP.y);
-  vec2 id = vec2(floor(p.x / 3.2), row);
-  float k = h(id + 0.5);
-  vec3 c = k < 0.42 ? vec3(0.78, 0.03, 0.42) : (k < 0.7 ? vec3(0.02, 0.62, 0.78) : (k < 0.78 ? vec3(0.95, 0.75, 0.05) : vec3(0.16, 0.03, 0.34)));
-  vec2 f = fract(vec2(p.x / 3.2, vP.y / 1.5));
-  c *= step(0.06, f.y) * step(0.03, f.x);
-  c *= 0.86 + 0.14 * step(0.5, fract(vP.y * 3.0 + t));
-  gl_FragColor = vec4(c, 1.0);
-  #include <colorspace_fragment>
-}`,
-  });
+  const ads = adsTexture(rng(77));
+  const screenMat = screenMaterial(ads);
   const jump = track.branches.find((b) => b.id === 'cartel');
   if (jump?.holes[0]) {
     const [h0, h1] = jump.holes[0];
@@ -516,20 +525,19 @@ void main() {
     const base = lipY - 1;
     const open = lipY + 11; // borde de arriba del hueco
     const W = 9;
-    const place = (lat: number, y: number, w: number, h: number): void => {
+    const place = (lat: number, y: number, w: number, h: number, slot: number): void => {
       const [x, z] = lateralPt(sm, lat);
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h).translate(lat, y, 0), screenMat);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), screenMat);
+      m.geometry.setAttribute('slot', new THREE.Float32BufferAttribute([slot, slot, slot, slot], 1));
       m.position.set(x - sm.tx * 0.75, y, z - sm.tz * 0.75);
-      m.geometry.translate(-lat, -y, 0);
       m.rotation.y = yaw;
       m.name = 'screen';
-      screens.push(m);
       group.add(m);
       block(x, z).add({ x, z, yaw, w: w + 0.8, d: 1.2 }, y - h / 2 - 0.4, h + 0.8, IRON);
     };
-    place(half + W / 2, base + (open - base) / 2, W, open - base);
-    place(-half - W / 2, base + (open - base) / 2, W, open - base);
-    place(0, open + 4, 2 * (half + W), 7);
+    place(half + W / 2, base + (open - base) / 2, W, open - base, 0);
+    place(-half - W / 2, base + (open - base) / 2, W, open - base, 1);
+    place(0, open + 4, 2 * (half + W), 7, 2);
     for (const lat of [half + 1.2, half + W - 1.2, -half - 1.2, -half - W + 1.2]) {
       const [x, z] = lateralPt(sm, lat);
       const y0 = terrain.heightAt(x, z) - 0.5;
@@ -632,13 +640,137 @@ void main() {
     taken.push({ x, z, yaw: 0, w: 3, d: 3 });
   });
 
+  // ---- canal: desagüe lleno a los dos lados de la calle, con caños y puentecitos ----
+  const CANAL: [number, number] = [1640, 1832];
+  const GREEN = 0x3dff9a;
+  const fogColor = { value: new THREE.Color(HAZE) };
+  const water = canalMaterial(fogColor);
+  {
+    const WIDE = 8;
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const STEP = 4;
+    const open = (sm: TrackSample): boolean => !main.samples.some((o) => Math.abs(o.s - sm.s) > 60 && Math.abs(o.y - sm.y) < 7 && Math.hypot(o.x - sm.x, o.z - sm.z) < sm.w / 2 + EDGE + WIDE + o.w / 2 + EDGE + 1);
+    for (const side of [1, -1]) {
+      const section = (s: number): { a: THREE.Vector3; b: THREE.Vector3; sm: TrackSample } => {
+        const sm = at(s);
+        const e = sm.w / 2 + EDGE;
+        const y = sm.y - side * e * Math.tan(sm.bank) + 0.3;
+        const [ax, az] = lateralPt(sm, side * (e + 0.02));
+        const [bx, bz] = lateralPt(sm, side * (e + WIDE));
+        return { a: new THREE.Vector3(ax, y, az), b: new THREE.Vector3(bx, y, bz), sm };
+      };
+      for (let s = CANAL[0], i = 0; s < CANAL[1]; s += STEP, i++) {
+        const p = section(s);
+        const q = section(s + STEP);
+        if (!open(p.sm) || !open(q.sm)) continue;
+        const quad = side > 0 ? [p.a, q.a, q.b, p.a, q.b, p.b] : [p.a, q.b, q.a, p.a, p.b, q.b];
+        for (const v of quad) {
+          pos.push(v.x, v.y, v.z);
+          uv.push(v === p.a || v === q.a ? 0 : WIDE, v === p.a || v === p.b ? s : s + STEP);
+        }
+        // Borde de afuera, hasta el suelo.
+        const mid = p.b.clone().add(q.b).multiplyScalar(0.5);
+        const yaw = yawTo(-side * p.sm.tz, side * p.sm.tx);
+        const len = p.b.distanceTo(q.b) + 0.3;
+        const out = block(mid.x, mid.z);
+        const edge: Box = { x: mid.x, z: mid.z, yaw, w: len, d: 0.7 };
+        const top = Math.max(p.b.y, q.b.y) + 0.45;
+        out.add(edge, GROUND_Y - 0.4, top - GROUND_Y + 0.4, CONCRETE);
+        out.add({ ...edge, d: 0.3 }, top, 0.14, col(GREEN), KIND.glow);
+        taken.push({ x: (p.a.x + mid.x) / 2, z: (p.a.z + mid.z) / 2, yaw, w: len, d: WIDE });
+        // Caño que descarga.
+        if (i % 9 === (side > 0 ? 3 : 7)) {
+          const n = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+          out.add({ x: mid.x, z: mid.z, yaw, w: 3, d: 1.6 }, top, 2.3, IRON);
+          const mouth = mid.clone().addScaledVector(n, 0.4).setY(top + 1.3);
+          out.beam(mouth, mouth.clone().addScaledVector(n, 1), 1.3, col(0x4a3f74));
+          const fall = mouth.clone().addScaledVector(n, 1.05);
+          out.add({ x: fall.x, z: fall.z, yaw, w: 0.9, d: 0.25 }, mid.y - 0.1, top + 1.5 - mid.y, col(0x2fae86), KIND.glow);
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    group.add(Object.assign(new THREE.Mesh(g, water), { name: 'canal' }));
+    // Un puentecito cada ~60 m, corrido hasta donde no lo cruce ninguna otra calle a su altura.
+    const clear = (sm: TrackSample): boolean => open(sm) && !main.samples.some((o) => Math.abs(o.s - sm.s) > 60 && o.y > sm.y - 2 && o.y < sm.y + 16 && Math.hypot(o.x - sm.x, o.z - sm.z) < sm.w / 2 + EDGE + WIDE + o.w / 2 + EDGE + 3);
+    for (const s0 of [1660, 1730, 1790]) {
+      const sm = [0, 8, 16, 24, 32].map((d) => at(s0 + d)).find(clear);
+      if (!sm) continue;
+      const e = sm.w / 2 + EDGE;
+      const yaw = yawTo(-sm.tx, -sm.tz);
+      const y = sm.y + e * Math.abs(Math.tan(sm.bank)) + 5.6;
+      const half = e + WIDE;
+      const out = block(sm.x, sm.z);
+      const deck: Box = { x: sm.x, z: sm.z, yaw, w: half * 2 + 2, d: 2.6 };
+      out.add(deck, y, 0.5, CONCRETE);
+      out.add({ ...deck, d: 2.7 }, y + 0.12, 0.2, col(GREEN), KIND.glow);
+      for (const k of [1.2, -1.2]) {
+        const c = { ...deck, x: sm.x - sm.tx * k, z: sm.z - sm.tz * k, d: 0.12 };
+        out.add(c, y + 1.4, 0.14, IRON);
+        for (let l = -half; l <= half; l += 3.2) {
+          const [x, z] = lateralPt(sm, l);
+          out.add({ x: x - sm.tx * k, z: z - sm.tz * k, yaw, w: 0.14, d: 0.12 }, y + 0.5, 0.95, IRON);
+        }
+      }
+      for (const l of [half + 0.2, -half - 0.2]) {
+        const [x, z] = lateralPt(sm, l);
+        out.add({ x, z, yaw, w: 1.2, d: 1.8 }, GROUND_Y - 0.4, y - GROUND_Y + 0.4, CONCRETE);
+      }
+      const k = freshSign('h', H_SIGNS, sm.x, sm.z);
+      signs.add(sm.x - sm.tx * 1.5, y + 1.6, sm.z - sm.tz * 1.5, yaw, 5, 2.5, 0.25, uvH(k));
+      signs.glow(sm.x - sm.tx * 1.8, y + 1.6, sm.z - sm.tz * 1.8, yaw, 9, 7, SIGN_COLORS[(k + 1) % 4]);
+    }
+  }
+
+  // ---- pasillo: arcos de neón, toldos, cables, carteles colgantes y vapor ----
+  {
+    const br = track.branches.find((b) => b.id === 'pasillo');
+    const TOLDO = [0xd83a6e, 0x2a9aa8, 0xd89a2a].map(col);
+    for (let s = 14, i = 0; br && s < br.length - 12; s += 8.5, i++) {
+      const sm = br.samples[Math.round((s / br.length) * (br.samples.length - 1))];
+      const e = sm.w / 2 + EDGE;
+      const yaw = yawTo(-sm.tx, -sm.tz);
+      const out = block(sm.x, sm.z);
+      const feet = [1, -1].map((k) => lateralPt(sm, k * (e + 0.35)));
+      if (feet.some(([x, z]) => !space.free({ x, z, yaw, w: 0.3, d: 0.3 }, sm.y, sm.y + 7, 0.1))) continue;
+      if (i % 2 === 0) {
+        const c = col(i % 4 ? NEON.pink : NEON.cyan);
+        for (const [x, z] of feet) {
+          out.add({ x, z, yaw, w: 0.4, d: 0.4 }, sm.y - 1.4, 8.2, IRON);
+          out.add({ x, z, yaw, w: 0.2, d: 0.5 }, sm.y + 0.9, 5.4, c, KIND.glow);
+        }
+        out.add({ x: sm.x, z: sm.z, yaw, w: e * 2 + 1.1, d: 0.4 }, sm.y + 6.4, 0.4, IRON);
+        out.add({ x: sm.x, z: sm.z, yaw, w: e * 2 + 0.6, d: 0.5 }, sm.y + 6.2, 0.2, c, KIND.glow);
+        if (i % 4 === 2) {
+          const k = freshSign('h', H_SIGNS, sm.x, sm.z);
+          signs.add(sm.x, sm.y + 5.3, sm.z, yaw, 3.4, 1.7, 0.2, uvH(k));
+        }
+        steam.push({ x: feet[(i / 2) % 2][0], y: sm.y + 0.2, z: feet[(i / 2) % 2][1], r: 0.5 });
+      } else {
+        for (const k of [1, -1]) {
+          const [x, z] = lateralPt(sm, k * (e - 0.6));
+          const face = yawTo(-k * sm.tz, k * sm.tx);
+          const c = TOLDO[(i + (k > 0 ? 0 : 1)) % 3];
+          out.add({ x, z, yaw: face, w: 5.4, d: 2.6 }, sm.y + 4.7, 0.12, c);
+          const [vx, vz] = lateralPt(sm, k * (e - 1.9));
+          out.add({ x: vx, z: vz, yaw: face, w: 5.4, d: 0.1 }, sm.y + 4.3, 0.5, c);
+        }
+        cable(new THREE.Vector3(feet[0][0], sm.y + 7.6, feet[0][1]), new THREE.Vector3(feet[1][0], sm.y + 6.9, feet[1][1]), 0.6, out, 5, 0.07);
+      }
+    }
+  }
+
   // ---- edificios ----
   const WALLS = [0x4b4270, 0x2f4a72, 0x6b3f6c, 0x3f3a68, 0x5e4c74, 0x2c5266, 0x7a4558].map(col);
   const ROOF = col(0x3a3458);
-  const roofs: { b: Box; y: number }[] = [];
-  const building = (b: Box, want: number, front: boolean): boolean => {
+  const roofs: { b: Box; y: number; look: number }[] = []; // look: hacia dónde miran sus carteles
+  const building = (b: Box, want: number, front: boolean, gap = 3.5, look = b.yaw): boolean => {
     if (taken.some((o) => boxesTouch(o, b))) return false;
-    const top = Math.min(want, space.ceiling(b, front ? 2.2 : 3.5), railCap(b));
+    const top = Math.min(want, space.ceiling(b, gap), railCap(b));
     if (top < 6) return false;
     const y = seat(b);
     const out = block(b.x, b.z);
@@ -663,14 +795,14 @@ void main() {
         for (let k = 0; k < 3; k++) part((r() - 0.5) * (b.w - 3), (r() - 0.5) * (b.d - 3), 1.6, 1, 1.1, col(0x8a80b0));
       }
     }
-    roofs.push({ b, y: top });
+    roofs.push({ b, y: top, look });
     // Carteles en el frente.
     if (!front) return true;
     const [fx, fz] = [s, c];
     const cy = (h: number, lo: number): number => y + Math.min(top - y - h / 2 - 1, lo + h / 2 + r() * Math.max(0, Math.min(14, top - y - lo - h - 2)));
     if (top - y > 11 && r() < 0.75) {
       // Vertical, perpendicular a la fachada.
-      const k = Math.floor(r() * V_SIGNS);
+      const k = freshSign('v', V_SIGNS, b.x, b.z);
       const h = Math.min(top - y - 5, 6 + r() * 5);
       const w = h / 4;
       const [x, z] = local((r() < 0.5 ? 1 : -1) * (b.w / 2 - 0.6), b.d / 2 + w / 2 + 0.15);
@@ -679,7 +811,7 @@ void main() {
       signs.glow(x, yy, z, b.yaw + Math.PI / 2, w * 3.4, h * 1.5, SIGN_COLORS[k % 4]);
     }
     if (r() < 0.6) {
-      const k = Math.floor(r() * H_SIGNS);
+      const k = freshSign('h', H_SIGNS, b.x, b.z);
       const w = Math.min(b.w * 0.75, 5 + r() * 4);
       const yy = cy(w / 2, 3.8);
       signs.add(b.x + fx * (b.d / 2 + 0.2), yy, b.z + fz * (b.d / 2 + 0.2), b.yaw, w, w / 2, 0.3, uvH(k));
@@ -688,31 +820,38 @@ void main() {
     return true;
   };
   // Alto según la carretera de al lado: junto a las azoteas, techos a la altura del kart; en la calle, un cañón de edificios.
-  const heightNear = (roadY: number): number => (roadY > 10 ? roadY + (r() < 0.3 ? 5 + r() * 16 : -5 + r() * 4) : 13 + r() * 19);
+  const heightNear = (roadY: number): number => (roadY > 10 ? roadY + (r() < 0.3 ? 5 + r() * 16 : -4 + r() * 4) : 13 + r() * 19);
+  let next = 0;
   // Primera fila, paralela a la calle, a los dos lados de cada rama.
-  track.branches.forEach((br, bi) => {
+  // El pasillo primero: sus dos filas van pegadas a la calle.
+  [...track.branches].sort((a, b) => Number(b.id === 'pasillo') - Number(a.id === 'pasillo')).forEach((br) => {
     for (const side of [1, -1]) {
+      let house = false;
       let s = 4;
       while (s < br.length - 4) {
         const w = 10 + r() * 7;
         const d = 10 + r() * 5;
         const sm = br.samples[Math.min(br.samples.length - 1, Math.round(((s + w / 2) / br.length) * br.samples.length))];
         s += w + 1.2;
-        const inMarket = (bi === 0 && sm.s > MARKET[0] && sm.s < MARKET[1]) || br.id === 'pasillo';
-        const gap = inMarket ? 6.6 : 3.2 + r() * 1.5;
+        const onMain = br === main;
+        const inMarket = onMain && sm.s > MARKET[0] && sm.s < MARKET[1];
+        const inCanal = onMain && sm.s > CANAL[0] - 8 && sm.s < CANAL[1] + 8;
+        const gap = br.id === 'pasillo' ? 1.5 : inMarket ? 6.6 : inCanal ? 10.6 : 3.2 + r() * 1.5;
         const [x, z] = lateralPt(sm, side * (sm.w / 2 + EDGE + gap + d / 2));
         const yaw = yawTo(-side * sm.tz, side * sm.tx);
-        if (sm.y < 6 && r() < 0.3) {
+        if (sm.y < 6 && !house && !inCanal && br.id !== 'pasillo' && r() < 0.42) {
           const h = 15;
           const [px2, pz2] = lateralPt(sm, side * (sm.w / 2 + EDGE + gap + 5));
           const b: Box = { x: px2, z: pz2, yaw, w: 8, d: 10 };
           if (space.ceiling(b, 1.2) === Infinity && railCap(b) > h && !taken.some((o) => boxesTouch(o, b))) {
-            layers.fachada.add(px2, seat(b) + 0.35, pz2, yaw, h);
+            house = true;
+            houses[next++ % houses.length].add(px2, seat(b) + 0.35, pz2, yaw, h);
             taken.push(b);
             continue;
           }
         }
-        building({ x, z, yaw, w, d }, heightNear(sm.y), true);
+        house = false;
+        building({ x, z, yaw, w, d }, heightNear(sm.y), true, Math.min(2.2, gap - 0.3), yawTo(-side * sm.tz - sm.tx, side * sm.tx - sm.tz));
       }
     }
   });
@@ -732,12 +871,58 @@ void main() {
       building(b, inside ? Math.max(9, heightNear(near.y) + far * 0.05) : 18 + r() * 22 + far * 0.24, false);
     }
   }
-  // Tanques en los techos bajos cerca de la Pista alta.
-  for (const { b, y } of roofs) {
-    if (y < 9 || y > 32 || r() > 0.34 || Math.min(b.w, b.d) < 9) continue;
-    const h = 6 + r() * 2;
-    if (space.ceiling(b, 0) < y + h + 1 || railCap(b) < y + h) continue;
-    layers.tanque.add(b.x + (r() - 0.5) * 3, y, b.z + (r() - 0.5) * 3, r() * 6.28, h);
+  // Techos a la altura de la calle alta: tanques, antenas, ropa tendida, claraboyas y carteles sobre postes.
+  const CLOTH = [0xff5a8a, 0xf3ecdf, 0x35c8d8, 0xffc23a, 0x8a6cf0].map(col);
+  let roofTurn = 0;
+  for (const { b, y, look } of roofs) {
+    const rd = space.road(b.x, b.z, 60);
+    if (rd.y < 9 || rd.d > 30 || y > rd.y + 2.5 || y < rd.y - 9 || Math.min(b.w, b.d) < 9) continue;
+    if (space.ceiling(b, 0) < y + 12 || railCap(b) < y + 12) continue;
+    const out = block(b.x, b.z);
+    const c = Math.cos(b.yaw);
+    const s = Math.sin(b.yaw);
+    const at2 = (u: number, v: number): [number, number] => [b.x + u * c + v * s, b.z - u * s + v * c];
+    const up = (u: number, v: number, h: number): THREE.Vector3 => {
+      const [x, z] = at2(u, v);
+      return new THREE.Vector3(x, y + h, z);
+    };
+    const hw = b.w / 2 - 1.6;
+    const hd = b.d / 2 - 1.6;
+    const kind = roofTurn++ % 4;
+    if (kind === 0 || kind === 2) {
+      const [x, z] = at2(-hw + 1.6, 0);
+      layers.tanque.add(x, y, z, r() * 6.28, 6.5 + r() * 2);
+    }
+    if (kind === 1) {
+      const [x, z] = at2(0, 0);
+      const k = freshSign('h', H_SIGNS, x, z);
+      for (const u of [-2.6, 2.6]) out.beam(up(u * Math.cos(look - b.yaw), -u * Math.sin(look - b.yaw), 0), up(u * Math.cos(look - b.yaw), -u * Math.sin(look - b.yaw), 3), 0.3, IRON);
+      signs.add(x, y + 4.4, z, look, 8, 4, 0.35, uvH(k));
+      signs.glow(x + Math.sin(look) * 0.4, y + 4.4, z + Math.cos(look) * 0.4, look, 13, 9, SIGN_COLORS[(k + 1) % 4]);
+    }
+    if (kind !== 1) {
+      // Cuerda con ropa a lo largo del borde que da a la calle.
+      const v = hd;
+      out.beam(up(-hw, v, 0), up(-hw, v, 3.3), 0.14, IRON);
+      out.beam(up(hw, v, 0), up(hw, v, 3.3), 0.14, IRON);
+      out.beam(up(-hw, v, 3.1), up(hw, v, 3.1), 0.07, IRON);
+      for (let u = -hw + 0.9; u < hw - 0.8; u += 1.5) {
+        if (r() < 0.2) continue;
+        const [x, z] = at2(u, v);
+        const h = 1 + r() * 0.8;
+        out.add({ x, z, yaw: b.yaw, w: 1.05, d: 0.08 }, y + 3.1 - h, h, pick(CLOTH));
+      }
+    }
+    if (kind === 2 || kind === 3) {
+      const [x, z] = at2(hw - 1.4, -hd + 1.4);
+      out.add({ x, z, yaw: b.yaw, w: 3.2, d: 2.6 }, y, 0.7, IRON);
+      out.add({ x, z, yaw: b.yaw, w: 2.8, d: 2.2 }, y + 0.7, 0.25, col(kind === 2 ? 0xffc46a : 0x35c8d8), KIND.glow);
+    }
+    const mast = up(hw - 0.3, kind === 1 ? -hd : 0, 0);
+    const tip = mast.clone().setY(y + 6.5 + r() * 2);
+    out.beam(mast, tip, 0.14, IRON);
+    for (const k of [1.2, 1.9, 2.6]) out.beam(tip.clone().add(new THREE.Vector3(-0.4 * k, -k, 0)), tip.clone().add(new THREE.Vector3(0.4 * k, -k, 0)), 0.09, IRON);
+    out.add({ x: tip.x, z: tip.z, yaw: 0, w: 0.35, d: 0.35 }, tip.y, 0.35, col(0xff3a4a), KIND.glow);
   }
 
   // ---- faroles de calle ----
@@ -754,7 +939,7 @@ void main() {
     const yaw = yawTo(-side * sm.tz, side * sm.tx);
     out.add({ x, z, yaw, w: 0.26, d: 0.26 }, foot, top + 7 - foot, IRON);
     const [ax, az] = lateralPt(sm, side * (edge - 1));
-    const c = sm.y > 10 ? NEON.pink : k % 4 < 2 ? NEON.cyan : 0xffc46a;
+    const c = s > CANAL[0] && s < CANAL[1] ? GREEN : sm.y > 10 ? NEON.pink : k % 4 < 2 ? NEON.cyan : 0xffc46a;
     out.add({ x: ax, z: az, yaw, w: 0.3, d: 3 }, top + 6.9, 0.2, IRON);
     out.add({ x: ax, z: az, yaw, w: 0.36, d: 2.4 }, top + 6.72, 0.18, col(c), KIND.glow);
     signs.glow(ax, top + 6.6, az, yawTo(sm.tx, sm.tz), 5, 5, c);
@@ -792,7 +977,7 @@ void main() {
     group.add(m);
   }
   const chunks: Chunk[] = [];
-  for (const l of Object.values(layers)) if (l.count) l.build(chunks, group);
+  for (const l of [...Object.values(layers), ...houses, ...food]) if (l.count) l.build(chunks, group);
   {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(signs.pos, 3));
@@ -820,7 +1005,7 @@ void main() {
     group.add(m);
   }
   {
-    const im = new THREE.InstancedMesh(new THREE.SphereGeometry(0.55, 10, 7).scale(1, 0.85, 1), new THREE.MeshBasicMaterial(), lanterns.length);
+    const im = new THREE.InstancedMesh(new THREE.SphereGeometry(0.55, 7, 5).scale(1, 0.85, 1), new THREE.MeshBasicMaterial(), lanterns.length);
     const m = new THREE.Matrix4();
     lanterns.forEach((l, i) => {
       im.setMatrixAt(i, m.makeTranslation(l.p.x, l.p.y, l.p.z));
@@ -831,10 +1016,13 @@ void main() {
     group.add(im);
   }
 
+  const vapor = steam.length ? createSmoke(steam, { rise: [1.6, 6.5, 0.5], dark: [0.42, 0.34, 0.62], light: [0.68, 0.6, 0.86], alpha: 0.5 }) : null;
+  if (vapor) group.add(vapor.mesh);
+
   // ---- atmósfera ----
   const { scene, ambient, sun, renderer } = rig;
   const moon = new THREE.Vector3(-0.55, 0.52, -0.65).normalize();
-  const sky = createKuroSky(moon, new THREE.Color(HAZE));
+  const sky = createKuroSky(new THREE.Vector3(-0.55, 0.25, -0.65), new THREE.Color(HAZE));
   group.add(sky.mesh);
   const fog = new THREE.Fog(new THREE.Color(HAZE), 90, 720);
   scene.fog = fog;
@@ -864,6 +1052,8 @@ void main() {
       clock += dt;
       sky.update(clock, fx, fz);
       screenMat.uniforms.uTime.value = clock;
+      water.uniforms.uTime.value = clock;
+      vapor?.update(clock);
       sun.target.position.set(fx, fy, fz);
       sun.position.set(fx + moon.x * 90, fy + moon.y * 90, fz + moon.z * 90);
       sun.target.updateMatrixWorld();
@@ -884,7 +1074,8 @@ void main() {
       sun.color.set(0xffffff);
       sun.intensity = 1.2;
       sun.position.set(5, 10, 7);
-      const shared = new Set<unknown>(loaded.flatMap((p) => [p.geo, p.hullGeo, p.mat, p.hullMat])); // caché de piezas
+      const shared = new Set<unknown>([...loaded, ...variants.values()].flatMap((p) => [p.geo, p.hullGeo, p.mat, p.hullMat])); // caché de piezas
+      ads.dispose();
       group.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.geometry) return;
