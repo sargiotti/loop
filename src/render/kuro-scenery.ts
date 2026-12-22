@@ -4,7 +4,7 @@ import type { Branch, Track, TrackSample } from '../sim/track';
 import { canvasTex, lateralPt, Layer, loadPiece, patchHeightFog, rng, tightCurves } from './scenery';
 import type { Chunk, Piece, Scenery, SceneryRig } from './scenery';
 import { createKuroSky } from './kuro-sky';
-import { getKuroTerrain } from './kuro-road';
+import { getKuroTerrain, isOpen, KURO_OPEN } from './kuro-road';
 import { adsTexture, canalMaterial, glyph, icon, ICONS, screenMaterial } from './kuro-ads';
 import { createSmoke } from './smoke';
 import type { SmokeSource } from './smoke';
@@ -334,8 +334,8 @@ const SIGN_COLORS = [NEON.pink, NEON.cyan, NEON.yellow, 0xff5a3c];
 
 // De noche, lo muy saturado y claro de la textura (neones, faroles, vidrieras) se ve encendido.
 // `tint` lleva el resto de la pieza a los violetas de la noche; `glow` = cuánto brilla lo encendido.
-// `flat` acerca lo apagado a un color parejo (menos líneas de tinta); `swizzle` cambia el orden de los canales.
-function lightUp(p: Piece, { tint, glow, base = 0, flat = 0, swizzle = 'rgb' }: Look): void {
+// `sat` sube la saturación. `flat` acerca lo apagado a un color parejo (menos líneas de tinta); `swizzle` cambia el orden de los canales.
+function lightUp(p: Piece, { tint, glow, base = 0, flat = 0, sat = 1, swizzle = 'rgb' }: Look): void {
   if (p.mat.userData.kuroLit) return;
   p.mat.userData.kuroLit = true;
   p.mat.onBeforeCompile = (sh) => {
@@ -349,17 +349,18 @@ vec3 kGlow;
   float cream = smoothstep(0.62, 0.8, c.r) * smoothstep(0.5, 0.68, c.g);
   float on = max(vivid, cream * 0.8);
   kGlow = c * on * ${glow.toFixed(2)};
+  c = max(vec3(0.0), mix(vec3(dot(c, vec3(0.3, 0.6, 0.1))), c, ${sat.toFixed(2)}));
   diffuseColor.rgb = mix(mix(c, vec3(0.3), ${flat.toFixed(2)}) * vec3(${tint}), c, on);
   kGlow += diffuseColor.rgb * ${base.toFixed(2)};
 }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += kGlow;');
   };
-  p.mat.customProgramCacheKey = () => `kuro-lit|${tint}|${glow}|${base}|${flat}|${swizzle}`;
+  p.mat.customProgramCacheKey = () => `kuro-lit|${tint}|${glow}|${base}|${flat}|${sat}|${swizzle}`;
   p.mat.needsUpdate = true;
 }
 
 // Copias de una pieza con otra luz. Se guardan: los niveles de detalle se calculan una sola vez por pieza.
-interface Look { tint: string; glow: number; base?: number; flat?: number; swizzle?: string }
+interface Look { tint: string; glow: number; base?: number; flat?: number; sat?: number; swizzle?: string }
 const variants = new Map<string, Piece>();
 function variant(p: Piece, look: Look): Piece {
   const key = `${p.name}|${JSON.stringify(look)}`;
@@ -388,7 +389,8 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
   lightUp(P.expendedora, { tint: '0.9, 0.85, 1.0', glow: 0.8 });
   lightUp(P.tanque, { tint: '0.95, 0.6, 0.8', glow: 0.85 });
   const HOUSES = ['1.05, 0.42, 0.5', '0.35, 0.68, 0.85', '0.95, 0.66, 0.42'].map((tint) => variant(P.fachada, { tint, glow: 0.95, flat: 0.45 }));
-  const STALLS = ['rgb', 'bgr', 'grb'].map((swizzle) => variant(P.puesto_a, { tint: '1.0, 0.9, 1.0', glow: 0.95, swizzle }));
+  // Los puestos llevan luz propia y colores más fuertes: están pegados a la calle, sin muro delante.
+  const STALLS = [['rgb', '1.7, 1.2, 1.1'], ['bgr', '1.35, 1.1, 1.6'], ['rgb', '1.9, 1.45, 0.75']].map(([swizzle, tint]) => variant(P.puesto_a, { tint, glow: 1.0, base: 0.55, sat: 2.1, swizzle }));
   (P.templo.mat as THREE.MeshToonMaterial).fog = false; // hito: se recorta contra el cielo desde lejos
   const group = new THREE.Group();
   const main = track.branches[0];
@@ -464,6 +466,19 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
       taken.push({ x, z, yaw: 0, w: 6, d: 6 });
     }
   }
+  // Vereda a la altura de la calle en los tramos sin muro: antes los puestos quedaban hundidos.
+  const DECK = 5.6;
+  const deckY = (sm: TrackSample, side: number): number => sm.y - side * (sm.w / 2 + EDGE) * Math.tan(sm.bank) + 0.02;
+  for (const [s0, s1] of KURO_OPEN) for (let s = s0; s < s1; s += 4) for (const side of [1, -1]) {
+    const [p, q] = [at(s), at(Math.min(s1, s + 4))];
+    const [ax, az] = lateralPt(p, side * (p.w / 2 + EDGE + DECK / 2));
+    const [bx, bz] = lateralPt(q, side * (q.w / 2 + EDGE + DECK / 2));
+    const b: Box = { x: (ax + bx) / 2, z: (az + bz) / 2, yaw: yawTo(-side * p.tz, side * p.tx), w: Math.hypot(bx - ax, bz - az) + 0.25, d: DECK };
+    const y = Math.min(deckY(p, side), deckY(q, side));
+    if (!space.free(b, y - 1, y + 1, -0.12)) continue;
+    const low = Math.min(...corners(b).map(([x, z]) => terrain.heightAt(x, z))) - 0.3;
+    block(b.x, b.z).add(b, low, y - low, col(Math.floor(s / 4) % 2 ? 0x453b68 : 0x3f3560));
+  }
   let turn = 0;
   const stalls = (from: number, to: number, step: number): void => {
     for (let s = from; s < to; s += step) {
@@ -475,7 +490,7 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
         const lat = side * (sm.w / 2 + EDGE + 0.8 + size[1] / 2);
         const [x, z] = lateralPt(sm, lat);
         const b: Box = { x, z, yaw: yawTo(-side * sm.tz, side * sm.tx), w: size[0], d: size[1] };
-        const y = seat(b) + 0.35;
+        const y = isOpen(s) ? deckY(sm, side) : seat(b) + 0.35;
         if (!space.free(b, y, y + 6) || taken.some((o) => boxesTouch(o, b))) continue;
         if (stall) food[turn++ % food.length].add(x, y, z, b.yaw, 6.6);
         else layers.expendedora.add(x, y, z, b.yaw, 3.8);
@@ -485,8 +500,8 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
     }
   };
   stalls(MARKET[0] + 14, MARKET[1], 8.5);
-  stalls(585, 660, 13);
-  stalls(60, 160, 24);
+  stalls(505, 655, 11);
+  stalls(40, 166, 14);
 
   const lanterns: { p: THREE.Vector3; c: number }[] = [];
   const cable = (a: THREE.Vector3, b: THREE.Vector3, sag: number, out: Boxes, n = 8, t = 0.09): THREE.Vector3[] => {

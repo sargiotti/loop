@@ -49,6 +49,10 @@ const NAVE_ROAD = {
   edgeB: new THREE.Color(0xe08a2a),
 };
 export type RoadPalette = Partial<Record<keyof typeof NAVE_ROAD, number>>;
+const CURB_H = 0.14; // m del cordón donde el muro se abre
+const BOLLARD_H = 0.75;
+type OpenWall = (branch: number, s: number) => boolean;
+let openWall: OpenWall = () => false; // tramos sin muro visible: cordón y bolardos (la pared invisible es la misma)
 let innerWalls = false; // la cara interior de los muros lleva dibujo propio (coordenadas en `road`)
 let C = NAVE_ROAD; // colores de la malla que se está armando (createRoadMesh)
 
@@ -332,6 +336,19 @@ function wallPiece(m: Mesher, a: WallEnd, b: WallEnd, side: number): void {
 
 // En la boca de una ruta B el muro exterior de la principal termina y el de la ruta empieza corrido: une las dos puntas.
 // Si la de la principal cae dentro del corredor de la ruta, el cierre va primero por delante de la boca (sin pisarla).
+// Cordón bajo con una línea de neón arriba, en lugar del muro (ver `openWall`).
+function curbPiece(m: Mesher, a: WallEnd, b: WallEnd, side: number): void {
+  const face = (p: V3, q: V3, r: V3, s: V3, col: THREE.Color): void => (side > 0 ? m.quad(p, q, r, s, col) : m.quad(p, s, r, q, col));
+  const [ta, tb, ua, ub] = [lift(a.in, CURB_H), lift(b.in, CURB_H), lift(a.out, CURB_H), lift(b.out, CURB_H)];
+  face(ta, a.in, b.in, tb, C.wall);
+  // El tubo del dibujo de los muros va a 0,26 m: acá queda en el medio de la cara de arriba.
+  const s1 = a.s + Math.hypot(b.in[0] - a.in[0], b.in[2] - a.in[2]);
+  const uv: [number, number][] = [[a.s, 0], [s1, 0], [s1, 0.52], [a.s, 0.52]];
+  if (side > 0) m.wallFace(ta, tb, ub, ua, C.wall, uv, FLOOR.inner, a.bend);
+  else m.wallFace(ta, ua, ub, tb, C.wall, [uv[0], uv[3], uv[2], uv[1]], FLOOR.inner, a.bend);
+  face(ua, ub, [b.out[0], b.bottom, b.out[2]], [a.out[0], a.bottom, a.out[2]], C.wall);
+}
+
 function buildMouthWalls(track: Track, plans: Plan[], group: THREE.Group, mat: THREE.Material): void {
   const main = track.branches[0];
   const m = new Mesher();
@@ -431,7 +448,22 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
         }
         m.floor = FLOOR.none;
         if (!plan.wall[k][i]) return; // ahí cruza otra rama: sin muro ni faldón (lo cubre la isla)
-        wallPiece(m, wallEnd(br, plan, i, k), wallEnd(br, plan, j, k), side);
+        const ea = wallEnd(br, plan, i, k);
+        const eb = wallEnd(br, plan, j, k);
+        if (openWall(bi, a.s)) {
+          curbPiece(m, ea, eb, side);
+          // Pilar donde vuelve el muro; en el medio, un bolardo cada ~5 m.
+          const ends = [i > 0 && !openWall(bi, a.s - ds), !openWall(bi, a.s + ds)];
+          const post = (e: WallEnd, sm: TrackSample, len: number, wid: number, h: number, c: THREE.Color): void => {
+            const p = mid(e.in, e.out, 0);
+            orientedBox(m, p[0], p[1], p[2], sm.tx, sm.tz, len, wid, h, c);
+          };
+          if (ends[0]) post(ea, a, 0.7, WALL_T, 1.05, C.wallTop);
+          if (ends[1]) post(eb, b, 0.7, WALL_T, 1.05, C.wallTop);
+          if (!ends[0] && !ends[1] && Math.floor((a.s + ds) / 5) > Math.floor(a.s / 5)) post(eb, b, 0.16, 0.16, BOLLARD_H, C.iron);
+          return;
+        }
+        wallPiece(m, ea, eb, side);
         // Baranda de hierro en los tramos elevados: un poste cada 4 m.
         if (a.y > HIGH_Y && i % 4 === 0) {
           const base = surf(br, i, side * (o0 + WALL_T / 2), WALL_H);
@@ -678,7 +710,8 @@ function buildPillars(track: Track, terrain: Terrain | undefined, group: THREE.G
 }
 
 // `palette`: colores del Mundo; lo que falta sale de los de Nave Quemada.
-export function createRoadMesh(track: Track, terrain?: Terrain, palette: RoadPalette = {}, drawInner = false): THREE.Group {
+export function createRoadMesh(track: Track, terrain?: Terrain, palette: RoadPalette = {}, drawInner = false, open: OpenWall = () => false): THREE.Group {
+  openWall = open;
   innerWalls = drawInner;
   C = { ...NAVE_ROAD };
   for (const [k, hex] of Object.entries(palette)) C[k as keyof typeof NAVE_ROAD] = new THREE.Color(hex);
