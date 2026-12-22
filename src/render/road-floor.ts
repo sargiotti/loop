@@ -324,7 +324,7 @@ export function dressRoad(road: THREE.Object3D, candles: CandleRows): void {
     const mat = m.material as THREE.MeshStandardMaterial;
     if (!mat.vertexColors || done.has(mat)) return;
     done.add(mat);
-    mat.color.setRGB(2.1, 1.9, 1.7);
+    mat.color.setRGB(1.75, 1.68, 1.62);
     mat.defines = { ...mat.defines, CANDLES: candles.points.length, CANDLE_REACH: quality.level === 'low' ? 1 : 2 };
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uCandle = { value: candles.points };

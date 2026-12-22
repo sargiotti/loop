@@ -317,7 +317,7 @@ export function createCryptVault(track: Track, layout: CryptLayout, models: Cryp
     corbel: (): BakedModel => ({ solid: mergeGeometries([box(1.4, 0.4, 1.4, 0.2, 0x8d7a68), box(1.1, 0.9, 1.1, 0.8, 0x9c8874)]), glow: null }),
   };
   const solidMat = new THREE.MeshToonMaterial({ vertexColors: true });
-  const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(2.6, 2.4, 2.2) }); // más de 1: resplandece
   const place = (name: string, model: BakedModel, list: THREE.Matrix4[]): void => {
     if (!list.length) return;
     for (const [geo, material] of [[model.solid, solidMat], [model.glow, glowMat]] as const) {

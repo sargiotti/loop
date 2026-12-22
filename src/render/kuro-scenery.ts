@@ -10,6 +10,8 @@ import { createSmoke } from './smoke';
 import type { SmokeSource } from './smoke';
 import { GROUND_Y } from './terrain';
 import { quality } from './quality';
+import { aimSun, setupSunShadow } from './sun-shadow';
+import { kartLight } from './toon-light';
 
 // Ambientación de Kuro City (K-03/K-04): edificios con ventanas y carteles, mercado, azoteas, cartel gigante del salto,
 // templo y tren. Lo repetido va en mallas fusionadas por manzana; los modelos de public/models/kuro, con Layer (scenery).
@@ -197,7 +199,7 @@ if (vFac.w > 1.5) {
   vec3 c = mix(wall, glass, open);
   c = mix(c, vec3(0.03, 0.024, 0.06), max(max(frame, bar), slab * 0.8));
   diffuseColor.rgb = mix(c, wall * 0.72 + vec3(0.03, 0.022, 0.03), far);
-  facGlow = lamp * lit * open * (1.0 - bar) * 0.72 * (1.0 - far) + vec3(0.09, 0.06, 0.05) * far;
+  facGlow = lamp * lit * open * (1.0 - bar) * 0.95 * (1.0 - far) + vec3(0.09, 0.06, 0.05) * far;
 }
 `;
 function facadeMaterial(): THREE.MeshStandardMaterial {
@@ -439,8 +441,8 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
     tanque: new Layer(P.tanque, { outline: false, loose: 1, lod: true, l1: 45, l2: 100, shadow: false }),
   };
 
-  const houses = HOUSES.map((p) => new Layer(p, { outline: false, loose: 1, lod: true, l1: 75, l2: 170, reach: 16, shadow: false }));
-  const food = STALLS.map((p) => new Layer(p, { outline: false, loose: 1, lod: true, l1: 35, l2: 80, shadow: false }));
+  const houses = HOUSES.map((p) => new Layer(p, { outline: false, loose: 1, lod: true, l1: 75, l2: 170, reach: 16 }));
+  const food = STALLS.map((p) => new Layer(p, { outline: false, loose: 1, lod: true, l1: 35, l2: 80 }));
   const steam: SmokeSource[] = [];
   // Cartel al azar que no esté ya a la vista: el mismo dibujo no se repite a menos de 140 m.
   const used: { k: string; x: number; z: number }[] = [];
@@ -1143,7 +1145,7 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(set.pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(set.uv, 2));
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map }));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, color: new THREE.Color(1.5, 1.5, 1.5) })); // más de 1: resplandece
     m.name = name;
     g.computeVertexNormals();
     group.add(m);
@@ -1166,7 +1168,7 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
     group.add(m);
   }
   {
-    const im = new THREE.InstancedMesh(new THREE.SphereGeometry(0.55, 7, 5).scale(1, 0.85, 1), new THREE.MeshBasicMaterial(), lanterns.length);
+    const im = new THREE.InstancedMesh(new THREE.SphereGeometry(0.55, 7, 5).scale(1, 0.85, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.2, 2.2) }), lanterns.length);
     const m = new THREE.Matrix4();
     lanterns.forEach((l, i) => {
       im.setMatrixAt(i, m.makeTranslation(l.p.x, l.p.y, l.p.z));
@@ -1181,29 +1183,25 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
   if (vapor) group.add(vapor.mesh);
 
   // ---- atmósfera ----
-  const { scene, ambient, sun, renderer } = rig;
+  const { scene, ambient, hemi, sun, rim, renderer } = rig;
   const moon = new THREE.Vector3(-0.55, 0.52, -0.65).normalize();
   const sky = createKuroSky(new THREE.Vector3(-0.55, 0.25, -0.65), new THREE.Color(HAZE));
   group.add(sky.mesh);
   const fog = new THREE.Fog(new THREE.Color(HAZE), 90, 720);
   scene.fog = fog;
   scene.background = new THREE.Color(HAZE);
+  // Luna fría de costado, rebote rosa de los neones desde la calle y un contraluz magenta.
   ambient.color.set(0xb7a4ff);
-  ambient.intensity = 1.9;
-  sun.color.set(0xd9ccff);
-  sun.intensity = 2;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  const cam = sun.shadow.camera;
-  cam.left = cam.bottom = -40;
-  cam.right = cam.top = 40;
-  cam.near = 1;
-  cam.far = 200;
-  cam.updateProjectionMatrix();
-  sun.shadow.bias = -0.0008;
-  sun.shadow.normalBias = 0.25;
+  ambient.intensity = 0.45;
+  hemi.color.set(0x8a90f0);
+  hemi.groundColor.set(0xc04a9c);
+  hemi.intensity = 1.5;
+  sun.color.set(0xbcd0ff);
+  sun.intensity = 3.4;
+  rim.color.set(0xff4fa8);
+  rim.intensity = 1.3;
+  kartLight.rim.value.set(0.5, 0.42, 1.15);
+  setupSunShadow(sun, renderer);
   scene.add(sun.target);
 
   let clock = 0;
@@ -1215,9 +1213,10 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
       screenMat.uniforms.uTime.value = clock;
       water.uniforms.uTime.value = clock;
       vapor?.update(clock);
-      sun.target.position.set(fx, fy, fz);
-      sun.position.set(fx + moon.x * 90, fy + moon.y * 90, fz + moon.z * 90);
-      sun.target.updateMatrixWorld();
+      aimSun(sun, moon, fx, fy, fz);
+      rim.target.position.set(fx, fy, fz);
+      rim.position.set(fx + 70, fy + 28, fz + 60);
+      rim.target.updateMatrixWorld();
       train.position.x = RAIL.x0 - 90 + ((clock * 24) % (RAIL.x1 - RAIL.x0 + 180));
       train.visible = train.position.x > RAIL.x0 && train.position.x + 80 < RAIL.x1;
       for (const c of chunks) {
@@ -1232,6 +1231,7 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
       renderer.shadowMap.enabled = false;
       ambient.color.set(0xffffff);
       ambient.intensity = 0.6;
+      hemi.intensity = rim.intensity = 0;
       sun.color.set(0xffffff);
       sun.intensity = 1.2;
       sun.position.set(5, 10, 7);

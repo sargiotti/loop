@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { quality } from './quality';
+import { aimSun, setupSunShadow } from './sun-shadow';
+import { kartLight } from './toon-light';
 import { branchSampleAt, SHOULDER_W, WALL_MARGIN, WALL_T } from '../sim/track';
 import { kartConfig } from '../sim/kartConfig';
 import { cryptRoofY, GROUND_Y, getNaveTerrain, terrainCell } from './terrain';
@@ -29,7 +31,9 @@ const DATA = naveData as unknown as { landmarks: Landmark[]; tunnels: TunnelData
 export interface SceneryRig {
   scene: THREE.Scene;
   ambient: THREE.AmbientLight;
-  sun: THREE.DirectionalLight;
+  hemi: THREE.HemisphereLight; // relleno: cielo arriba, rebote del suelo abajo
+  sun: THREE.DirectionalLight; // la única que proyecta sombra
+  rim: THREE.DirectionalLight; // contraluz
   renderer: THREE.WebGLRenderer;
 }
 export interface Scenery {
@@ -559,7 +563,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     chim: new Layer(P.forge_chimneys, { outline: false }),
     bridge: new Layer(P.iron_bridge, { outline: false, lod: true, l1: LOD.l1, reach: 14 }),
     column: new Layer(P.column, { outline: false, lod: true, l1: LOD.l1 }),
-    wall: new Layer(P.nave_wall, { outline: false, lod: true, l1: LOD.l1, shadow: false }),
+    wall: new Layer(P.nave_wall, { outline: false, lod: true, l1: LOD.l1 }),
     farWall: new Layer(P.nave_wall, { outline: false, lod: true, reach: 22, shadow: false }),
     farColumn: new Layer(P.column, { outline: false, lod: true, reach: 22, shadow: false }),
     candles: new Layer(P.candles, { outline: false, lod: true, l1: LOD.l1, l2: 200, maxD: LOD.prop }),
@@ -1227,7 +1231,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     group.add(im);
   }
   const foundry = DATA.landmarks.find((l) => l.kind === 'foundry');
-  const glowMat = new THREE.MeshBasicMaterial({ color: PAL.ember });
+  const glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(PAL.ember).multiplyScalar(2.2) }); // más de 1: resplandece
   if (foundry) {
     const hall = new THREE.Mesh(new THREE.BoxGeometry(foundry.w ?? 120, 14, 10), new THREE.MeshToonMaterial({ color: 0x2f2a26 }));
     hall.position.set(foundry.x, GROUND_Y + 7, foundry.z - 28);
@@ -1245,7 +1249,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 1.1, 10), stoneMat);
     const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.0, 1.0, 10), new THREE.MeshToonMaterial({ color: 0x2f2620 }));
     const fire = new THREE.Mesh(new THREE.ConeGeometry(1.2, 2.8, 8), glowMat);
-    const core = new THREE.Mesh(new THREE.ConeGeometry(0.7, 1.9, 7), new THREE.MeshBasicMaterial({ color: 0xffd27a }));
+    const core = new THREE.Mesh(new THREE.ConeGeometry(0.7, 1.9, 7), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd27a).multiplyScalar(2.4) }));
     const k = brazier.k;
     for (const [m, up] of [[base, 0.55], [bowl, 1.6], [fire, 3.5], [core, 3.2]] as const) {
       m.position.set(brazier.x, brazier.y + up * k, brazier.z);
@@ -1331,7 +1335,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
       group.add(im);
     };
     add('dress-brazier', geos.brazier, dressMat, dress.brazier, true);
-    add('dress-fire', fireGeo, new THREE.MeshBasicMaterial({ vertexColors: true }), dress.brazier, false);
+    add('dress-fire', fireGeo, new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(2.2, 2.2, 2.2) }), dress.brazier, false);
     add('dress-banner', geos.banner, dressMat, dress.banner, true);
     add('dress-rubble', geos.rubble, dressMat, dress.rubble, true);
     add('dress-glass', geos.glass, dressMat, dress.glass, false);
@@ -1359,7 +1363,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     // Con normales: el pase de normales de la tinta no detecta el cambio de variante (sin normales) y la compilaba en
     // plena Carrera, cuando el orden de dibujo lo forzaba (tirón de ~250 ms al ver el foso).
     lg.computeVertexNormals();
-    lavaMesh = new THREE.Mesh(lg, new THREE.MeshBasicMaterial({ map: lava, side: THREE.DoubleSide }));
+    lavaMesh = new THREE.Mesh(lg, new THREE.MeshBasicMaterial({ map: lava, side: THREE.DoubleSide, color: new THREE.Color(2, 2, 2) }));
     group.add(lavaMesh);
 
     // Foso (B-05): las paredes reciben el resplandor de la lava y una costra de escoria rompe los bordes rectos.
@@ -1517,7 +1521,7 @@ diffuseColor.a *= 0.25 + 0.75 * vNear;`,
   group.add(ash);
 
   // Atmósfera ------------------------------------------------------------------------------------------------------
-  const { scene, ambient, sun, renderer } = rig;
+  const { scene, ambient, hemi, sun, rim, renderer } = rig;
   const fogOpen = new THREE.Color(PAL.fog);
   const fogCrypt = new THREE.Color(0x4a2e16);
   const fog = new THREE.Fog(fogOpen.clone(), 70, 780);
@@ -1525,21 +1529,15 @@ diffuseColor.a *= 0.25 + 0.75 * vNear;`,
   scene.background = new THREE.Color(PAL.horizon);
   const ambOpen = new THREE.Color(0xe0b88a);
   const ambCrypt = new THREE.Color(0xc08850);
-  const sunOpen = new THREE.Color(PAL.amber);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  const sc2 = sun.shadow.camera;
-  sc2.left = sc2.bottom = -48;
-  sc2.right = sc2.top = 48;
-  sc2.near = 1;
-  sc2.far = 260;
-  sc2.updateProjectionMatrix();
-  sun.shadow.bias = -0.0008;
-  // ~2,5 texeles del mapa (96 m / 1024): con menos, las caras que no miran al sol (bajo puentes, rosetón, vigas) se
-  // rayaban de acné; el toon les da luz directa (banda de 70/255) y el acné quedaba a la vista en superficies grandes.
-  sun.shadow.normalBias = 0.25;
+  // Sol bajo y anaranjado contra un relleno frío de cielo con humo: el contraste de temperatura da volumen.
+  const sunOpen = new THREE.Color(0xffc06a);
+  const skyOpen = new THREE.Color(0x8fa6b4);
+  const skyCrypt = new THREE.Color(0xc08850);
+  const bounceOpen = new THREE.Color(0x86613a);
+  const bounceCrypt = new THREE.Color(0x5a2c14);
+  rim.color.set(0xff7a45); // resplandor de la fundición, desde atrás
+  kartLight.rim.value.set(1.1, 0.62, 0.34);
+  setupSunShadow(sun, renderer);
   scene.add(sun.target);
 
   let clock = 0;
@@ -1553,12 +1551,17 @@ diffuseColor.a *= 0.25 + 0.75 * vNear;`,
       fog.near = 70 - 60 * dark;
       fog.far = 780 - 600 * dark;
       ambient.color.copy(ambOpen).lerp(ambCrypt, dark);
-      ambient.intensity = 1.25 - 0.1 * dark;
+      ambient.intensity = 0.25 + 0.75 * dark;
+      hemi.color.copy(skyOpen).lerp(skyCrypt, dark);
+      hemi.groundColor.copy(bounceOpen).lerp(bounceCrypt, dark);
+      hemi.intensity = 1.5 - 0.4 * dark;
+      rim.intensity = 0.7 * (1 - dark);
+      rim.target.position.set(fx, fy, fz);
+      rim.position.set(fx + 60, fy + 30, fz - 70);
+      rim.target.updateMatrixWorld();
       sun.color.copy(sunOpen);
-      sun.intensity = 2.3 * (1 - dark) + 0.8 * dark;
-      sun.target.position.set(fx, fy, fz);
-      sun.position.set(fx + sunDir.x * 110, fy + sunDir.y * 110, fz + sunDir.z * 110);
-      sun.target.updateMatrixWorld();
+      sun.intensity = 4.2 * (1 - dark) + 0.8 * dark;
+      aimSun(sun, sunDir, fx, fy, fz);
       sky.update(dt, fx, fz);
       // Dentro de la cripta, el cielo que se ve por la boca de salida se pierde en la niebla como todo lo demás: sin esto
       // quedaba una franja clara flotando al fondo, a más de 100 m.
@@ -1616,6 +1619,7 @@ diffuseColor.a *= 0.25 + 0.75 * vNear;`,
       renderer.shadowMap.enabled = false;
       ambient.color.set(DEFAULTS.ambient[0]);
       ambient.intensity = DEFAULTS.ambient[1];
+      hemi.intensity = rim.intensity = 0;
       sun.color.set(DEFAULTS.sun[0]);
       sun.intensity = DEFAULTS.sun[1];
       sun.position.set(5, 10, 7);

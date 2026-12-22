@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { createLightPass, LOOKS } from './light-pass';
+import type { Look } from './light-pass';
 import { quality } from './quality';
+import './toon-light';
 
 // Parámetros ajustables en vivo (panel, carpeta Ink).
 export const defaultInkConfig = {
@@ -35,6 +38,16 @@ uniform float intensity;
 uniform float depthThreshold;
 uniform float normalThreshold;
 uniform float fadeDistance;
+uniform sampler2D tAo;
+uniform sampler2D tBloom;
+uniform vec4 light; // oclusión, resplandor, exposición, viñeta
+uniform vec3 aoTint;
+uniform vec2 curve; // contraste, saturación
+uniform vec3 shadowTint;
+uniform vec3 lightTint;
+uniform vec3 haze;
+uniform vec4 hazeDir; // dirección en el espacio de la cámara, alcance
+uniform vec2 focal;
 varying vec2 vUv;
 
 const float GRAZE = 1.0; // cuánto puede crecer la pendiente de 1/z entre dos lados sin ser un borde
@@ -58,6 +71,7 @@ float viewZ(vec2 uv) {
 
 void main() {
   vec4 col = texture2D(tColor, vUv);
+  float raw = max(col.r, max(col.g, col.b));
 
   // Siempre en el centro de un texel: con medio texel, el redondeo de la GPU elegía uno u otro y tramaba el asfalto lejano.
   vec2 uvC = (floor(vUv * inkSize) + 0.5) / inkSize;
@@ -96,13 +110,45 @@ void main() {
   edge *= 1.0 - smoothstep(fadeDistance * 0.5, fadeDistance, zc);
   edge *= 1.0 - smoothstep(fogRange.x, fogRange.y, zc * FOG_LOW); // lo que la niebla tapa no conserva su contorno
 
+  // Rincones y contactos: menos luz, salvo en lo que brilla por sí mismo.
+  #ifdef AO
+  float shade = (1.0 - texture2D(tAo, vUv).x) * light.x * (1.0 - smoothstep(0.75, 1.3, raw));
+  shade *= 1.0 - smoothstep(fogRange.x, fogRange.y, zc * FOG_LOW);
+  col.rgb *= mix(vec3(1.0), aoTint, shade);
+  #endif
   col.rgb = mix(col.rgb, inkColor, clamp(edge * intensity, 0.0, 1.0));
+
+  // Aire iluminado: mirando hacia la luz, lo lejano se llena de su color.
+  if (zc < cameraFar * 0.99) {
+    vec3 ray = normalize(vec3((vUv * 2.0 - 1.0) / focal, -1.0));
+    float toward = max(dot(ray, hazeDir.xyz), 0.0);
+    col.rgb += haze * (toward * toward * toward) * (1.0 - exp(-max(0.0, zc - 8.0) / hazeDir.w));
+  }
+  col.rgb += texture2D(tBloom, vUv).rgb * light.y;
+
+  // Exposición, y hombro: lo muy brillante se acerca a blanco sin cortarse.
+  col.rgb *= light.z;
+  float peak = max(col.r, max(col.g, col.b));
+  if (peak > 0.8 && light.y > 0.0) {
+    float soft = 0.8 + 0.2 * (1.0 - exp(-(peak - 0.8) / 0.4));
+    col.rgb = mix(col.rgb * (soft / peak), vec3(soft), 0.45 * smoothstep(1.0, 3.5, peak));
+  }
   gl_FragColor = col;
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  // Revelado: curva de contraste, sombras hacia un color y luces hacia otro, saturación y viñeta.
+  vec3 g = clamp(gl_FragColor.rgb, 0.0, 1.0);
+  g = mix(g, g * g * (3.0 - 2.0 * g), curve.x);
+  float lum = dot(g, vec3(0.299, 0.587, 0.114));
+  g *= 2.0 * mix(shadowTint, lightTint, smoothstep(0.08, 0.7, lum));
+  g = mix(vec3(lum), g, curve.y);
+  vec2 q = vUv - 0.5;
+  g *= 1.0 - light.w * smoothstep(0.18, 0.62, dot(q, q) * 1.6);
+  gl_FragColor.rgb = g;
 }`;
 
 export interface InkPass {
+  look: Look; // luz de pantalla de la Pista
   render(): void;
 }
 
@@ -155,7 +201,10 @@ export function createInkPass(
     const cut = m.userData.lodCut as [number, number] | undefined;
     return cut ? lodNormal(m.side, cut) : normalMaterials[m.side];
   };
+  const lightPass = createLightPass(renderer, colorTarget.texture, normalTarget.texture, depthTexture);
+  const toView = new THREE.Vector3();
   const quadMaterial = new THREE.ShaderMaterial({
+    defines: lightPass.ao ? { AO: 1 } : {},
     vertexShader: VERT,
     fragmentShader: FRAG,
     depthTest: false,
@@ -174,6 +223,16 @@ export function createInkPass(
       depthThreshold: { value: 1 },
       normalThreshold: { value: 1 },
       fadeDistance: { value: 1 },
+      tAo: { value: lightPass.ao },
+      tBloom: { value: lightPass.bloom },
+      light: { value: new THREE.Vector4() },
+      aoTint: { value: new THREE.Color() },
+      curve: { value: new THREE.Vector2() },
+      shadowTint: { value: new THREE.Color() },
+      lightTint: { value: new THREE.Color() },
+      haze: { value: new THREE.Color() },
+      hazeDir: { value: new THREE.Vector4() },
+      focal: { value: new THREE.Vector2() },
     },
   });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), quadMaterial);
@@ -195,6 +254,7 @@ export function createInkPass(
   }
 
   return {
+    look: LOOKS.base,
     render(): void {
       if (!inkConfig.enabled) {
         renderer.render(scene, camera);
@@ -250,8 +310,22 @@ export function createInkPass(
       renderer.setClearColor(clear, clearAlpha);
       for (const o of hidden) o.visible = true;
 
-      // 3) Pantalla completa: bordes + tonemapping + sRGB.
+      // 3) Oclusión y resplandor.
+      const look = this.look;
+      lightPass.resize(colorTarget.width, colorTarget.height);
+      lightPass.render(look, camera);
+
+      // 4) Pantalla completa: bordes, luz de pantalla y revelado.
       const u = quadMaterial.uniforms;
+      (u.light.value as THREE.Vector4).set(look.ao, look.bloom, look.exposure, look.vignette);
+      (u.aoTint.value as THREE.Color).copy(look.aoTint);
+      (u.curve.value as THREE.Vector2).set(look.contrast, look.saturation);
+      (u.shadowTint.value as THREE.Color).copy(look.shadows);
+      (u.lightTint.value as THREE.Color).copy(look.lights);
+      (u.haze.value as THREE.Color).copy(look.haze);
+      toView.copy(look.hazeDir).transformDirection(camera.matrixWorldInverse);
+      (u.hazeDir.value as THREE.Vector4).set(toView.x, toView.y, toView.z, look.hazeReach);
+      (u.focal.value as THREE.Vector2).set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5]);
       // Ancho total de la línea en texeles enteros del pase de normales (impar: un lado mide uno más).
       const total = Math.max(2, Math.floor(2 * inkConfig.thickness * renderer.getPixelRatio() * (normalTarget.width / size.x) + 1e-3));
       (u.span.value as THREE.Vector2).set(Math.floor(total / 2), Math.ceil(total / 2));

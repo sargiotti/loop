@@ -23,7 +23,7 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
   const camera = new THREE.PerspectiveCamera(
     45, window.innerWidth / window.innerHeight, 0.1, 100);
 
-  scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x6b6e73, 1.0));
+  scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x6b6e73, 1.5));
   const sun = new THREE.DirectionalLight(0xffffff, 2.2);
   sun.position.set(3, 6, cam === null ? 5 : -6);
   sun.castShadow = true;

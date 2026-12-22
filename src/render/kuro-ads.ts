@@ -286,7 +286,7 @@ void main() {
   vec2 p = clamp(vP, 0.004, 0.996);
   vec3 c = texture2D(uMap, ad(turn > 0.8 ? n : n - 1.0 + 4.0, p)).rgb;
   c *= 0.9 + 0.1 * step(0.35, fract(vP.y * grid.y * 3.0));
-  gl_FragColor = vec4(c, 1.0);
+  gl_FragColor = vec4(c * 1.6, 1.0);
   #include <colorspace_fragment>
 }`,
   });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addKartLight } from './toon-light';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // Look toon del kart (A-06): materiales toon + contorno fino de casco invertido.
@@ -24,6 +25,7 @@ const cache = new Map<string, THREE.Material>();
 // textura siguen ahí). Grises, negros y metales no cambian.
 function addAccentSwap(m: THREE.MeshToonMaterial, accent: THREE.Color): void {
   m.onBeforeCompile = (shader) => {
+    addKartLight(shader);
     shader.uniforms.uAccent = { value: accent };
     shader.fragmentShader = 'uniform vec3 uAccent;\n' + shader.fragmentShader.replace(
       '#include <map_fragment>',
@@ -48,6 +50,8 @@ function toonMaterial(name: string, color: THREE.Color, map: THREE.Texture | nul
   let m = cache.get(key);
   if (!m) {
     const toon = new THREE.MeshToonMaterial({ color, map, gradientMap: gradientMap() });
+    toon.onBeforeCompile = addKartLight;
+    toon.customProgramCacheKey = () => 'kart-light';
     if (map && accent) addAccentSwap(toon, accent.clone());
     toon.name = name;
     m = toon;

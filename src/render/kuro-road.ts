@@ -45,7 +45,7 @@ if (vRoad.z > 4.5) {
   float gap = 1.0 - kLine(abs(fract(p.x / 6.0) - 0.5) * 6.0, 0.12, f.x);
   float tube = kLine(abs(p.y - 0.26), 0.055, f.y) * gap;
   diffuseColor.rgb *= 0.9 - 0.4 * (1.0 - gap);
-  roadGlow = neon * (tube * 1.1 + 0.2 * exp(-abs(p.y - 0.26) * 5.0));
+  roadGlow = neon * (tube * 2.6 + 0.3 * exp(-abs(p.y - 0.26) * 5.0));
 } else if (vRoad.z > 3.5) {
   // Muro de contención: paños de hormigón, manchas y un tubo de neón bajo la cornisa. x = s, y = m bajo el borde.
   vec2 p = vRoad.xy;
@@ -59,7 +59,7 @@ if (vRoad.z > 4.5) {
   float halo = exp(-abs(p.y - 0.75) * 2.2);
   vec3 neon = mod(floor(p.x / 48.0), 2.0) < 0.5 ? vec3(1.0, 0.06, 0.38) : vec3(0.03, 0.75, 0.85);
   diffuseColor.rgb = col;
-  roadGlow = col * 0.3 + neon * (tube * 1.1 + halo * 0.16);
+  roadGlow = col * 0.3 + neon * (tube * 2.6 + halo * 0.25);
 } else if (vRoad.z < 0.5) {
   // Muros bajos, islas y pilares: junta cada 3 m en lo vertical, lisos arriba.
   float up = step(0.6, abs(normalize(cross(dFdx(vWPos), dFdy(vWPos))).y));
@@ -85,11 +85,11 @@ if (vRoad.z > 4.5) {
   float gAlong = (fract((p.x - 250.5) / 19.0) - 0.5) * 19.0;
   vec3 lamp = (vWPos.y > 10.0 ? vec3(1.0, 0.2, 0.55) : (mod(k, 4.0) < 1.5 ? vec3(0.12, 0.75, 0.9) : vec3(1.0, 0.62, 0.3)));
   if (p.x > 1640.0 && p.x < 1832.0) lamp = vec3(0.2, 0.95, 0.5); // canal
-  roadGlow = lamp * 0.085 * (1.0 - mk) * exp(-(along * along + across * across) / 13.0);
-  roadGlow += vec3(1.0, 0.5, 0.25) * 0.05 * mk * exp(-(gAlong * gAlong + p.y * p.y * 0.3) / 34.0);
+  roadGlow = lamp * (1.0 - mk) * (0.2 * exp(-(along * along + across * across) / 9.0) + 0.13 * exp(-(along * along + across * across) / 42.0));
+  roadGlow += vec3(1.0, 0.5, 0.25) * 0.12 * mk * exp(-(gAlong * gAlong + p.y * p.y * 0.3) / 34.0);
   roadGlow *= 1.0 + patchy;
 } else {
-  roadGlow = diffuseColor.rgb * 0.3; // pianos, pads y rayas: pintura que se lee de noche
+  roadGlow = diffuseColor.rgb * 0.08; // pianos, pads y rayas: pintura que se lee de noche
 }
 `;
 

@@ -18,6 +18,7 @@ import { createKartMotion } from './kart-motion';
 import { createWindLines } from './rush';
 import type { Rush } from './rush';
 import { createInkPass } from './ink-pass';
+import { LOOKS } from './light-pass';
 import { createItemsRender } from './items';
 import { createStunts } from './stunts';
 import type { Stunts } from './stunts';
@@ -133,9 +134,14 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   const probe = import.meta.env.DEV && new URLSearchParams(location.search).has('perf') ? createPerfProbe(renderer) : null;
   if (probe) (window as unknown as { __scene: THREE.Scene }).__scene = scene;
   const ink = createInkPass(renderer, scene, camera);
+  if (probe) (window as unknown as { __ink: unknown }).__ink = ink;
 
   const ambient = new THREE.AmbientLight(0xffffff, 0.6);
   scene.add(ambient);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 0); // cielo y suelo: la enciende cada Pista
+  scene.add(hemi);
+  const rim = new THREE.DirectionalLight(0xffffff, 0); // contraluz sin sombra
+  scene.add(rim, rim.target);
   const sun = new THREE.DirectionalLight(0xffffff, 1.2);
   sun.position.set(5, 10, 7);
   scene.add(sun);
@@ -155,6 +161,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   let warmed = false;
   const loadTrack = (id: string): void => {
     hitFx.setTheme(id);
+    ink.look = id === 'kuro-city' ? LOOKS.kuro : id === 'nave-quemada' ? LOOKS.nave : LOOKS.base;
     const token = ++trackToken;
     warmed = settled = false;
     hasScenery = id !== 'test-loop';
@@ -189,7 +196,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       if (st) scene.add(st.group);
     };
     const loadScenery = async (): Promise<void> => {
-      const sc = await (id === 'kuro-city' ? createKuroScenery : createScenery)(track, { scene, ambient, sun, renderer }, (k) => {
+      const sc = await (id === 'kuro-city' ? createKuroScenery : createScenery)(track, { scene, ambient, hemi, sun, rim, renderer }, (k) => {
         if (current()) loaded.scenery = k * 0.9; // el resto: armar la ambientación
       });
       if (!current()) {

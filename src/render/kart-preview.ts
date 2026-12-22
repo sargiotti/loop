@@ -25,7 +25,7 @@ export function createKartPreview(box: HTMLElement, accent: number, still: boole
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 30);
-  scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x6b6e73, 1));
+  scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x6b6e73, 1.5));
   const sun = new THREE.DirectionalLight(0xffffff, 2.2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
