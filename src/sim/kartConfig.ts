@@ -58,7 +58,7 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   steerRate: 1.4, // era 2: mismos radios de giro a 0.7× la velocidad
   steerAtMax: 0.3, // era 0.06: a tope casi no doblaba (radio ~400 m); ahora ~80 m
   grip: 8,
-  offTrackMaxSpeed: 22, // ~78 % del crucero (28 m/s): fuera de la Pista solo frena un poco
+  offTrackMaxSpeed: 25, // ~90 % del crucero (28 m/s); era 22: el usuario sentía que la banquina frenaba mucho
   wallBounce: 0.1, // era 0.3
   kartBounce: 0.3,
   kartHitSoft: 9, // ~32 km/h de diferencia
@@ -73,7 +73,7 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   wrongWayDelay: 0.3,
   wrongWayRate: 7,
   stuckTime: 0.7,
-  offTrackDecel: 4.9, // frenada suave
+  offTrackDecel: 3, // frenada suave; era 4.9
   // Valores ajustados por el usuario jugando (H1-03). Ojo: con drag lineal, la velocidad de crucero ronda accel/drag = 40 m/s,
   // por debajo de maxSpeed.
   driftMinSpeed: 11.5, // era 16.5

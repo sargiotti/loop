@@ -42,9 +42,9 @@ describe('B-02d: colisión y banquina', () => {
     const sm = track.samples[branchSampleAt(track.branches[0], 1850)];
     expect(Math.abs(Math.abs(contactLateral) + KART_HALF_W - (sm.w / 2 + SHOULDER_W))).toBeLessThan(0.2);
   });
-  it('fuera de la Pista el tope es ~78 % del crucero', () => {
-    expect(kartConfig.offTrackMaxSpeed / (kartConfig.accel / kartConfig.drag)).toBeGreaterThan(0.75);
-    expect(kartConfig.offTrackMaxSpeed / (kartConfig.accel / kartConfig.drag)).toBeLessThan(0.82);
+  it('fuera de la Pista el tope es ~90 % del crucero', () => {
+    expect(kartConfig.offTrackMaxSpeed / (kartConfig.accel / kartConfig.drag)).toBeGreaterThan(0.85);
+    expect(kartConfig.offTrackMaxSpeed / (kartConfig.accel / kartConfig.drag)).toBeLessThan(0.93);
   });
 });
 
