@@ -25,9 +25,9 @@ export const defaultItemConfig: Readonly<ItemConfig> = {
   nitroSpeed: 9.8, // era 14
   boxCooldown: 3,
   rollTime: 1,
-  spinTime: 1.2,
-  spinImmune: 0.8,
-  spinDrag: 3,
+  spinTime: 0.8, // era 1.2
+  spinImmune: 1.2, // era 0.8: entre los dos siguen siendo 2 s
+  spinDrag: 0.6, // era 3: dejaba el kart casi parado y lo largo era volver a acelerar (3,4 s perdidos; ahora 1,6)
   nutSpeed: 31.5, // era 45
   oilLife: 20,
   weightsFirst: { nitro: 0.1, bolt: 0.3, oil: 0.6 },

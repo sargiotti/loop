@@ -101,7 +101,7 @@ describe('Tuerca, Aceite y Trompo', () => {
     expect(s.objects).toHaveLength(0);
     expect(k.spinTime).toBeGreaterThan(0);
     s.inputs[0] = { ...idle, throttle: 1 };
-    run(s, 0.5);
+    run(s, k.spinTime - 0.05);
     expect(forwardSpeed(k)).toBeLessThan(0.5);
   });
 
