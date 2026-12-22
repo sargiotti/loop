@@ -419,6 +419,11 @@
    "note": "salida de la cripta, en abanico; el abanico llega justo antes de la recta de ataque"
   }
  ],
+ "edges": [
+  { "s": [300, 405], "style": "rail" },
+  { "s": [820, 960], "style": "curb" },
+  { "s": [1480, 1600], "style": "rail" }
+ ],
  "boostPads": [
   {
    "id": "P1",

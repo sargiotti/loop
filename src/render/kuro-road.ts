@@ -15,11 +15,6 @@ const PALETTE: RoadPalette = {
   pillar: 0x5d5482, floor: 0x0d0a18, iron: 0x2b2742, gore: 0xff2f8e, edgeB: 0x1fdfe6,
 };
 
-// Tramos de la principal a nivel de la vereda: cordón en lugar de muro, para que se vean los puestos (kuro-scenery les pone
-// el piso). La pared invisible de la sim es la misma.
-export const KURO_OPEN: [number, number][] = [[30, 170], [240, 452], [500, 655]];
-export const isOpen = (s: number): boolean => KURO_OPEN.some(([a, b]) => s >= a && s < b);
-
 const terrains = new WeakMap<Track, Terrain>();
 export function getKuroTerrain(track: Track): Terrain {
   let t = terrains.get(track);
@@ -172,7 +167,7 @@ function pavingTexture(): THREE.CanvasTexture {
 
 export function createKuroRoad(track: Track): THREE.Group {
   const terrain = getKuroTerrain(track);
-  const group = createRoadMesh(track, terrain, PALETTE, true, (bi, s) => bi === 0 && isOpen(s));
+  const group = createRoadMesh(track, terrain, PALETTE, true);
   dress(group);
   const { ground, under } = terrain.mesh(terrainCell(quality.level === 'low'), pavingTexture());
   (ground.material as THREE.MeshStandardMaterial).color.set(0xffffff);

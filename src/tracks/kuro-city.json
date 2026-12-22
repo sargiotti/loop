@@ -464,6 +464,13 @@
    "note": "salida del canal"
   }
  ],
+ "edges": [
+  { "s": [30, 170], "style": "curb" },
+  { "s": [240, 452], "style": "curb" },
+  { "s": [500, 655], "style": "curb" },
+  { "s": [905, 1195], "style": "rail" },
+  { "s": [1640, 1832], "style": "rail" }
+ ],
  "boostPads": [
   {
    "id": "P1",

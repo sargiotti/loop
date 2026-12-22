@@ -24,6 +24,16 @@ export interface RouteData {
   gate?: { minSpeed: number };
   jump?: { lipD: number; landing: { from: number; to: number; w: number } };
 }
+// Qué se dibuja en el borde entre s[0] y s[1] (m de la principal, o de la ruta `route`); lo que no figura lleva muro.
+// La pared invisible no cambia. Reglas y dibujo: src/render/road-edges.ts.
+export type EdgeStyle = 'wall' | 'curb' | 'rail';
+export interface EdgeSpan {
+  s: [number, number];
+  style: EdgeStyle;
+  side?: 'left' | 'right'; // sin esto, los dos
+  route?: string;
+}
+
 export interface TrackData {
   name: string;
   width: number | WidthKey[];
@@ -35,6 +45,7 @@ export interface TrackData {
   grid?: { firstRow: number; spacing: number; lateral: number[] };
   itemZones?: { id: string; s: number; lateral: number[]; count: number; risky?: { lateral: number }[] }[];
   landmarks?: { id: string; kind: string; x: number; z: number; r?: number; lateral?: number }[];
+  edges?: EdgeSpan[];
   boostPads?: { id: string; route?: string; s: number; lateral: number; len: number; w: number }[];
   routes?: RouteData[];
   // Escalones entre azoteas: en `s` la principal cae `h` m a pique. `points` no los incluye; la caída se absorbe entre fade[0] y fade[1].
@@ -124,6 +135,7 @@ export interface Track {
   itemSpots: ItemSpot[] | null; // posiciones de las Cajas (null: por porcentaje de vuelta)
   grid: { firstRow: number; spacing: number; lateral: [number, number]; stagger: number } | null;
   gores: Gore[];
+  edges: EdgeSpan[];
 }
 
 export const SHOULDER_W = 1.5; // m de banquina entre el borde de la Pista y la cara interior del muro
@@ -341,6 +353,7 @@ export function buildTrack(data: TrackData): Track {
     itemSpots: null,
     grid: null,
     gores: [],
+    edges: data.edges ?? [],
   };
   if (planar) return track;
 

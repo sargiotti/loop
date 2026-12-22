@@ -4,7 +4,7 @@ import type { Branch, Track, TrackSample } from '../sim/track';
 import { canvasTex, lateralPt, Layer, loadPiece, patchHeightFog, rng, tightCurves } from './scenery';
 import type { Chunk, Piece, Scenery, SceneryRig } from './scenery';
 import { createKuroSky } from './kuro-sky';
-import { getKuroTerrain, isOpen, KURO_OPEN } from './kuro-road';
+import { getKuroTerrain } from './kuro-road';
 import { adsTexture, canalMaterial, glyph, icon, ICONS, screenMaterial } from './kuro-ads';
 import { createSmoke } from './smoke';
 import type { SmokeSource } from './smoke';
@@ -468,8 +468,10 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
   }
   // Vereda a la altura de la calle en los tramos sin muro: antes los puestos quedaban hundidos.
   const DECK = 5.6;
+  const streets = track.edges.filter((e) => e.style === 'curb' && !e.route).map((e) => e.s);
+  const isOpen = (s: number): boolean => streets.some(([a, b]) => s >= a && s < b);
   const deckY = (sm: TrackSample, side: number): number => sm.y - side * (sm.w / 2 + EDGE) * Math.tan(sm.bank) + 0.02;
-  for (const [s0, s1] of KURO_OPEN) for (let s = s0; s < s1; s += 4) for (const side of [1, -1]) {
+  for (const [s0, s1] of streets) for (let s = s0; s < s1; s += 4) for (const side of [1, -1]) {
     const [p, q] = [at(s), at(Math.min(s1, s + 4))];
     const [ax, az] = lateralPt(p, side * (p.w / 2 + EDGE + DECK / 2));
     const [bx, bz] = lateralPt(q, side * (q.w / 2 + EDGE + DECK / 2));
@@ -670,7 +672,7 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
       const section = (s: number): { a: THREE.Vector3; b: THREE.Vector3; sm: TrackSample } => {
         const sm = at(s);
         const e = sm.w / 2 + EDGE;
-        const y = sm.y - side * e * Math.tan(sm.bank) + 0.3;
+        const y = sm.y - side * e * Math.tan(sm.bank) - 0.12; // bajo el cordón: se ve entre la baranda
         const [ax, az] = lateralPt(sm, side * (e + 0.02));
         const [bx, bz] = lateralPt(sm, side * (e + WIDE));
         return { a: new THREE.Vector3(ax, y, az), b: new THREE.Vector3(bx, y, bz), sm };

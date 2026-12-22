@@ -6,6 +6,8 @@ import { CELL, buildRoadIndex, edgeCover, freeBeyond, overlap, STRIPE_RAISE, str
 import type { RoadIndex } from './road-overlap';
 import { createFloorCoords, FLOOR } from './road-floor';
 import type { FloorCoord } from './road-floor';
+import { edgeStyles } from './road-edges';
+import type { EdgeStyle } from './road-edges';
 import { MARK_RAISE, START_CELL, STRIPE_W, SEAM_W, branchRaise, createRoadPoint, createRoadSurface } from './road-surface';
 
 // Malla de la carretera de una Pista 3D (formato 2) armada desde las mismas muestras que la simulación:
@@ -51,8 +53,7 @@ const NAVE_ROAD = {
 export type RoadPalette = Partial<Record<keyof typeof NAVE_ROAD, number>>;
 const CURB_H = 0.14; // m del cordón donde el muro se abre
 const BOLLARD_H = 0.75;
-type OpenWall = (branch: number, s: number) => boolean;
-let openWall: OpenWall = () => false; // tramos sin muro visible: cordón y bolardos (la pared invisible es la misma)
+const GUARD_H = 0.95; // m de la baranda (estilo `rail`)
 let innerWalls = false; // la cara interior de los muros lleva dibujo propio (coordenadas en `road`)
 let C = NAVE_ROAD; // colores de la malla que se está armando (createRoadMesh)
 
@@ -117,6 +118,7 @@ function asphaltColor(br: Branch, s: number): THREE.Color {
 interface RoadCtx extends RoadIndex {
   terrain?: Terrain;
   coords: ReturnType<typeof createFloorCoords>;
+  edges: Track['edges'];
 }
 
 // ¿Pasa otra carretera (corredor completo con muros) por debajo de este punto, a más de 3 m?
@@ -160,6 +162,7 @@ interface Plan {
   shoulder: Uint8Array[];
   wall: boolean[][]; // el tramo i -> i+1 lleva muro
   bottoms: [number, number][]; // hasta dónde baja el faldón
+  style: EdgeStyle[][]; // qué se dibuja donde hay muro (ver road-edges)
   open: boolean[][]; // el faldón no llega al suelo: se ve la losa desde abajo
 }
 const SIDES = [1, -1] as const;
@@ -198,6 +201,7 @@ function planBranch(br: Branch, bi: number, ctx: RoadCtx): Plan {
     shoulder: at((w) => w + SHOULDER / 2),
     wall: SIDES.map((_, k) => Array.from({ length: lastSegment(br) }, (__, i) => wallCover[k][i] === 0 && wallCover[k][(i + 1) % n] === 0)),
     bottoms,
+    style: edgeStyles(br, ctx.edges),
     open,
   };
 }
@@ -336,7 +340,20 @@ function wallPiece(m: Mesher, a: WallEnd, b: WallEnd, side: number): void {
 
 // En la boca de una ruta B el muro exterior de la principal termina y el de la ruta empieza corrido: une las dos puntas.
 // Si la de la principal cae dentro del corredor de la ruta, el cierre va primero por delante de la boca (sin pisarla).
-// Cordón bajo con una línea de neón arriba, en lugar del muro (ver `openWall`).
+// Baranda que deja ver: dos barras finas de las dos caras; la de arriba lleva el tubo de luz si la Pista lo tiene.
+function guardPiece(m: Mesher, a: WallEnd, b: WallEnd): void {
+  const s1 = a.s + Math.hypot(b.in[0] - a.in[0], b.in[2] - a.in[2]);
+  for (const [y, h, lit] of [[GUARD_H, 0.2, innerWalls], [0.52, 0.09, false]] as const) {
+    const [p, q] = [mid(a.in, a.out, y - h), mid(b.in, b.out, y - h)];
+    const [r, t] = [mid(b.in, b.out, y), mid(a.in, a.out, y)];
+    const kind = lit ? FLOOR.inner : FLOOR.none;
+    const uv: [number, number][] = [[a.s, 0.16], [s1, 0.16], [s1, 0.36], [a.s, 0.36]];
+    m.wallFace(p, q, r, t, C.iron, uv, kind, a.bend);
+    m.wallFace(p, t, r, q, C.iron, [uv[0], uv[3], uv[2], uv[1]], kind, a.bend);
+  }
+}
+
+// Cordón bajo, en lugar del muro (ver road-edges); con una línea de neón arriba si la Pista la lleva.
 function curbPiece(m: Mesher, a: WallEnd, b: WallEnd, side: number): void {
   const face = (p: V3, q: V3, r: V3, s: V3, col: THREE.Color): void => (side > 0 ? m.quad(p, q, r, s, col) : m.quad(p, s, r, q, col));
   const [ta, tb, ua, ub] = [lift(a.in, CURB_H), lift(b.in, CURB_H), lift(a.out, CURB_H), lift(b.out, CURB_H)];
@@ -344,8 +361,9 @@ function curbPiece(m: Mesher, a: WallEnd, b: WallEnd, side: number): void {
   // El tubo del dibujo de los muros va a 0,26 m: acá queda en el medio de la cara de arriba.
   const s1 = a.s + Math.hypot(b.in[0] - a.in[0], b.in[2] - a.in[2]);
   const uv: [number, number][] = [[a.s, 0], [s1, 0], [s1, 0.52], [a.s, 0.52]];
-  if (side > 0) m.wallFace(ta, tb, ub, ua, C.wall, uv, FLOOR.inner, a.bend);
-  else m.wallFace(ta, ua, ub, tb, C.wall, [uv[0], uv[3], uv[2], uv[1]], FLOOR.inner, a.bend);
+  const top = innerWalls ? FLOOR.inner : FLOOR.none;
+  if (side > 0) m.wallFace(ta, tb, ub, ua, C.wallTop, uv, top, a.bend);
+  else m.wallFace(ta, ua, ub, tb, C.wallTop, [uv[0], uv[3], uv[2], uv[1]], top, a.bend);
   face(ua, ub, [b.out[0], b.bottom, b.out[2]], [a.out[0], a.bottom, a.out[2]], C.wall);
 }
 
@@ -450,17 +468,22 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
         if (!plan.wall[k][i]) return; // ahí cruza otra rama: sin muro ni faldón (lo cubre la isla)
         const ea = wallEnd(br, plan, i, k);
         const eb = wallEnd(br, plan, j, k);
-        if (openWall(bi, a.s)) {
+        const style = plan.style[k][i];
+        if (style !== 'wall') {
           curbPiece(m, ea, eb, side);
-          // Pilar donde vuelve el muro; en el medio, un bolardo cada ~5 m.
-          const ends = [i > 0 && !openWall(bi, a.s - ds), !openWall(bi, a.s + ds)];
+          if (style === 'rail') guardPiece(m, ea, eb);
+          // Pilar donde vuelve el muro; en el medio, postes (los de la baranda, más juntos).
+          const next = (d: number): EdgeStyle => plan.style[k][br.closed ? (i + d + last) % last : Math.max(0, Math.min(last - 1, i + d))];
           const post = (e: WallEnd, sm: TrackSample, len: number, wid: number, h: number, c: THREE.Color): void => {
             const p = mid(e.in, e.out, 0);
             orientedBox(m, p[0], p[1], p[2], sm.tx, sm.tz, len, wid, h, c);
           };
-          if (ends[0]) post(ea, a, 0.7, WALL_T, 1.05, C.wallTop);
-          if (ends[1]) post(eb, b, 0.7, WALL_T, 1.05, C.wallTop);
-          if (!ends[0] && !ends[1] && Math.floor((a.s + ds) / 5) > Math.floor(a.s / 5)) post(eb, b, 0.16, 0.16, BOLLARD_H, C.iron);
+          const before = next(-1) === 'wall';
+          const after = next(1) === 'wall';
+          const every = style === 'rail' ? 3 : 5;
+          if (before) post(ea, a, 0.7, WALL_T, 1.05, C.wallTop);
+          if (after) post(eb, b, 0.7, WALL_T, 1.05, C.wallTop);
+          else if (Math.floor((a.s + ds) / every) > Math.floor(a.s / every)) post(eb, b, 0.16, 0.16, style === 'rail' ? GUARD_H : BOLLARD_H, C.iron);
           return;
         }
         wallPiece(m, ea, eb, side);
@@ -710,15 +733,14 @@ function buildPillars(track: Track, terrain: Terrain | undefined, group: THREE.G
 }
 
 // `palette`: colores del Mundo; lo que falta sale de los de Nave Quemada.
-export function createRoadMesh(track: Track, terrain?: Terrain, palette: RoadPalette = {}, drawInner = false, open: OpenWall = () => false): THREE.Group {
-  openWall = open;
+export function createRoadMesh(track: Track, terrain?: Terrain, palette: RoadPalette = {}, drawInner = false): THREE.Group {
   innerWalls = drawInner;
   C = { ...NAVE_ROAD };
   for (const [k, hex] of Object.entries(palette)) C[k as keyof typeof NAVE_ROAD] = new THREE.Color(hex);
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
   const index = buildRoadIndex(track);
-  const ctx: RoadCtx = { ...index, terrain, coords: createFloorCoords(index) };
+  const ctx: RoadCtx = { ...index, terrain, coords: createFloorCoords(index), edges: track.edges };
   const plans = track.branches.map((br, bi) => planBranch(br, bi, ctx));
   closeGores(track, plans, ctx, group, mat);
   track.branches.forEach((br, bi) => buildBranch(br, bi, ctx, plans[bi], group, mat));
