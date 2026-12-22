@@ -132,7 +132,7 @@ const DRIFT_KEYS: ScalarKey[] = [
   'boostSpeed',
   'boostAccel',
 ];
-const TRACK3D_KEYS: ScalarKey[] = ['gravity', 'slopeFactor', 'bankGrip', 'airSteer', 'landBoost', 'landBoostMinAir', 'padBoost', 'respawnTime'];
+const TRACK3D_KEYS: ScalarKey[] = ['gravity', 'slopeFactor', 'bankGrip', 'airSteer', 'landBoost', 'landBoostMinAir', 'padBoost', 'respawnTime', 'trickEarly', 'trickLate', 'trickTime', 'trickBoost'];
 const FEEL_KEYS: ScalarKey[] = [
   'steerResponse',
   'steerRelease',
@@ -187,6 +187,10 @@ const RANGES: Record<ScalarKey, [number, number, number]> = {
   landBoostMinAir: [0, 2, 0.05],
   padBoost: [1, 3, 1],
   respawnTime: [0, 10, 0.25],
+  trickEarly: [0, 0.6, 0.01],
+  trickLate: [0, 0.6, 0.01],
+  trickTime: [0.2, 1, 0.05],
+  trickBoost: [1, 3, 1],
 };
 
 // Panel de ajuste en vivo; se muestra/oculta con la tecla `. Va abajo a la derecha: arriba está el HUD.

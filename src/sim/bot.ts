@@ -5,7 +5,8 @@ import type { KartInput } from './kart';
 import { kartConfig } from './kartConfig';
 import { nextRandom } from './items';
 import { branchSampleAt, sampleAhead } from './track';
-import type { Branch, Track } from './track';
+import type { Branch, Hazard, Track } from './track';
+import { createHazardPose, hazardAt, BELL, TRUCK } from './hazards';
 import type { SimState } from './loop';
 
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
@@ -15,6 +16,7 @@ interface DifficultyParams {
   speedScale: number; // velocidad tope relativa (92 / 97 / 100 %)
   lineError: number; // m de error lateral aleatorio de la línea (menos = más precisa)
   steerGain: number; // rad -> steer
+  trickSkill: number; // 0..1: cuántas veces acierta el truco de una rampa
   driftLevel: number; // nivel de carga al que suelta el Derrape (Mini-turbo)
   cornerSafety: number; // 0..1: cuánto de la velocidad máxima de curva se atreve a usar
 }
@@ -33,9 +35,9 @@ export const botConfig = {
   rubberGap: 60, // m detrás del líder para activarlo
   driftYawMin: 0.4, // rad/s: deriva si la curva pide más giro que eso (sin derrapar, a crucero el kart gira ~0.35)
   difficulties: {
-    easy: { speedScale: 0.92, lineError: 2.2, steerGain: 1.6, driftLevel: 1, cornerSafety: 0.78 },
-    normal: { speedScale: 0.97, lineError: 1.0, steerGain: 2.0, driftLevel: 2, cornerSafety: 0.85 },
-    hard: { speedScale: 1.0, lineError: 0.3, steerGain: 2.4, driftLevel: 3, cornerSafety: 0.9 },
+    easy: { speedScale: 0.92, lineError: 2.2, steerGain: 1.6, trickSkill: 0.25, driftLevel: 1, cornerSafety: 0.78 },
+    normal: { speedScale: 0.97, lineError: 1.0, steerGain: 2.0, trickSkill: 0.55, driftLevel: 2, cornerSafety: 0.85 },
+    hard: { speedScale: 1.0, lineError: 0.3, steerGain: 2.4, trickSkill: 0.85, driftLevel: 3, cornerSafety: 0.9 },
   } as Record<BotDifficulty, DifficultyParams>,
 };
 export type BotConfig = typeof botConfig;
@@ -50,6 +52,11 @@ const FORK_DECIDE = 80; // m antes de una bifurcación en que el Bot elige rama
 const GATE_MARGIN = 1.03; // margen sobre la velocidad de la puerta de un salto
 const PAD_LOOK_MIN = 6; // m: mira mínima al apuntar a un pad
 const PAD_LEAD = 1.5; // m que apunta más allá del pad al venir de la principal: entra corrido hacia ese lado
+const RAMP_DECIDE = 75; // m antes de una rampa en que el Bot elige subirla o esquivarla
+const RAMP_WEIGHT = 0.9; // probabilidad de subirla cuando el Peligro vecino lo deja
+const RAMP_REACH = 5.5; // m que se corre como mucho entre un Peligro y una rampa
+const HAZARD_LOOK = 60; // m antes de un Peligro en que lo empieza a esquivar
+const DODGE_RATE = 7; // m/s de desplazamiento lateral para una rampa o un Peligro
 const FORK_FORGET = 20; // m después de la bifurcación en que olvida la elección
 
 export interface BotState {
@@ -60,11 +67,14 @@ export interface BotState {
   take: number; // rama que eligió para la bifurcación que viene (0 = seguir por la principal)
   abort: boolean; // sale de la ruta B (no llega al salto con la velocidad de la puerta)
   bias: number; // m: empuje lateral hacia el interior de la curva que viene (para no rozar el muro exterior)
+  ramp: number; // rampa que tiene decidida (-1: ninguna)
+  rampTake: boolean; // la sube
+  trick: boolean; // en esa rampa hace el truco
   decidedFor: number; // rama de la bifurcación ya sorteada en esta aproximación (0 = ninguna)
 }
 
 export function createBotState(index: number): BotState {
-  return { lane: 0, laneTarget: 0, laneTimer: 0.5 + index * 0.6, itemHold: 0, take: 0, abort: false, bias: 0, decidedFor: 0 };
+  return { lane: 0, laneTarget: 0, laneTimer: 0.5 + index * 0.6, itemHold: 0, take: 0, abort: false, bias: 0, ramp: -1, rampTake: false, trick: false, decidedFor: 0 };
 }
 
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
@@ -142,6 +152,53 @@ function lipSpeed(track: Track, branch: number, s0: number, speed: number, boost
   return v;
 }
 
+const hz = createHazardPose();
+// Carril para pasar lejos de un Peligro que está `d` m adelante. NaN: cuando llegue no va a estorbar.
+function dodgeLane(state: SimState, h: Hazard, d: number, speed: number, half: number): number {
+  hazardAt(h, state.raceTime + d / Math.max(8, speed), hz);
+  // El camión se pasa por detrás; la campana, por el lado contrario.
+  const room = h.kind === 'bell' ? BELL.radius + 2.6 : TRUCK.half + 2.6;
+  if (!hz.out || Math.abs(hz.lat) > half + room) return NaN;
+  const side = h.kind === 'truck' ? -hz.dir : hz.lat >= 0 ? -1 : 1;
+  const to = hz.lat + side * room;
+  return clamp(Math.abs(to) <= half - 1.5 ? to : hz.lat - side * room, 1.5 - half, half - 1.5);
+}
+// Carril para lo que viene en la recta: subir o esquivar una rampa, o pasar lejos de un Peligro. NaN: nada cerca.
+function stuntLane(state: SimState, bot: BotState, s: number, speed: number, half: number, skill: number): number {
+  const { track } = state;
+  const gap = (at: number): number => (((at - s) % track.length) + track.length) % track.length;
+  let lane = NaN;
+  let near = Infinity;
+  for (let i = 0; i < track.ramps.length; i++) {
+    const r = track.ramps[i];
+    const toEnd = gap(r.s1);
+    if (toEnd > RAMP_DECIDE) {
+      if (bot.ramp === i) bot.ramp = -1;
+      continue;
+    }
+    if (bot.ramp !== i) {
+      bot.ramp = i;
+      bot.rampTake = nextRandom(state.rng) < RAMP_WEIGHT;
+      bot.trick = nextRandom(state.rng) < skill;
+      // No la sube si el Peligro de antes o de después lo obliga a cruzarse de lado a lado.
+      for (const h of track.hazards) {
+        const to = dodgeLane(state, h, gap(h.s), speed, half);
+        if (gap(h.s) < toEnd + HAZARD_LOOK && Math.abs(to - r.lateral) > RAMP_REACH) bot.rampTake = false;
+      }
+    }
+    near = toEnd;
+    lane = bot.rampTake ? r.lateral : -Math.sign(r.lateral) * half * 0.4;
+  }
+  for (const h of track.hazards) {
+    const d = gap(h.s);
+    if (d > HAZARD_LOOK || d > near) continue;
+    near = d;
+    const to = dodgeLane(state, h, d, speed, half);
+    if (!Number.isNaN(to)) lane = to;
+  }
+  return lane;
+}
+
 export function botInput(state: SimState, index: number, cfg: BotConfig): KartInput {
   const bot = state.bots[index];
   if (!bot) return NO_INPUT;
@@ -188,6 +245,7 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
   }
   const ahead = (d: number) => sampleAhead(track, kart.branch, kart.trackHint, d, bot.take, bot.abort);
 
+  const stunt = kart.branch === 0 && bot.take === 0 ? stuntLane(state, bot, here.s, speed, here.w / 2, dp.trickSkill) : NaN;
   // En el aire no hay control: espera aterrizar derecho.
   if (kart.airborne) return { throttle: 1, brake: 0, steer: 0, drift: false, item: false };
 
@@ -205,7 +263,9 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
       const next = padsOf(track, jump).find((p) => kart.branch !== jump || here.s < p.s + p.half);
       bot.laneTarget = next ? next.lateral + PAD_LEAD * next.away : 0;
     }
-    bot.lane += clamp(bot.laneTarget - bot.lane, -cfg.laneRate * dt, cfg.laneRate * dt);
+    const goal = Number.isNaN(stunt) ? bot.laneTarget : stunt;
+    const rate = Number.isNaN(stunt) ? cfg.laneRate : DODGE_RATE;
+    bot.lane += clamp(goal - bot.lane, -rate * dt, rate * dt);
   }
 
   // Línea: punto de la Pista `lookAhead` m adelante, sobre el carril.
@@ -277,6 +337,10 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
     if (kappaMid * speed > cfg.driftYawMin && speed > plainSpeed(kappa) * 0.9 && steer * midSign > 0.35) drift = true;
   }
   if (drift && !kart.drifting && Math.abs(steer) < 0.35) steer = steer < 0 ? -0.5 : 0.5;
+
+  // Truco: Derrape justo antes del borde de la rampa.
+  const q = kart.branch === 0 ? track.ramps.findIndex((r) => here.s >= r.s0 && here.s <= r.s1) : -1;
+  if (q >= 0) drift = bot.trick && bot.ramp === q && !kart.drifting && track.ramps[q].s1 - here.s < speed * kartConfig.trickEarly * 0.7;
 
   // Ítems.
   let item = false;

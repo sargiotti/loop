@@ -28,7 +28,8 @@ const cache = new Map<string, Promise<THREE.BufferGeometry | null>>();
 export function loadLive(name: string): Promise<THREE.BufferGeometry | null> {
   let p = cache.get(name);
   if (!p) {
-    p = loadModel(`nave/${name}.glb`)
+    const file = name.includes('/') ? name : `nave/${name}`; // con carpeta: pieza de otro Mundo
+    p = loadModel(`${file}.glb`)
       .then((root) => {
         root.updateMatrixWorld(true);
         const parts: THREE.BufferGeometry[] = [];
@@ -44,13 +45,13 @@ export function loadLive(name: string): Promise<THREE.BufferGeometry | null> {
           g.setAttribute('live', new THREE.BufferAttribute(live, 3));
           parts.push(g);
         });
-        if (!parts.length) throw new Error(`nave/${name}.glb sin malla`);
+        if (!parts.length) throw new Error(`${file}.glb sin malla`);
         const geo = mergeGeometries(parts);
         if (name === 'crow') foldWings(geo);
         return geo;
       })
       .catch((e) => {
-        console.error(`No cargó nave/${name}.glb: la Pista sigue sin esa pieza`, e);
+        console.error(`No cargó ${file}.glb: la Pista sigue sin esa pieza`, e);
         cache.delete(name); // la próxima carga vuelve a intentar
         return null;
       });

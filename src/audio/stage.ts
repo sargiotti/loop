@@ -18,6 +18,11 @@ const LOOKS: Record<Exclude<RaceEventKind, 'finish'>, { sound: RaceSoundName; vo
   lap: { sound: 'lap', vol: 0.5, duck: true },
   lastLap: { sound: 'lastLap', vol: 0.8, duck: true },
   respawn: { sound: 'respawn', vol: 0.4, duck: false },
+  trick: { sound: 'trick', vol: 0.6, duck: false },
+  toll: { sound: 'toll', vol: 0.9, duck: false },
+  horn: { sound: 'horn', vol: 0.9, duck: false },
+  bellHit: { sound: 'toll', vol: 1, duck: true },
+  truckHit: { sound: 'truckHit', vol: 0.85, duck: true },
 };
 
 export interface Listener extends Spot {

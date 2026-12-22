@@ -498,6 +498,13 @@
    "g": 20
   }
  ],
+ "ramps": [
+  { "id": "R1", "s": 1788, "len": 10, "lateral": 4.5, "w": 6, "h": 1.6 },
+  { "id": "R2", "s": 1880, "len": 10, "lateral": -4.5, "w": 6, "h": 1.6 }
+ ],
+ "hazards": [
+  { "id": "H1", "kind": "bell", "s": 1850 }
+ ],
  "routes": [
   {
    "id": "roseton",

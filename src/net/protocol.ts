@@ -140,6 +140,7 @@ export interface KartSnap {
   hint: number; // índice de muestra en esa rama
   airborne: boolean;
   respawnTime: number; // s de penalización restantes
+  trick: number; // pirueta en curso: s que faltan, con signo
 }
 export interface RacerSnap {
   lap: number;
@@ -191,7 +192,7 @@ function kartToArr(k: KartState): number[] {
     r3(k.x), r3(k.z), r3(k.heading), r3(k.vx), r3(k.vz), r3(k.steerSmooth), r3(k.driftSlide),
     b(k.drifting), k.driftLevel, b(k.boostTimeLeft > 0), r3(k.yawRate), r3(k.impact), b(k.offTrack),
     b(k.boostExtra > 0), 0, 0, r3(k.spinTime),
-    r3(k.y), r3(k.vy), k.branch, k.trackHint, b(k.airborne), r3(k.respawnTime),
+    r3(k.y), r3(k.vy), k.branch, k.trackHint, b(k.airborne), r3(k.respawnTime), r3(k.trick),
   ];
 }
 
@@ -222,8 +223,8 @@ const MAX_BRANCH = 7;
 const MAX_HINT = 4000;
 const clampNum = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 // Campos 3D del kart (opcionales: un snap viejo no los trae). Todo se acota: nunca confiar en el formato.
-function decodeVertical(k: number[]): Pick<KartSnap, 'y' | 'vy' | 'branch' | 'hint' | 'airborne' | 'respawnTime'> {
-  if (k.length < 23) return { y: 0, vy: 0, branch: 0, hint: 0, airborne: false, respawnTime: 0 };
+function decodeVertical(k: number[]): Pick<KartSnap, 'y' | 'vy' | 'branch' | 'hint' | 'airborne' | 'respawnTime' | 'trick'> {
+  if (k.length < 23) return { y: 0, vy: 0, branch: 0, hint: 0, airborne: false, respawnTime: 0, trick: 0 };
   return {
     y: clampNum(k[17], -200, 200),
     vy: clampNum(k[18], -200, 200),
@@ -231,6 +232,7 @@ function decodeVertical(k: number[]): Pick<KartSnap, 'y' | 'vy' | 'branch' | 'hi
     hint: Number.isSafeInteger(k[20]) ? clampNum(k[20], 0, MAX_HINT) : 0,
     airborne: !!k[21],
     respawnTime: clampNum(k[22], 0, 30),
+    trick: k.length > 23 ? clampNum(k[23], -2, 2) : 0,
   };
 }
 

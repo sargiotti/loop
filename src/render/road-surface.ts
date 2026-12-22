@@ -1,4 +1,4 @@
-import { toMainS } from '../sim/track';
+import { rampAt, toMainS } from '../sim/track';
 import { buildRoadIndex, edgeCover, ROUTE_RAISE, STRIPE_RAISE, stripeLift, stripeSpans, tipSpan } from './road-overlap';
 import type { Branch, Track } from '../sim/track';
 
@@ -162,8 +162,17 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
       }
       out.lift = liftAt(br, bi, i, ip, iq, u, along, lat, w, x, z);
       out.y = y + out.lift;
-      out.gx = slope * sm.tx - tb * sm.tz;
-      out.gz = slope * sm.tz + tb * sm.tx;
+      // Rampa con truco: la chapa tapa el asfalto y coincide con la superficie de la sim.
+      const ramp = bi === 0 && track.ramps.length ? rampAt(track, sm.s + along, lat) : -1;
+      let climb = 0;
+      if (ramp >= 0) {
+        const r = track.ramps[ramp];
+        climb = r.h / (r.s1 - r.s0);
+        out.lift = 0;
+        out.y = y + climb * (sm.s + along - r.s0);
+      }
+      out.gx = (slope + climb) * sm.tx - tb * sm.tz;
+      out.gz = (slope + climb) * sm.tz + tb * sm.tx;
       out.ok = grey || Math.abs(lat) <= w / 2 + REACH;
       // Como la malla: un tramo que toca el hueco no se dibuja.
       for (let h = 0; h < br.holes.length; h++) if (p.s + ds > br.holes[h][0] && p.s < br.holes[h][1]) out.ok = false;

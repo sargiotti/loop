@@ -46,6 +46,11 @@ export interface KartConfig {
   landBoostMinAir: number; // s mínimos en el aire para que el aterrizaje cuente
   padBoost: number; // nivel de Mini-turbo de un pad de turbo (1..3)
   respawnTime: number; // s de penalización al caer al foso
+  // Truco en las rampas (R-01): Derrape justo al despegar.
+  trickEarly: number; // s antes del borde en que ya vale
+  trickLate: number; // s después del borde en que todavía vale
+  trickTime: number; // s que dura la pirueta (solo visual)
+  trickBoost: number; // nivel de Mini-turbo al caer con el truco hecho (1..3)
 }
 
 // Manejo base, ajustado por el usuario en H1-02. Cada vehículo futuro tendrá su propio
@@ -95,6 +100,10 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   landBoostMinAir: 0.4,
   padBoost: 2,
   respawnTime: 3,
+  trickEarly: 0.2,
+  trickLate: 0.3, // holgado: a un Invitado el despegue le llega un poco tarde
+  trickTime: 0.5,
+  trickBoost: 2,
 };
 
 // Copia con arreglos propios: el panel edita kartConfig sin tocar la base.

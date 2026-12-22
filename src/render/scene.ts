@@ -17,6 +17,8 @@ import { createWindLines } from './rush';
 import type { Rush } from './rush';
 import { createInkPass } from './ink-pass';
 import { createItemsRender } from './items';
+import { createStunts } from './stunts';
+import type { Stunts } from './stunts';
 import { createKuroScenery } from './kuro-scenery';
 import { createScenery } from './scenery';
 import { dressRoad } from './road-floor';
@@ -49,6 +51,7 @@ export interface KartFrame {
   spinAngle: number; // rad visuales del Trompo (se suman al rumbo de render)
   spinHop: number; // m de salto visual del Trompo
   spinning: boolean;
+  trick: number; // 0..1 de la pirueta en curso, con el signo del lado (0 = ninguna)
   // Pistas 3D.
   y: number; // altura del kart
   pitch: number; // rad: inclinación del suelo a lo largo (+ = morro arriba)
@@ -62,7 +65,7 @@ export interface KartFrame {
 
 export interface RenderScene {
   // `frames[i]` = kart i, armado desde fuera (sim local o snapshots); `focus` = kart que sigue la cámara.
-  render(frames: KartFrame[], focus: number, dtSeconds: number, boxes?: boolean[], objects?: ItemObject[]): void;
+  render(frames: KartFrame[], focus: number, dtSeconds: number, boxes?: boolean[], objects?: ItemObject[], raceTime?: number): void;
   // Cambia de Pista (Torneo con varias Pistas): reemplaza la malla de la carretera y las Cajas.
   setCharacters(ids: readonly CharacterId[]): void; // Personaje de cada kart; se llama antes de cada Carrera
   setTrack(id: string, track: Track): void;
@@ -84,6 +87,7 @@ const TILT_RATE_AIR = 5; // 1/s
 const SHADOW_REACH = 1.2; // m del centro del kart a cada punta de la sombra de contacto
 const LIFT_RATE = 12; // 1/s: suavizado de la altura del asfalto al cambiar de rama o pisar un pad
 const HOP_HEIGHT = 0.25; // m, salto visual al entrar al Derrape
+const TRICK_ROLL = 0.5; // rad de vuelco en la mitad de la pirueta
 const HOP_TIME = 0.22; // s
 
 function disposeTree(root: THREE.Object3D): void {
@@ -139,6 +143,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   let trackMesh: THREE.Group | null = null;
   let trackToken = 0;
   let scenery: Scenery | null = null;
+  let stunts: Stunts | null = null; // rampas y Peligros
   const loaded = { mesh: 0, scenery: 0 }; // 0..1 por etapa; 1 también si falló
   let hasScenery = false; // la Pista lleva ambientación
   let settled = false; // cargó todo: el frame siguiente precompila (así se ve la barra antes del congelamiento)
@@ -159,6 +164,11 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       if (trackMesh.userData.procedural) disposeTree(trackMesh); // el GLB cacheado no se libera
     }
     trackMesh = null;
+    if (stunts) {
+      scene.remove(stunts.group);
+      stunts.dispose();
+      stunts = null;
+    }
     scene.background = new THREE.Color(id === 'test-loop' ? 0x87ceeb : 0x4a5560);
     const current = (): boolean => token === trackToken; // false: se cambió de Pista mientras cargaba
     const loadMesh = async (): Promise<void> => {
@@ -167,6 +177,10 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       trackMesh = mesh;
       scene.add(mesh);
       if (id === 'nave-quemada') dressRoad(mesh, cryptLayout(track).candles);
+      const st = await createStunts(id, track);
+      if (!current()) return st?.dispose();
+      stunts = st;
+      if (st) scene.add(st.group);
     };
     const loadScenery = async (): Promise<void> => {
       const sc = await (id === 'kuro-city' ? createKuroScenery : createScenery)(track, { scene, ambient, sun, renderer }, (k) => {
@@ -318,7 +332,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     restart(): void {
       wheelFx.clear();
     },
-    render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = [], objects: ItemObject[] = []): void {
+    render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = [], objects: ItemObject[] = [], raceTime = 0): void {
       clock += dtSeconds;
       itemsFx.update(boxes, dtSeconds, camera);
       itemsFx.updateObjects(objects, dtSeconds, frames);
@@ -353,8 +367,11 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
         slot.pitch += (pitch - slot.pitch) * k;
         slot.roll += (roll - slot.roll) * k;
         slot.lift = Number.isNaN(slot.lift) ? here.lift : slot.lift + (here.lift - slot.lift) * (1 - Math.exp(-LIFT_RATE * dtSeconds));
-        const y = f.y + slot.lift + hop + f.spinHop;
-        const slide = f.driftSlide + f.spinAngle;
+        const y = f.y + slot.lift + hop + f.spinHop + (f.trick ? Math.sin(Math.PI * Math.abs(f.trick)) * 0.45 : 0);
+        // Pirueta del truco: una vuelta completa, volcado hacia ese lado.
+        const tp = Math.abs(f.trick);
+        const turn = Math.sign(f.trick) * tp * tp * (3 - 2 * tp) * 2 * Math.PI;
+        const slide = f.driftSlide + f.spinAngle + turn;
         const facing = f.heading + slide; // rumbo visual
         slot.root.position.set(f.x, y, f.z);
         slot.root.rotation.y = facing + Math.PI; // el modelo mira a -Z
@@ -363,7 +380,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
         const along = Math.tan(slot.pitch) * Math.cos(slide) - Math.tan(slot.roll) * Math.sin(slide);
         const right = Math.tan(slot.roll) * Math.cos(slide) + Math.tan(slot.pitch) * Math.sin(slide);
         const tiltX = Math.atan(along);
-        slot.tilt.rotation.set(tiltX, 0, Math.atan(right * Math.cos(tiltX)));
+        slot.tilt.rotation.set(tiltX, 0, Math.atan(right * Math.cos(tiltX)) + Math.sign(f.trick) * Math.sin(Math.PI * tp) * TRICK_ROLL);
         // Piso bajo cada rueda, medido perpendicular al plano del kart. Solo el kart de la cámara busca el suelo de cada una.
         const flatten = 1 / Math.sqrt(1 + along * along + right * right);
         const fx = Math.sin(facing);
@@ -417,6 +434,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
         camera.position.set(fo.x, fo.y + topView, fo.z + 0.01);
         camera.lookAt(fo.x, fo.y, fo.z);
       }
+      stunts?.update(raceTime, dtSeconds);
       if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z, frames);
       if (!warmed && !settled) {
         settled = allLoaded();
@@ -426,7 +444,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
         probe?.mark('warm');
         // Depuración: `?clearance` revisa que ninguna malla visible entre al volumen de paso (resultado en window.__clearance).
         if (import.meta.env.DEV && new URLSearchParams(location.search).has('clearance') && trackMesh) {
-          const roots = [trackMesh, ...(scenery ? [scenery.group] : [])];
+          const roots = [trackMesh, ...(scenery ? [scenery.group] : []), ...(stunts ? stunts.group.children.filter((o) => !['ramp', 'pendulum', 'truck', 'hazard-lines', 'bell-shadow'].includes(o.name)) : [])];
           void import('./clearance').then(({ createClearanceCheck }) => {
             const t0 = performance.now();
             const hits = createClearanceCheck(track).check(roots, (o) => ['sky', 'gores', 'brazier', 'terrain-under'].includes(o.name) || !!o.userData.isOutline, 400);

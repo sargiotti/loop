@@ -45,6 +45,12 @@ export interface KartState {
   safeIndex: number;
   respawnTime: number; // s de penalización restantes (el kart queda quieto)
   respawnSpeed: number; // m/s con que sale al terminar la penalización (carrerilla de un salto)
+  // Rampas con truco (R-01). Por la red viaja solo `trick`.
+  trick: number; // pirueta en curso: s que faltan, con el signo del lado (+ = izquierda); 0 = ninguna
+  trickDone: boolean; // truco logrado en este salto: turbo al caer
+  rampJump: boolean; // el salto en curso salió del borde de una rampa
+  trickPress: number; // s desde que apretó Derrape (tope TRICK_IDLE)
+  driftHeld: boolean; // Derrape apretado en el paso anterior
   // Choques y encauzado (H1-05). No viajan por la red.
   wallTurn: number; // s restantes de la salida de un choque: rumbo y velocidad van hacia wallHeading (0 = manejo normal)
   wallHeading: number; // rad: rumbo de salida, a lo largo del obstáculo y en el sentido de la Pista
@@ -82,6 +88,8 @@ const TAKEOFF_EPS = 0.3; // m: cuánto tiene que caer el suelo bajo la trayector
 const MAX_GROUND_STEP = 0.8; // m por paso: más que eso es un escalón, no una pendiente
 const LAND_TOL = 0.8; // m: por debajo del borde de una plataforma que todavía se sube a ella
 const RESPAWN_RUNUP = 1.15; // × velocidad de la puerta
+const TRICK_IDLE = 0.5; // s: apretar otra vez antes de esto no cuenta (no sirve machacar el botón)
+const RAMP_CURB = 0.35; // m: el costado de una rampa más alto que esto se choca
 const FALL_DEPTH = 3; // m bajo el último suelo: cayó al foso
 const MIN_CLEAN_COS = Math.cos((30 * Math.PI) / 180); // aterrizaje alineado a la Pista
 const MISALIGNED_KEEP = 0.8; // velocidad que queda tras un aterrizaje desalineado
@@ -117,6 +125,11 @@ export function createKart(track: Track): KartState {
     safeIndex: START_INDEX,
     respawnTime: 0,
     respawnSpeed: 0,
+    trick: 0,
+    trickDone: false,
+    rampJump: false,
+    trickPress: TRICK_IDLE,
+    driftHeld: false,
     wallTurn: 0,
     wallHeading: 0,
     wallSpeed: 0,
@@ -125,6 +138,11 @@ export function createKart(track: Track): KartState {
     autoTurn: 0,
     stuckTime: 0,
   };
+}
+
+function startTrick(k: KartState, steer: number, cfg: KartConfig): void {
+  k.trickDone = true;
+  k.trick = (steer < 0 ? -1 : 1) * cfg.trickTime;
 }
 
 export function forwardSpeed(k: KartState): number {
@@ -310,6 +328,12 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
   const q0 = queryTrack(track, k.x, k.z, k.trackHint, k.branch, k.y);
   k.branch = q0.branch;
   const air = k.airborne;
+  const pressed = input.drift && !k.driftHeld && k.trickPress >= TRICK_IDLE;
+  k.driftHeld = input.drift;
+  k.trickPress = pressed ? 0 : Math.min(TRICK_IDLE, k.trickPress + dt);
+  if (k.trick !== 0) k.trick = Math.sign(k.trick) * Math.max(0, Math.abs(k.trick) - dt);
+  if (spinning) k.trick = 0;
+  if (air && k.rampJump && !k.trickDone && pressed && k.airTime <= cfg.trickLate) startTrick(k, input.steer, cfg);
   const halfWidth = q0.w / 2;
   const offTrack = !air && Math.abs(q0.lateral) > halfWidth;
   k.offTrack = offTrack;
@@ -410,7 +434,7 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
       }
     } else if (!input.drift) {
       k.driftLocked = false;
-    } else if (!k.driftLocked && Math.abs(input.steer) > DRIFT_STEER_MIN && vf > 0 && speed > driftMin) {
+    } else if (!k.driftLocked && Math.abs(input.steer) > DRIFT_STEER_MIN && vf > 0 && speed > driftMin && q0.ramp < 0) {
       k.drifting = true;
       k.driftDir = input.steer > 0 ? 1 : -1;
       k.driftCharge = 0;
@@ -524,6 +548,24 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
     const side = post ? 0 : onOtherRoad(track, q, k.x, k.z) ? Math.sign(ux * sm.tz - uz * sm.tx) : -Math.sign(q.lateral);
     wallHit(k, cfg, -ux, -uz, sm, side, input.drift, dt);
   });
+  // Costado de una rampa: más alto que un cordón, se choca como un muro.
+  for (let i = 0; q.branch === 0 && i < track.ramps.length; i++) {
+    const r = track.ramps[i];
+    if (q.ramp === i && q0.ramp === i) continue; // ya venía arriba
+    const reach = r.w / 2 + KART_HALF_W;
+    const off = q.lateral - r.lateral;
+    if (q.s < r.s0 || q.s > r.s1 || Math.abs(off) >= reach) continue;
+    const top = (r.h * (q.s - r.s0)) / (r.s1 - r.s0);
+    const floor = q.ramp === i ? q.y - top : q.y;
+    if (top < RAMP_CURB || k.y > floor + top - RAMP_CURB) continue;
+    const sm = track.samples[q.index];
+    const side = off >= 0 ? 1 : -1;
+    const depth = (reach - Math.abs(off)) * side;
+    k.x += sm.tz * depth;
+    k.z -= sm.tx * depth;
+    pushed = true;
+    wallHit(k, cfg, -sm.tz * side, sm.tx * side, sm, 0, input.drift, dt);
+  }
   if (pushed) {
     // Tras empujar contra una isla, vuelve a limitar contra el muro del borde.
     q = queryTrack(track, k.x, k.z, q.index, q.branch, k.y);
@@ -545,6 +587,9 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
     if (q.hole || (q.y < yb - TAKEOFF_EPS && q.branch === q0.branch && !pushed)) {
       k.airborne = true;
       k.airTime = 0;
+      k.rampJump = q0.ramp >= 0 && q.ramp < 0 && q.s > track.ramps[q0.ramp].s1; // por el borde, no por el costado
+      k.trickDone = false;
+      if (k.rampJump && k.trickPress <= cfg.trickEarly) startTrick(k, input.steer, cfg);
       k.y = yb;
       k.vy -= g * dt;
       if (k.drifting) {
@@ -574,16 +619,19 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
       k.vy = 0;
       k.airborne = false;
       k.impact = Math.max(k.impact, Math.min(20, -vyHit) * 0.5);
-      if (k.airTime >= cfg.landBoostMinAir) {
+      if (k.rampJump || k.airTime >= cfg.landBoostMinAir) {
         const sm = track.branches[q.branch].samples[q.index];
         const along = Math.sin(k.heading) * sm.tx + Math.cos(k.heading) * sm.tz;
         if (along >= MIN_CLEAN_COS) {
-          if (cfg.landBoost > 0) k.boostTimeLeft = Math.max(k.boostTimeLeft, cfg.boostTime[Math.min(2, cfg.landBoost - 1)]);
-        } else {
+          // De una rampa, el turbo hay que ganárselo con el truco.
+          const level = k.rampJump ? (k.trickDone ? cfg.trickBoost : 0) : cfg.landBoost;
+          if (level > 0) k.boostTimeLeft = Math.max(k.boostTimeLeft, cfg.boostTime[Math.min(2, level - 1)]);
+        } else if (k.airTime >= cfg.landBoostMinAir) {
           k.vx *= MISALIGNED_KEEP;
           k.vz *= MISALIGNED_KEEP;
         }
       }
+      k.rampJump = k.trickDone = false;
     } else if ((k.y < k.groundY - FALL_DEPTH && (q.hole || q.y > k.y)) || k.y < -80) {
       respawn(k, track, cfg);
       return;

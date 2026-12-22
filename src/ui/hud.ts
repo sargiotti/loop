@@ -1,5 +1,6 @@
 // HUD de la Carrera (U-02): DOM sobre el canvas. Solo lee el estado de la Carrera; no simula. Escribe en el DOM solo
 // cuando algo cambia, y abre los resultados cuando la Carrera termina.
+import { createStartLight, startLightCss } from './start-light';
 import { onLangChange, ordinal, t } from './strings';
 import { computePositions, raceConfig } from '../sim/race';
 import type { Race } from '../sim/race';
@@ -76,7 +77,7 @@ const CSS = `
 .touch .hud-tag{font-size:14px;margin-top:4px}
 .touch .hud-calls{top:calc(8px + var(--st));left:calc(150px + var(--sl));right:calc(224px + var(--sr))}
 .touch .hud-call{font-size:22px}.touch .hud-call.big{font-size:32px}.touch .hud-sub{font-size:19px}.touch .hud-spin{font-size:36px}.touch .hud-note{font-size:15px;padding:3px 9px}
-.touch .hud-count{top:4%}.touch .hud-count div{font-size:25vh}.touch .hud-count p{font-size:23px}
+.hud-count.lit{top:calc(min(39vh,320px) + var(--st))}.touch .hud-count{top:4%}.touch .hud-count.lit{top:calc(52vh + var(--st))}.touch .hud-count div{font-size:25vh}.touch .hud-count p{font-size:23px}
 .touch .hud-speed{bottom:calc(5px + var(--sb));font-size:21px}
 .touch .map{top:calc(5px + var(--st));right:calc(114px + var(--sr));width:108px;height:75.6px}
 .touch .dot{left:-5px;top:-5px;width:10px;height:10px;border-width:2px}
@@ -104,7 +105,7 @@ function toggler(node: HTMLElement): (on: boolean) => void {
 
 export function createHud(root: HTMLElement) {
   installTheme();
-  addCss(CSS);
+  addCss(CSS + startLightCss);
   // Se esconde con `visibility`: el minimapa necesita medirse aunque los resultados lo tapen.
   const hud = h('div', 'ui hud');
   hud.style.visibility = 'hidden';
@@ -131,10 +132,11 @@ export function createHud(root: HTMLElement) {
   const countEl = h('div', 'ol');
   const countSub = h('p', 'ol');
   const count = h('div', 'hud-count', countSub, countEl);
+  const light = createStartLight();
   const speedN = h('span');
   const speedUnit = h('small');
   const debugEl = h('div', 'hud-debug');
-  hud.append(left, slot, h('div', 'hud-calls', spinEl, callEl, subEl, noteEl), count, h('div', 'hud-speed ol', speedN, speedUnit), debugEl);
+  hud.append(left, slot, h('div', 'hud-calls', spinEl, callEl, subEl, noteEl), light.el, count, h('div', 'hud-speed ol', speedN, speedUnit), debugEl);
   const map = createMinimap(hud);
   const results = createResults(root);
 
@@ -203,7 +205,7 @@ export function createHud(root: HTMLElement) {
       noticeLeft = NOTICE_SECONDS;
     },
     // Una vez por frame. `debug`: línea de medición (DEV o `?perf`), vacía si no se pide.
-    update(view: HudView, dt: number, frames: readonly KartFrame[], track: Track, debug: string): void {
+    update(view: HudView, dt: number, frames: readonly KartFrame[], track: Track, debug: string, trackId: string): void {
       const { race, raceTime, names, focus } = view;
       const spectator = !!view.spectator;
       const racer = race.racers[focus];
@@ -284,18 +286,21 @@ export function createHud(root: HTMLElement) {
 
       // Largada.
       const go = racing && raceTime < GO_SECONDS;
-      const text = race.phase === 'countdown' ? String(Math.max(1, Math.ceil(race.countdownLeft))) : go ? t('go') : '';
+      const lit = light.update(trackId, race.phase, race.countdownLeft, raceTime, dt); // con semáforo no hacen falta los números
+      count.classList.toggle('lit', lit);
+      const text = race.phase === 'countdown' ? lit ? '' : String(Math.max(1, Math.ceil(race.countdownLeft))) : go ? t('go') : '';
       if (text !== lastCount) {
         lastCount = text;
-        show.count(text !== '');
+        set.count(text);
         if (text) {
-          set.count(text);
           countEl.classList.toggle('go', go);
           punch(countEl, 'scale(1.6)');
         }
       }
       const tour = view.tournament ?? null;
-      set.countSub(tour && race.phase === 'countdown' ? `${t('race')} ${tour.race}/${tour.total}` : '');
+      const subText = tour && race.phase === 'countdown' ? `${t('race')} ${tour.race}/${tour.total}` : '';
+      set.countSub(subText);
+      show.count(text !== '' || subText !== '');
 
       if (race.phase === 'finished') {
         // En Torneo, los resultados esperan a que llegue la tabla (el mensaje `tournament`).

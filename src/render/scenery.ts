@@ -568,6 +568,7 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   };
   const halos: number[] = []; // x, y, z de cada vela con halo
   const taken: { x: number; z: number; r: number }[] = []; // huellas de piezas al costado (la ambientación no las pisa)
+  for (const h of track.hazards) for (const side of [13.2, -13.2]) taken.push({ x: h.x + h.tz * side, z: h.z - h.tx * side, r: 3 }); // torres de la campana (stunts.ts)
 
   const terrain = getNaveTerrain(track);
   const cell = terrainCell(quality.level === 'low');

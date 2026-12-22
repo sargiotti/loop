@@ -174,10 +174,10 @@ function createEngine(firstTrack: string) {
       const boxes = source.boxes();
       const objects = source.objects();
       if (fr[focus]) fr[focus].rush = rush.update(fr[focus], dt / 1000);
-      scene.render(fr, focus, dt / 1000, boxes, objects);
+      scene.render(fr, focus, dt / 1000, boxes, objects, view.raceTime);
       drawn = true;
       const ping = view.pingMs == null ? '' : ` · ${view.pingMs} ${t('ping')}`;
-      hud.update(view, dt / 1000, fr, getTrack(tid), measuring ? fpsText + ping : '');
+      hud.update(view, dt / 1000, fr, getTrack(tid), measuring ? fpsText + ping : '', tid);
       gameAudio.frame(fr, focus, dt / 1000, !loading.covering && !frozen, { race: view.race, raceTime: view.raceTime, item: view.item, boxes, objects, trackId: tid });
       input.touch.setGameActive(!loading.covering && view.race.phase !== 'finished' && !pause.isOpen && !view.spectator);
       rollClock += dt / 1000;
@@ -278,7 +278,10 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
     const list = state.track.branches[bi].samples;
     const ai = Math.max(0, Math.min(list.length - 1, Math.round(at)));
     const sm = list[ai];
-    Object.assign(kart, { x: sm.x, y: sm.y, z: sm.z, groundY: sm.y, branch: bi, safeBranch: bi, trackHint: ai, safeIndex: ai, heading: Math.atan2(sm.tx, sm.tz), vx: sm.tx * 30, vz: sm.tz * 30 });
+    const lat = Number(params.get('lat')) || 0; // `&lat=<m>`: corrido del eje (+ = izquierda)
+    const y = sm.y - lat * Math.tan(sm.bank);
+    (window as unknown as { __sim: unknown }).__sim = state;
+    Object.assign(kart, { x: sm.x + sm.tz * lat, y, z: sm.z - sm.tx * lat, groundY: y, branch: bi, safeBranch: bi, trackHint: ai, safeIndex: ai, heading: Math.atan2(sm.tx, sm.tz), vx: sm.tx * 30, vz: sm.tz * 30 });
     state.race.countdownLeft = 0;
     state.race.phase = 'racing';
   }

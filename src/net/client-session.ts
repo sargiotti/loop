@@ -40,6 +40,7 @@ export function interpolateKart(a: KartSnap, b: KartSnap, u: number): KartSnap {
     hint: b.hint,
     airborne: b.airborne,
     respawnTime: b.respawnTime,
+    trick: a.trick * b.trick > 0 ? lerp(a.trick, b.trick, u) : b.trick,
     drifting: b.drifting,
     driftLevel: b.driftLevel,
     boosting: b.boosting,
@@ -75,6 +76,7 @@ export function kartStateFromSnap(k: KartSnap, accelLong: number): KartState {
     impact: k.impact, accelLong, offTrack: k.offTrack, spinTime: k.spinTime, spinImmune: 0,
     y: k.y, vy: k.vy, airborne: k.airborne, airTime: 0, branch: k.branch, groundY: k.y, safeBranch: 0, safeIndex: 0,
     respawnTime: k.respawnTime, respawnSpeed: 0,
+    trick: k.trick, trickDone: false, rampJump: false, trickPress: 0, driftHeld: false,
     wallTurn: 0, wallHeading: 0, wallSpeed: 0, wallTouch: 0, wrongTime: 0, autoTurn: 0, stuckTime: 0,
   };
 }

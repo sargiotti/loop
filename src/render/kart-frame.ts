@@ -60,5 +60,6 @@ export function buildKartFrame(kart: KartState, prev: KartState, a: number, whee
     spinAngle,
     spinHop,
     spinning: kart.spinTime > 0,
+    trick: kart.trick === 0 ? 0 : Math.sign(kart.trick) * Math.max(0.001, 1 - Math.abs(lerp(prev.trick || kart.trick, kart.trick)) / kartConfig.trickTime),
   };
 }

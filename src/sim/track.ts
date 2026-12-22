@@ -48,6 +48,10 @@ export interface TrackData {
   edges?: EdgeSpan[];
   boostPads?: { id: string; route?: string; s: number; lateral: number; len: number; w: number }[];
   routes?: RouteData[];
+  // Rampas con truco: ocupan parte del ancho de la principal, de `s` a `s + len`; suben `h` m y terminan a pique.
+  ramps?: { id: string; s: number; len: number; lateral: number; w: number; h: number }[];
+  // Peligros que cruzan la principal en `s`: se mueven con el reloj de la Carrera (src/sim/hazards.ts).
+  hazards?: { id: string; kind: HazardKind; s: number }[];
   // Escalones entre azoteas: en `s` la principal cae `h` m a pique. `points` no los incluye; la caída se absorbe entre fade[0] y fade[1].
   drops?: { s: number; h: number; fade: [number, number] }[];
 }
@@ -98,6 +102,25 @@ export interface BoostPad {
   w: number;
 }
 
+export interface Ramp {
+  s0: number; // s de la principal donde empieza a subir
+  s1: number; // borde: el suelo cae a pique
+  lateral: number;
+  w: number;
+  h: number; // m en el borde
+}
+export type HazardKind = 'bell' | 'truck';
+export interface Hazard {
+  kind: HazardKind;
+  s: number;
+  x: number; // centro de la Pista en ese s
+  y: number;
+  z: number;
+  tx: number;
+  tz: number;
+  half: number; // m, semiancho de la Pista
+}
+
 export interface ItemSpot {
   x: number;
   y: number;
@@ -132,6 +155,8 @@ export interface Track {
   branches: Branch[];
   checkpoints: number[]; // s de inicio de cada sector, desde 0 (vacío: reparto uniforme)
   pads: BoostPad[];
+  ramps: Ramp[];
+  hazards: Hazard[];
   itemSpots: ItemSpot[] | null; // posiciones de las Cajas (null: por porcentaje de vuelta)
   grid: { firstRow: number; spacing: number; lateral: [number, number]; stagger: number } | null;
   gores: Gore[];
@@ -160,6 +185,7 @@ export interface TrackQuery {
   gx: number; // gradiente del suelo (dy/dx, dy/dz)
   gz: number;
   hole: boolean; // sin suelo (foso)
+  ramp: number; // rampa que pisa (índice en track.ramps; -1: ninguna)
 }
 
 // La largada es la muestra 0, mirando en la dirección de su tangente.
@@ -350,6 +376,8 @@ export function buildTrack(data: TrackData): Track {
     branches,
     checkpoints: [],
     pads: [],
+    ramps: [],
+    hazards: [],
     itemSpots: null,
     grid: null,
     gores: [],
@@ -394,6 +422,11 @@ export function buildTrack(data: TrackData): Track {
       x: sm.x + sm.tz * p.lateral, z: sm.z - sm.tx * p.lateral, y: surfaceY(br, i, p.lateral),
       tx: sm.tx, tz: sm.tz, len: p.len, w: p.w,
     });
+  }
+  for (const r of data.ramps ?? []) track.ramps.push({ s0: r.s * sc, s1: (r.s + r.len) * sc, lateral: r.lateral, w: r.w, h: r.h });
+  for (const h of data.hazards ?? []) {
+    const sm = mainSamples[branchSampleAt(branches[0], h.s * sc)];
+    track.hazards.push({ kind: h.kind, s: sm.s, x: sm.x, y: sm.y, z: sm.z, tx: sm.tx, tz: sm.tz, half: sm.w / 2 });
   }
   if (data.itemZones) {
     const spots: ItemSpot[] = [];
@@ -590,6 +623,15 @@ function scan(br: Branch, x: number, z: number, center: number | undefined, win:
   return { i: best, d2, along, lateral };
 }
 
+// Rampa de la principal que contiene el punto (s, lateral), o -1.
+export function rampAt(track: Track, s: number, lateral: number): number {
+  for (let i = 0; i < track.ramps.length; i++) {
+    const r = track.ramps[i];
+    if (s >= r.s0 && s <= r.s1 && Math.abs(lateral - r.lateral) <= r.w / 2) return i;
+  }
+  return -1;
+}
+
 // Búsqueda de la muestra más cercana. Con hint (índice de muestra en la rama `branch`), solo mira una
 // ventana alrededor de él, y cambia de rama únicamente si otra queda claramente más cerca (bifurcaciones).
 // `y` (altura actual del que consulta, opcional): una rama vecina solo gana si su suelo queda a menos de 3 m de esa altura.
@@ -659,12 +701,14 @@ export function queryTrack(track: Track, x: number, z: number, hint?: number, br
   const slope = dir > 0 ? sm.slope : nb.slope;
   const tb = Math.tan(bank);
   const hole = br.holes.some(([a, b]) => sBranch > a && sBranch < b);
+  const ramp = bi === 0 ? rampAt(track, sBranch, c.lateral) : -1;
+  const up = ramp < 0 ? 0 : track.ramps[ramp].h / (track.ramps[ramp].s1 - track.ramps[ramp].s0); // pendiente propia
   return {
     index: c.i, branch: bi, lateral: c.lateral, s,
-    y: yc - c.lateral * tb, w, bank, slope,
-    gx: slope * sm.tx - tb * sm.tz,
-    gz: slope * sm.tz + tb * sm.tx,
-    hole,
+    y: yc - c.lateral * tb + (ramp < 0 ? 0 : up * (sBranch - track.ramps[ramp].s0)), w, bank, slope: slope + up,
+    gx: (slope + up) * sm.tx - tb * sm.tz,
+    gz: (slope + up) * sm.tz + tb * sm.tx,
+    hole, ramp,
   };
 }
 

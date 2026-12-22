@@ -416,6 +416,8 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
   const signs = new Signs();
   const posters = new Signs(UV_POSTER_FLAT);
   const taken: Box[] = []; // plantas ocupadas
+  // Garajes de donde sale el camión de reparto (stunts.ts), a los dos lados.
+  for (const h of track.hazards) for (const side of [1, -1]) taken.push({ x: h.x + h.tz * side * (h.half + 5.9), z: h.z - h.tx * side * (h.half + 5.9), yaw: Math.atan2(h.tx, h.tz), w: 7.8, d: 7 });
   const at = (s: number): TrackSample => main.samples[((Math.round((s / main.length) * main.samples.length) % main.samples.length) + main.samples.length) % main.samples.length];
   const seat = (b: Box): number => Math.min(terrain.heightAt(b.x, b.z), ...corners(b).map(([x, z]) => terrain.heightAt(x, z))) - 0.4;
   const yawTo = (dx: number, dz: number): number => Math.atan2(dx, dz); // el frente (+Z) mira hacia (dx, dz)

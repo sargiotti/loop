@@ -196,6 +196,10 @@ const recipes = {
   lap: () => bell(midiHz(81), 1.1, 0.3, 121),
   lastLap: () => bell(midiHz(62), 2.2, 0.7, 122),
   respawn: () => glide(0.7, 1200, 300, 0.02, 123),
+  trick: () => arpeggio([69, 76, 81, 88], 0.05),
+  toll: () => bell(midiHz(57), 1.8, 0.55, 125),
+  horn: () => shot(RATE, 0.62, (t) => (t < 0.2 || t > 0.29 ? 1 : 0) * Math.tanh(1.6 * (Math.sin(TAU * 415 * t) + Math.sin(TAU * 523 * t) + 0.4 * Math.sin(TAU * 830 * t))) * Math.min(1, (0.62 - t) / 0.05)),
+  truckHit: () => metal(0.6, [[74, 1.4, 0.12], [185, 1, 0.1], [410, 0.6, 0.08], [905, 0.4, 0.05]], 3, 126),
   farBell: () => bell(midiHz(50), 4.5, 1.3, 124, LOOP_RATE),
   fire,
 };

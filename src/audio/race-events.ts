@@ -4,6 +4,8 @@
 import { computePositions, raceConfig } from '../sim/race';
 import type { RacePhase, Racer } from '../sim/race';
 import type { ItemObject } from '../sim/items';
+import { createHazardPose, hazardAt } from '../sim/hazards';
+import type { Hazard } from '../sim/track';
 
 export interface Spot {
   x: number;
@@ -20,12 +22,13 @@ export interface RaceInput {
   boxes: readonly boolean[];
   boxSpots: readonly Spot[];
   objects: readonly ItemObject[];
-  karts: readonly (Spot & { spinning: boolean; respawning: boolean })[];
+  karts: readonly (Spot & { spinning: boolean; respawning: boolean; trick?: number })[];
+  hazards?: readonly Hazard[]; // campana y camión de la Pista
 }
 
 export type RaceEventKind =
   | 'light' | 'go' | 'box' | 'roll' | 'got' | 'throw' | 'drop' | 'bounce' | 'nutHit' | 'oilHit'
-  | 'lap' | 'lastLap' | 'finish' | 'respawn';
+  | 'lap' | 'lastLap' | 'finish' | 'respawn' | 'trick' | 'toll' | 'horn' | 'bellHit' | 'truckHit';
 export interface RaceEvent {
   kind: RaceEventKind;
   own: boolean; // del kart en cámara: suena entero; si no, según la distancia a (x, y, z)
@@ -44,6 +47,7 @@ const LIGHT_SLACK = 0.7; // s: hasta acá de empezada la cuenta, la primera luz 
 const STALL = 0.5; // s: un frame más largo que esto no cuenta lo que pasó en el medio
 const PAIR_WAIT = 0.25; // s entre que desaparece un objeto y empieza el Trompo (o al revés)
 const HIT_REACH = 7; // m
+const HAZARD_REACH = 5; // m: un Trompo que empieza así de cerca de un Peligro es suyo
 const BOUNCE_TURN = 0.15; // rad: la Tuerca vuela derecho; si cambia de rumbo, rebotó
 
 export function createRaceEvents() {
@@ -65,6 +69,9 @@ export function createRaceEvents() {
   let gone: { o: ItemObject; left: number }[] = [];
   let spins: { kart: number; left: number }[] = [];
   let tick = 0;
+  const pose = createHazardPose();
+  let tricking: boolean[] = [];
+  let sides: number[] = []; // de cada Peligro: lado de la campana, o si el camión está avisando
 
   const place = (input: RaceInput): number => computePositions(input.racers).indexOf(input.racers[input.focus]) + 1;
 
@@ -148,9 +155,25 @@ export function createRaceEvents() {
         objects.delete(id);
         if (!baseline) gone.push({ o, left: PAIR_WAIT });
       }
+      // Peligros: la campana suena al pasar por el medio; el camión toca bocina antes de salir.
+      const spots = (input.hazards ?? []).map((h, i) => {
+        hazardAt(h, input.raceTime, pose);
+        const at = { x: h.x + h.tz * pose.lat, y: h.y, z: h.z - h.tx * pose.lat };
+        const side = h.kind === 'bell' ? Math.sign(pose.lat) : pose.warn ? pose.dir : 0;
+        if (!baseline && input.phase === 'racing' && side !== 0 && side !== sides[i]) send(h.kind === 'bell' ? 'toll' : 'horn', at, false);
+        sides[i] = side;
+        return { ...at, kind: h.kind };
+      });
       input.karts.forEach((k, i) => {
-        if (!baseline && k.spinning && !spinning[i]) spins.push({ kart: i, left: PAIR_WAIT });
+        if (!baseline && k.spinning && !spinning[i]) {
+          const by = spots.find((s) => Math.hypot(k.x - s.x, k.z - s.z) < HAZARD_REACH);
+          if (by) send(by.kind === 'bell' ? 'bellHit' : 'truckHit', k, i === input.focus);
+          else spins.push({ kart: i, left: PAIR_WAIT });
+        }
         spinning[i] = k.spinning;
+        const trick = (k.trick ?? 0) !== 0;
+        if (!baseline && trick && !tricking[i]) send('trick', k, i === input.focus);
+        tricking[i] = trick;
       });
       if (baseline) {
         gone = [];

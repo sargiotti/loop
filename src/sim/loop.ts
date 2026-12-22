@@ -9,6 +9,7 @@ import type { ItemBox, ItemObject, KartItem } from './items';
 import { computePositions, createRace, gridPose, gridSlot, isRaceOver, raceConfig, startRace, stepRace } from './race';
 import type { Race } from './race';
 import { queryTrack } from './track';
+import { stepHazards } from './hazards';
 import { botConfig, botInput, createBotState } from './bot';
 import type { BotState } from './bot';
 
@@ -159,6 +160,7 @@ export function stepSim(state: SimState, dt: number): void {
       }
     });
     collideKarts(karts, kartConfig);
+    stepHazards(karts, track, state.raceTime, dt);
     if (race.phase === 'racing') {
       const order = computePositions(race.racers);
       const positions = race.racers.map((r) => order.indexOf(r));

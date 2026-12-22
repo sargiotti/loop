@@ -67,6 +67,7 @@ function audioTrack(id: string) {
   return {
     id,
     boxSpots: createBoxes(track),
+    hazards: track.hazards,
     cathedral: data?.world === 'catedral-de-chatarra',
     inCrypt(f: KartFrame): boolean {
       const s = f.branch === 0 ? track.samples[f.hint]?.s : undefined;
@@ -183,6 +184,7 @@ function createGameAudio() {
         item: view.item,
         boxes: view.boxes,
         boxSpots: where.boxSpots,
+        hazards: where.hazards,
         objects: view.objects,
         karts: frames,
       },
