@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { loadModel } from './models';
 import { applyKartLook } from './kart-look';
+import { loadCharacter } from './characters';
+import type { CharacterId } from './characters';
 
 // Kart estándar (A-04): public/models/kart.glb, modelado en Sculta (art/models/kart.sculta).
 // 1 u = 1 m, Y arriba, frente en -Z, pivote en el suelo bajo el centro del eje de ruedas.
@@ -14,6 +16,7 @@ export const KART_ACCENTS: readonly number[] = [
 
 export interface KartOptions {
   accent?: number;
+  character?: CharacterId; // sin Personaje, el muñeco gris con casco
 }
 
 export interface KartPose {
@@ -27,6 +30,8 @@ export const WHEEL_NAMES = ['steer_fl', 'steer_fr', 'wheel_rl', 'wheel_rr'] as c
 const SPIN_NAMES = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'] as const;
 const FLOOR_GAP = 0.015; // m mínimos entre la carrocería y el suelo
 
+const HEAD_TURN = 0.5; // rad que gira la cabeza hacia la curva con el volante a tope
+const HEAD_LEAN = 0.16; // rad que se inclina hacia adentro
 const MAX_STEER = THREE.MathUtils.degToRad(30);
 const MAX_WHEEL_STEER = Math.PI / 2;
 // Eje de la columna de dirección (~72° sobre la horizontal, inclinada hacia el Corredor).
@@ -89,6 +94,17 @@ function normalized(root: THREE.Object3D, rot: THREE.Euler, axis: 'x' | 'y' | 'z
   return mesh;
 }
 
+// Respaldo y alerón más bajos: de atrás (la cámara de Carrera) tapaban al Personaje.
+const REAR_CUT = { z: 0.12, y: 0.42, keep: 0.3 };
+function lowerRear(g: THREE.BufferGeometry): void {
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    if (p.getZ(i) < REAR_CUT.z || p.getY(i) < REAR_CUT.y) continue;
+    p.setY(i, REAR_CUT.y + (p.getY(i) - REAR_CUT.y) * REAR_CUT.keep);
+  }
+  g.computeBoundingBox();
+}
+
 function replaceChildren(parent: THREE.Object3D, child: THREE.Object3D): void {
   parent.clear();
   parent.add(child);
@@ -106,6 +122,7 @@ async function buildTemplate(): Promise<THREE.Group> {
   // Carrocería: largo en Z, frente en -Z, apoyada sobre el suelo.
   const body = normalized(bodySrc, new THREE.Euler(0, BODY_YAW, 0), 'z', BODY_LENGTH);
   body.geometry.translate(0, BODY_GROUND - body.geometry.boundingBox!.min.y, 0);
+  lowerRear(body.geometry);
   body.name = 'body_mesh';
   replaceChildren(root.getObjectByName('kart_body')!, body);
 
@@ -195,6 +212,12 @@ export async function createKartModel(opts: KartOptions = {}): Promise<THREE.Gro
   });
   const kart = (await template).clone(true);
   kart.name = 'kart';
+  if (opts.character) {
+    const rider = await loadCharacter(opts.character);
+    const anchor = kart.getObjectByName('rider_anchor')!;
+    rider.position.set(-anchor.position.x, BODY_LIFT - anchor.position.y, -anchor.position.z); // el modelo ya viene en el espacio del kart
+    replaceChildren(anchor, rider);
+  }
   if (opts.accent !== undefined) {
     kart.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -223,6 +246,8 @@ export function setKartPose(kart: THREE.Object3D, pose: KartPose): void {
     const hub = pose.wheels && kart.getObjectByName(WHEEL_NAMES[i]);
     if (hub) hub.position.y = WHEEL_RADIUS + pose.wheels![i];
   }
+  const head = kart.getObjectByName('head');
+  if (head) head.rotation.set(0, -steer * HEAD_TURN, -steer * HEAD_LEAN);
   const c = pose.chassis;
   const chassis = c && kart.getObjectByName('chassis');
   if (chassis) {

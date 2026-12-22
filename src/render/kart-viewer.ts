@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CHARACTERS, isCharacter } from './characters';
 import { createInkPass } from './ink-pass';
 import { countTriangles, createKartModel, setKartPose } from './kart-model';
 
@@ -6,6 +7,7 @@ import { countTriangles, createKartModel, setKartPose } from './kart-model';
 export async function startKartViewer(parent: HTMLElement): Promise<void> {
   // ?kart&cam=<grados>: cámara fija en ese ángulo (para capturas).
   const cam = new URLSearchParams(location.search).get('cam');
+  const dist = Number(new URLSearchParams(location.search).get('dist') ?? 3.6);
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: cam !== null });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -44,7 +46,8 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
   scene.add(floor);
 
   const ink = createInkPass(renderer, scene, camera);
-  const kart = await createKartModel();
+  const who = new URLSearchParams(location.search).get('char'); // ?kart&char=brian
+  const kart = await createKartModel({ character: isCharacter(who) ? who : CHARACTERS[0] });
   scene.add(kart);
   console.log(`kart: ${countTriangles(kart)} triangles`);
 
@@ -57,8 +60,8 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
   function frame(now: number): void {
     const t = cam === null ? now / 1000 : 0;
     const a = cam === null ? t * 0.3 : THREE.MathUtils.degToRad(Number(cam));
-    camera.position.set(Math.sin(a) * 3.6, 1.6, Math.cos(a) * 3.6);
-    camera.lookAt(0, 0.45, 0);
+    camera.position.set(Math.sin(a) * dist, 0.45 + dist * 0.32, Math.cos(a) * dist);
+    camera.lookAt(0, cam === null ? 0.45 : dist < 2 ? 0.8 : 0.6, 0);
     setKartPose(kart, { steer: Math.sin(t * 1.2), wheelSpin: t * 6 });
     ink.render();
     requestAnimationFrame(frame);

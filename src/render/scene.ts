@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { queryTrack } from '../sim/track';
 import type { Track } from '../sim/track';
 import { createTrackMesh } from './track';
+import { CHARACTERS, isCharacter } from './characters';
 import { createKartModel, KART_ACCENTS, setKartPose, WHEEL_NAMES } from './kart-model';
 import type { KartPose } from './kart-model';
 import { createContactShadow, KART_ORDER } from './contact-shadow';
@@ -225,10 +226,11 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     slots.push(slot);
     loadKart(slot, i);
   }
+  const testChar = import.meta.env.DEV ? new URLSearchParams(location.search).get('char') : null; // `?char=miss-turbo`, hasta que haya menú
   function loadKart(slot: KartSlot, i: number): void {
     slot.loading = true;
     warmed = settled = false;
-    createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length] }).then((k) => {
+    createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length], character: i === 0 && isCharacter(testChar) ? testChar : CHARACTERS[i % CHARACTERS.length] }).then((k) => {
       slot.model = k;
       slot.tilt.add(k);
       slot.flame = createFlame(k);
