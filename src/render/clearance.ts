@@ -50,6 +50,7 @@ export function createClearanceCheck(track: Track) {
   track.branches.forEach((br, b) => {
     br.samples.forEach((sm, i) => {
       if (br.holes.some(([a, c]) => sm.s > a - 1 && sm.s < c + 1)) return;
+      if (br.samples[i - 1]?.cliff) return; // al pie de un escalón está su propia cara, y el kart pasa por el aire
       const key = `${Math.floor(sm.x / CELL)},${Math.floor(sm.z / CELL)}`;
       (cells.get(key) ?? cells.set(key, []).get(key)!).push({ br: b, i });
     });

@@ -192,6 +192,7 @@ describe('Siempre hacia adelante', () => {
 });
 
 describe('Bots sin marcha atrás', () => {
+  const LIMIT: Record<string, number> = { 'test-loop': 116, 'nave-quemada': 214, 'kuro-city': 240 }; // s de media
   it.each(trackIds)('%s: 3 semillas completan la Carrera sin quedar trabados', (id) => {
     botConfig.difficulty = 'normal';
     for (const seed of [1, 2, 3]) {
@@ -204,8 +205,8 @@ describe('Bots sin marcha atrás', () => {
       const times = st.race.racers.filter((r) => r.finished).map((r) => r.finishTime);
       expect(times).toHaveLength(8);
       expect(stuck).toBeLessThan(kartConfig.stuckTime);
-      // Media medida antes de H1-05: 112,8-113,8 s en la Pista gris y 206,4-211,7 s en Nave Quemada.
-      expect(times.reduce((a, b) => a + b, 0) / 8).toBeLessThan(id === 'test-loop' ? 116 : 214);
+      // Media medida antes de H1-05: 112,8-113,8 s en la Pista gris y 206,4-211,7 s en Nave Quemada; Kuro City (K-01), ~232 s.
+      expect(times.reduce((a, b) => a + b, 0) / 8).toBeLessThan(LIMIT[id]);
     }
   }, 120000);
 });

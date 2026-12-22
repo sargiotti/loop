@@ -26,6 +26,7 @@ import { addCss, button, confirmDialog, cssColor, h, iconButton, installTheme, o
 import type { Settings } from './settings';
 import { LOBBY_CSS } from './lobby-css';
 import naveImg from './img/nave-quemada.webp';
+import kuroImg from './img/kuro-city.webp';
 import testImg from './img/test-loop.webp';
 
 const CONNECT_TIMEOUT_MS = 20000;
@@ -59,7 +60,7 @@ interface Setup {
   bots: BotChoice;
 }
 
-const TRACK_IMG: Record<string, string> = { 'nave-quemada': naveImg, 'test-loop': testImg };
+const TRACK_IMG: Record<string, string> = { 'nave-quemada': naveImg, 'kuro-city': kuroImg, 'test-loop': testImg };
 const menuTracks = [...trackIds].sort((a, b) => Number(a === TEST_TRACK) - Number(b === TEST_TRACK));
 const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 6.5" fill="none" stroke="currentColor" stroke-width="4.5"/></svg>';
 

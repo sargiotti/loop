@@ -37,6 +37,8 @@ export interface TrackData {
   landmarks?: { id: string; kind: string; x: number; z: number; r?: number; lateral?: number }[];
   boostPads?: { id: string; route?: string; s: number; lateral: number; len: number; w: number }[];
   routes?: RouteData[];
+  // Escalones entre azoteas: en `s` la principal cae `h` m a pique. `points` no los incluye; la caída se absorbe entre fade[0] y fade[1].
+  drops?: { s: number; h: number; fade: [number, number] }[];
 }
 
 export interface TrackSample {
@@ -49,6 +51,7 @@ export interface TrackSample {
   w: number; // ancho de la Pista
   bank: number; // rad; + = baja el borde izquierdo
   slope: number; // dy/ds del tramo hacia la muestra siguiente
+  cliff?: boolean; // justo después de esta muestra el suelo cae a pique hasta la siguiente (escalón)
 }
 
 export interface BranchZone {
@@ -151,6 +154,7 @@ export interface TrackQuery {
 export const START_INDEX = 0;
 
 const SAMPLE_SPACING = 1;
+const DROP_MARK = 9; // m de franja amarilla y negra antes de un escalón
 const DENSE_PER_SEGMENT = 200;
 const HINT_WINDOW = 20; // muestras a cada lado del hint
 const SWITCH_MARGIN = 1; // m: una rama vecina tiene que estar así de más cerca para cambiar de rama
@@ -251,6 +255,24 @@ function makeSamples(
   });
 }
 
+// Baja las muestras que siguen a cada escalón y marca su borde.
+function cutDrops(samples: TrackSample[], drops: NonNullable<TrackData['drops']>, scale: number): void {
+  if (drops.length === 0) return;
+  const y = samples.map((sm) => sm.y);
+  for (const d of drops) {
+    const at = d.s * scale;
+    const [f0, f1] = [d.fade[0] * scale, d.fade[1] * scale];
+    const first = samples.findIndex((sm) => sm.s > at);
+    for (let i = first; i < samples.length; i++) y[i] -= d.h * Math.max(0, Math.min(1, (f1 - samples[i].s) / (f1 - f0)));
+    samples[first - 1].cliff = true;
+  }
+  const ds = samples[1].s;
+  samples.forEach((sm, i) => {
+    sm.y = y[i];
+    sm.slope = sm.cliff ? 0 : (y[(i + 1) % y.length] - y[i]) / ds;
+  });
+}
+
 function widthFn(w: number | WidthKey[], scale: number): (s: number) => number {
   if (typeof w === 'number') return () => w;
   const keys = w.map((k) => ({ s: k.s * scale, v: k.w }));
@@ -278,10 +300,11 @@ export function buildTrack(data: TrackData): Track {
   const sc = data.length && !planar ? main.length / data.length : 1;
   const nominal = typeof data.width === 'number' ? data.width : data.width.reduce((a, k) => a + k.w, 0) / data.width.length;
   const mainSamples = makeSamples(main.pos, true, main.ds, widthFn(data.width, sc), bankFn(data.bank, sc));
+  cutDrops(mainSamples, data.drops ?? [], sc);
   const branches: Branch[] = [
     {
       id: 'main', samples: mainSamples, length: main.length, closed: true, from: 0, to: main.length,
-      holes: [], zones: [], botWeight: 1, gateSpeed: 0, safeUntil: Infinity,
+      holes: [], zones: (data.drops ?? []).map((d) => ({ kind: 'ramp' as const, s0: d.s * sc - DROP_MARK, s1: d.s * sc })), botWeight: 1, gateSpeed: 0, safeUntil: Infinity,
     },
   ];
   for (const r of data.routes ?? []) {
@@ -615,7 +638,9 @@ export function queryTrack(track: Track, x: number, z: number, hint?: number, br
   const nb = br.samples[j];
   const t = Math.min(1, Math.abs(c.along) / ds);
   const lerp = (a: number, b: number): number => a + (b - a) * t;
-  const yc = j === c.i ? sm.y + c.along * sm.slope : lerp(sm.y, nb.y);
+  // En un escalón no hay rampa: el piso de arriba termina en su muestra y ahí mismo empieza el de abajo.
+  const cliff = dir > 0 ? sm.cliff : nb.cliff;
+  const yc = cliff ? (dir > 0 && c.along > 0 ? nb.y : sm.y) : j === c.i ? sm.y + c.along * sm.slope : lerp(sm.y, nb.y);
   const w = lerp(sm.w, nb.w);
   const bank = lerp(sm.bank, nb.bank);
   const slope = dir > 0 ? sm.slope : nb.slope;
