@@ -13,6 +13,7 @@ import type { WheelTrail } from './wheel-fx';
 import { createKartMotion } from './kart-motion';
 import { createInkPass } from './ink-pass';
 import { createItemsRender } from './items';
+import { createKuroScenery } from './kuro-scenery';
 import { createScenery } from './scenery';
 import { dressRoad } from './road-floor';
 import { cryptLayout } from './crypt-vault';
@@ -138,7 +139,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   const loadTrack = (id: string): void => {
     const token = ++trackToken;
     warmed = settled = false;
-    hasScenery = id === 'nave-quemada';
+    hasScenery = id !== 'test-loop';
     loaded.mesh = 0;
     loaded.scenery = hasScenery ? 0 : 1;
     if (scenery) {
@@ -158,10 +159,10 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       if (!current()) return;
       trackMesh = mesh;
       scene.add(mesh);
-      if (hasScenery) dressRoad(mesh, cryptLayout(track).candles);
+      if (id === 'nave-quemada') dressRoad(mesh, cryptLayout(track).candles);
     };
     const loadScenery = async (): Promise<void> => {
-      const sc = await createScenery(track, { scene, ambient, sun, renderer }, (k) => {
+      const sc = await (id === 'kuro-city' ? createKuroScenery : createScenery)(track, { scene, ambient, sun, renderer }, (k) => {
         if (current()) loaded.scenery = k * 0.9; // el resto: armar la ambientación
       });
       if (!current()) {

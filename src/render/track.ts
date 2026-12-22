@@ -3,6 +3,7 @@ import { loadModel } from './models';
 import { createRoadMesh } from './track-mesh';
 import { createTerrain, getNaveTerrain, terrainCell } from './terrain';
 import { quality } from './quality';
+import { createKuroRoad } from './kuro-road';
 import type { Track } from '../sim/track';
 
 // Pista 3D todavía sin ambientación: la carretera sobre un piso cuadriculado cada 10 m, para juzgar escala y velocidad.
@@ -32,6 +33,7 @@ function createGreybox(track: Track): THREE.Group {
 // Las Pistas 3D (formato 2, `track.branches` con altura) se arman en código desde las muestras de la sim.
 export async function createTrackMesh(id: string, track: Track): Promise<THREE.Group> {
   if (id === 'nave-quemada') return createRoadMesh(track, getNaveTerrain(track));
+  if (id === 'kuro-city') return createKuroRoad(track);
   if (id !== 'test-loop') return createGreybox(track);
   const group = await loadModel('test-loop.glb');
   group.traverse((o) => {

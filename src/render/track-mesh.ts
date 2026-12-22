@@ -27,7 +27,7 @@ const PILLAR_HALF = 0.8;
 const MIN_PILLAR_Y = 2;
 const FLOOR_Y = -9.5;
 
-const C = {
+const NAVE_ROAD = {
   asphalt: new THREE.Color(0x3b3a40),
   asphaltAlt: new THREE.Color(0x44434a),
   shoulder: new THREE.Color(0x4a3f38),
@@ -48,6 +48,8 @@ const C = {
   gore: new THREE.Color(0x8a2f26),
   edgeB: new THREE.Color(0xe08a2a),
 };
+export type RoadPalette = Partial<Record<keyof typeof NAVE_ROAD, number>>;
+let C = NAVE_ROAD; // colores de la malla que se está armando (createRoadMesh)
 
 type V3 = [number, number, number];
 
@@ -664,7 +666,10 @@ function buildPillars(track: Track, terrain: Terrain | undefined, group: THREE.G
   if (m.triangles > 0) group.add(Object.assign(m.build(mat), { name: 'pillars' }));
 }
 
-export function createRoadMesh(track: Track, terrain?: Terrain): THREE.Group {
+// `palette`: colores del Mundo; lo que falta sale de los de Nave Quemada.
+export function createRoadMesh(track: Track, terrain?: Terrain, palette: RoadPalette = {}): THREE.Group {
+  C = { ...NAVE_ROAD };
+  for (const [k, hex] of Object.entries(palette)) C[k as keyof typeof NAVE_ROAD] = new THREE.Color(hex);
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
   const index = buildRoadIndex(track);

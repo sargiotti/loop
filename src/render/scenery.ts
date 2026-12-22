@@ -50,7 +50,7 @@ const GEAR_SPOTS: [number, number][] = [[1322, 1], [1368, 1]];
 
 // ---- utilidades -------------------------------------------------------------------------------------------
 
-function rng(seed: number): () => number {
+export function rng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -61,7 +61,7 @@ function rng(seed: number): () => number {
   };
 }
 
-function canvasTex(size: number, draw: (g: CanvasRenderingContext2D, s: number) => void): THREE.CanvasTexture {
+export function canvasTex(size: number, draw: (g: CanvasRenderingContext2D, s: number) => void): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   draw(c.getContext('2d') as CanvasRenderingContext2D, size);
@@ -85,7 +85,7 @@ function radialTex(inner: string, outer: string): THREE.CanvasTexture {
 
 // ---- piezas -----------------------------------------------------------------------------------------------
 
-interface Piece {
+export interface Piece {
   name: string;
   geo: THREE.BufferGeometry;
   hullGeo: THREE.BufferGeometry;
@@ -104,10 +104,12 @@ function emptyPiece(name: string): Piece {
   return { name, geo, hullGeo: geo, mat, hullMat: mat, minY: -0.5 };
 }
 
-function loadPiece(name: string): Promise<Piece> {
+// `name`: pieza de Nave Quemada o, con carpeta, de otro Mundo (`kuro/templo`).
+export function loadPiece(name: string): Promise<Piece> {
   let p = pieces.get(name);
   if (!p) {
-    p = loadModel(`nave/${name}.glb`).then((g) => {
+    const file = name.includes('/') ? name : `nave/${name}`;
+    p = loadModel(`${file}.glb`).then((g) => {
       applyKartLook(g);
       g.updateMatrixWorld(true);
       let mesh: THREE.Mesh | undefined;
@@ -118,7 +120,7 @@ function loadPiece(name: string): Promise<Piece> {
         if (m.userData.isOutline) hull = m;
         else mesh = m;
       });
-      if (!mesh || !hull) throw new Error(`nave/${name}.glb sin malla`);
+      if (!mesh || !hull) throw new Error(`${file}.glb sin malla`);
       const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
       const hullGeo = hull.geometry.clone().applyMatrix4(mesh.matrixWorld);
       geo.computeBoundingBox();
@@ -129,7 +131,7 @@ function loadPiece(name: string): Promise<Piece> {
       mat.shadowSide = THREE.BackSide;
       return { name, geo, hullGeo, mat, hullMat: hull.material as THREE.Material, minY: geo.boundingBox?.min.y ?? 0 };
     }).catch((e) => {
-      console.error(`No cargó nave/${name}.glb: la Pista sigue sin esa pieza`, e);
+      console.error(`No cargó ${file}.glb: la Pista sigue sin esa pieza`, e);
       pieces.delete(name); // la próxima carga vuelve a intentar
       return emptyPiece(name);
     });
@@ -167,7 +169,8 @@ function lodMaterial<T extends THREE.Material>(base: T, inB: number, outB: numbe
 }`,
       );
   };
-  m.customProgramCacheKey = () => 'lod-dither';
+  const baseKey = base.customProgramCacheKey();
+  m.customProgramCacheKey = () => `lod-dither|${baseKey}`;
   return m;
 }
 
@@ -187,15 +190,15 @@ function lodSet(p: Piece): LodSet {
   }
   return s;
 }
-interface ChunkGroup { obj: THREE.Group; lo: number; hi: number }
-interface Chunk { groups: ChunkGroup[]; cx: number; cz: number; r: number }
+export interface ChunkGroup { obj: THREE.Group; lo: number; hi: number }
+export interface Chunk { groups: ChunkGroup[]; cx: number; cz: number; r: number }
 const CELL = 40;
 
-interface LayerOpts { outline: boolean; lod?: boolean; l1?: number; l2?: number; reach?: number; maxD?: number; shadow?: boolean }
+export interface LayerOpts { outline: boolean; lod?: boolean; l1?: number; l2?: number; reach?: number; maxD?: number; shadow?: boolean; loose?: number }
 
 // Reparte una pieza en chunks espaciales. Hasta 4 repeticiones por chunk son Mesh sueltos; más, InstancedMesh.
 // Sin `lod` ni `maxD` (landmarks): siempre visible, sin fundido. Con `lod`: 3 niveles. Con `maxD`: un nivel que se funde al irse.
-class Layer {
+export class Layer {
   private items: { cell: string; m: THREE.Matrix4; x: number; z: number }[] = [];
   private piece: Piece;
   private opts: LayerOpts;
@@ -246,7 +249,7 @@ class Layer {
         let cg = groups.find((x) => x.lo === lv.lo && x.hi === lv.hi);
         if (!cg) groups.push((cg = { obj: new THREE.Group(), lo: lv.lo, hi: lv.hi }));
         const g = cg.obj;
-        if (list.length <= 4) {
+        if (list.length <= (this.opts.loose ?? 4)) {
           for (const it of list) {
             const mesh = new THREE.Mesh(lv.geo, lv.mat);
             mesh.matrixAutoUpdate = false;
@@ -291,7 +294,7 @@ function topOf(geo: THREE.BufferGeometry): { x: number; z: number; r: number } {
 
 // ---- geometría de la Pista --------------------------------------------------------------------------------
 
-const lateralPt = (sm: TrackSample, lat: number): [number, number] => [sm.x + sm.tz * lat, sm.z - sm.tx * lat];
+export const lateralPt = (sm: TrackSample, lat: number): [number, number] => [sm.x + sm.tz * lat, sm.z - sm.tx * lat];
 
 // Borde izquierdo y derecho de un tramo de muestras a `half` m del eje.
 function corridor(br: Branch, i0: number, i1: number, half: (sm: TrackSample) => number, step = 3): { l: [number, number][]; r: [number, number][] } {
@@ -361,7 +364,7 @@ function tightRadius(): number {
 
 // Curvas cerradas de una rama: tramos que giran más de 45° hacia un mismo lado y en alguna parte piden menos de
 // `tightRadius`. `i0`..`i1`: muestras; `dir`: + = a la izquierda.
-function tightCurves(br: Branch): { i0: number; i1: number; dir: number }[] {
+export function tightCurves(br: Branch): { i0: number; i1: number; dir: number }[] {
   const n = br.samples.length;
   const at = (i: number): TrackSample => br.samples[br.closed ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i))];
   const ds = br.length / (br.closed ? n : n - 1);
@@ -518,7 +521,7 @@ function flakeTexture(): THREE.CanvasTexture {
 // Niebla de altura: la profundidad de niebla crece cerca del suelo, así la lejanía se funde con el horizonte y las
 // partes altas quedan más claras. Solo afecta a materiales con niebla (Nave Quemada es la única Pista que la usa).
 let fogPatched = false;
-function patchHeightFog(): void {
+export function patchHeightFog(): void {
   if (fogPatched) return;
   fogPatched = true;
   THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG
