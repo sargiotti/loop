@@ -5,6 +5,7 @@ import { loadCharacter } from './characters';
 import type { CharacterId } from '../characters';
 import { createRiderRig } from './rider-rig';
 import type { RiderRig } from './rider-rig';
+import type { RiderAct } from './rider-acts';
 
 // Kart estándar (A-04): public/models/kart.glb, modelado en Sculta (art/models/kart.sculta).
 // 1 u = 1 m, Y arriba, frente en -Z, pivote en el suelo bajo el centro del eje de ruedas.
@@ -25,6 +26,7 @@ export interface KartPose {
   steer: number; // -1..1
   wheelSpin: number; // radianes acumulados de rodado
   wheels?: ArrayLike<number>; // m de cada rueda (orden de WHEEL_NAMES) respecto del plano del kart
+  act?: RiderAct; // gesto del Personaje
   chassis?: { roll: number; pitch: number; bounce: number; squash: number }; // carrocería sobre las ruedas
 }
 
@@ -259,7 +261,7 @@ export function setKartPose(kart: THREE.Object3D, pose: KartPose): void {
   }
   const sw = kart.getObjectByName('steering_wheel');
   if (sw) sw.quaternion.setFromAxisAngle(COLUMN_AXIS, -steer * MAX_WHEEL_STEER);
-  rigs.get(kart)?.pose(steer);
+  rigs.get(kart)?.pose(steer, pose.act);
 }
 
 export function countTriangles(root: THREE.Object3D): number {

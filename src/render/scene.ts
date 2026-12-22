@@ -13,6 +13,7 @@ import { createFlame } from './drift-fx';
 import { createWheelFx, createWheelTrail } from './wheel-fx';
 import type { WheelTrail } from './wheel-fx';
 import { createHitFx } from './hit-fx';
+import { createRiderActs } from './rider-acts';
 import { createKartMotion } from './kart-motion';
 import { createWindLines } from './rush';
 import type { Rush } from './rush';
@@ -25,7 +26,7 @@ import { createScenery } from './scenery';
 import { dressRoad } from './road-floor';
 import { cryptLayout } from './crypt-vault';
 import type { Scenery } from './scenery';
-import type { ItemObject } from '../sim/items';
+import type { ItemKind, ItemObject } from '../sim/items';
 import { quality } from './quality';
 import { createPerfProbe } from './perf-probe';
 
@@ -60,6 +61,7 @@ export interface KartFrame {
   airborne: boolean;
   branch: number; // rama de la Pista (para la cámara)
   hint: number;
+  item: ItemKind | null; // Ítem listo para usar
   respawning: boolean; // en la penalización de reaparición: parpadea
   rush?: Rush; // solo el kart que sigue la cámara: velocidad a tope sostenida
 }
@@ -142,6 +144,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   const wind = createWindLines(scene, camera);
   const wheelFx = createWheelFx(scene);
   const hitFx = createHitFx(scene);
+  const riderActs = createRiderActs();
   let trackMesh: THREE.Group | null = null;
   let trackToken = 0;
   let scenery: Scenery | null = null;
@@ -247,10 +250,11 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     loadKart(slot, i);
   }
   let characters: readonly CharacterId[] = CHARACTERS;
+  const cast: (CharacterId | null)[] = []; // Personaje de cada slot
   function loadKart(slot: KartSlot, i: number): void {
     const character = characters[i] ?? CHARACTERS[i % CHARACTERS.length];
     slot.loading = true;
-    slot.character = character;
+    slot.character = cast[i] = character;
     warmed = settled = false;
     if (slot.model) {
       slot.tilt.remove(slot.model); // cambió de Personaje: geometrías y materiales son compartidos, solo se va el esqueleto
@@ -331,17 +335,20 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       });
       wheelFx.clear();
       hitFx.clear();
+      riderActs.clear();
       loadTrack(id);
     },
     restart(): void {
       wheelFx.clear();
       hitFx.clear();
+      riderActs.clear();
     },
     render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = [], objects: ItemObject[] = [], raceTime = 0): void {
       clock += dtSeconds;
       itemsFx.update(boxes, dtSeconds, camera);
       itemsFx.updateObjects(objects, dtSeconds, frames);
       while (slots.length < frames.length) addSlot(slots.length);
+      riderActs.update(frames, cast, dtSeconds);
       let land = 0; // aterrizaje del kart que sigue la cámara
       slots.forEach((slot, i) => {
         const f = frames[i];
@@ -406,6 +413,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
         slot.pose.wheelSpin = f.wheelSpin;
         slot.pose.wheels = m.wheels;
         slot.pose.chassis = m;
+        slot.pose.act = riderActs.act(i);
         setKartPose(slot.model, slot.pose);
         if (slot.root.visible) {
           const height = y - here.y;

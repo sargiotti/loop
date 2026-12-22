@@ -2,13 +2,14 @@ import { forwardSpeed } from '../sim/kart';
 import type { KartState } from '../sim/kart';
 import { kartConfig } from '../sim/kartConfig';
 import { itemConfig } from '../sim/items';
+import type { ItemKind } from '../sim/items';
 import { surfaceTilt } from '../sim/track';
 import type { Track } from '../sim/track';
 import type { KartFrame } from './scene';
 
 // KartFrame interpolado entre el estado anterior y el actual (a = 0..1). Lo arma quien tenga los
 // estados: la sim local o, en red, los snapshots de un Invitado.
-export function buildKartFrame(kart: KartState, prev: KartState, a: number, wheelSpin: number, track?: Track): KartFrame {
+export function buildKartFrame(kart: KartState, prev: KartState, a: number, wheelSpin: number, track?: Track, item: ItemKind | null = null): KartFrame {
   let dh = kart.heading - prev.heading;
   dh = Math.atan2(Math.sin(dh), Math.cos(dh));
   const vf = forwardSpeed(kart);
@@ -37,6 +38,7 @@ export function buildKartFrame(kart: KartState, prev: KartState, a: number, whee
     airborne: kart.airborne,
     branch: kart.branch,
     hint: kart.trackHint,
+    item,
     respawning: kart.respawnTime > 0,
     x: lerp(prev.x, kart.x),
     z: lerp(prev.z, kart.z),

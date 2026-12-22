@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { CHARACTERS, isCharacter } from '../characters';
 import { createInkPass } from './ink-pass';
+import { actHand } from './rider-acts';
+import type { ActKind, RiderAct } from './rider-acts';
+import { ITEM_KINDS } from '../sim/items';
 import { countTriangles, createKartModel, setKartPose } from './kart-model';
 
 // Visor temporal (?kart): solo el kart sobre un piso gris, cámara orbitando.
@@ -66,13 +69,21 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
     camera.updateProjectionMatrix();
   });
 
+  // ?act=<gesto>&p=<s>&side=-1&item=bolt&dir=<grados del rival>: un gesto congelado (para capturas).
+  const act: RiderAct | undefined = query.has('act') ? { side: query.get('side') === '-1' ? -1 : 1, w: Number(query.get('w') ?? 1), hand: [0, 0, 0], look: 0, item: ITEM_KINDS.find((k) => k === query.get('item')) ?? null } : undefined;
+  if (act) {
+    const dir = query.has('dir') ? THREE.MathUtils.degToRad(Number(query.get('dir'))) : null;
+    actHand(query.get('act') as ActKind, Number(query.get('p') ?? 0.4), act.side, dir === null ? 0 : Math.sin(dir), dir === null ? 0 : Math.cos(dir), act.hand);
+    act.look = dir === null ? 0 : -THREE.MathUtils.clamp(dir, -1.05, 1.05);
+  }
+
   function frame(now: number): void {
     const t = cam === null ? now / 1000 : 0;
     const a = cam === null ? t * 0.3 : THREE.MathUtils.degToRad(Number(cam));
     camera.position.set(Math.sin(a) * dist, 0.45 + dist * 0.32, Math.cos(a) * dist);
     if (lookY) camera.position.y = lookY + 0.08;
     camera.lookAt(0, lookY || (cam === null ? 0.45 : dist < 2 ? 0.8 : 0.6), 0.1);
-    setKartPose(kart, { steer: cam === null ? Math.sin(t * 1.2) : Number(new URLSearchParams(location.search).get('steer') ?? 0), wheelSpin: t * 6 });
+    setKartPose(kart, { steer: cam === null ? Math.sin(t * 1.2) : Number(new URLSearchParams(location.search).get('steer') ?? 0), wheelSpin: t * 6, act });
     ink.render();
     requestAnimationFrame(frame);
   }

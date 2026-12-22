@@ -63,7 +63,7 @@ interface Source {
 }
 
 function simFrames(sim: SimState, a: number): KartFrame[] {
-  return sim.karts.map((kart, i) => buildKartFrame(kart, sim.prevKarts[i], a, 0, sim.track));
+  return sim.karts.map((kart, i) => buildKartFrame(kart, sim.prevKarts[i], a, 0, sim.track, sim.kartItems[i]?.item ?? null));
 }
 
 const boxesOf = (sim: SimState): boolean[] => sim.boxes.map((b) => b.cooldown <= 0);
@@ -402,7 +402,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
       if (!v) return null;
       return v.karts.map((k, i) => {
         const ks = kartStateFromSnap(k, v.accelLong[i]);
-        return buildKartFrame(ks, ks, 1, 0, getTrack(session.trackId));
+        return buildKartFrame(ks, ks, 1, 0, getTrack(session.trackId), k.itemRoll > 0 ? null : k.item);
       });
     },
     hud: () => {

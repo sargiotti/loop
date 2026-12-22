@@ -105,7 +105,7 @@ export function applyKartLook(kart: THREE.Object3D, accent?: number): void {
   kart.getObjectByName('rider')?.traverse((o) => rider.add(o));
   kart.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (mesh.isMesh && !mesh.userData.isOutline) meshes.push(mesh);
+    if (mesh.isMesh && !mesh.userData.isOutline && !mesh.userData.ownLook) meshes.push(mesh);
   });
   for (const mesh of meshes) {
     const base = (mesh.userData.baseMaterial ??= mesh.material) as THREE.MeshStandardMaterial;
