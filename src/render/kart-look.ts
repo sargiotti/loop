@@ -65,7 +65,12 @@ function outlineMaterial(): THREE.MeshBasicMaterial {
         '#include <project_vertex>',
         `vec4 mvPosition = modelViewMatrix * vec4( transformed, 1.0 );
 float outlineDist = length( mvPosition.xyz );
-mvPosition.xyz += normalize( normalMatrix * normal ) * ${OUTLINE_PER_METER.toFixed(4)} * outlineDist;
+#ifdef USE_SKINNING
+vec3 hullNormal = objectNormal;
+#else
+vec3 hullNormal = normal;
+#endif
+mvPosition.xyz += normalize( normalMatrix * hullNormal ) * ${OUTLINE_PER_METER.toFixed(4)} * outlineDist;
 gl_Position = projectionMatrix * mvPosition;`,
       );
     };
@@ -81,7 +86,13 @@ function addOutline(mesh: THREE.Mesh): void {
   g.deleteAttribute('color');
   const welded = mergeVertices(g, 1e-4);
   welded.computeVertexNormals();
-  const hull = new THREE.Mesh(welded, outlineMaterial());
+  const skinned = mesh as THREE.SkinnedMesh;
+  let hull: THREE.Mesh;
+  if (skinned.isSkinnedMesh) {
+    const s = new THREE.SkinnedMesh(welded, outlineMaterial());
+    s.bind(skinned.skeleton, skinned.bindMatrix);
+    hull = s;
+  } else hull = new THREE.Mesh(welded, outlineMaterial());
   hull.name = 'outline';
   hull.userData.isOutline = true;
   mesh.add(hull);

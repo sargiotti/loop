@@ -62,7 +62,7 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
     const a = cam === null ? t * 0.3 : THREE.MathUtils.degToRad(Number(cam));
     camera.position.set(Math.sin(a) * dist, 0.45 + dist * 0.32, Math.cos(a) * dist);
     camera.lookAt(0, cam === null ? 0.45 : dist < 2 ? 0.8 : 0.6, 0);
-    setKartPose(kart, { steer: Math.sin(t * 1.2), wheelSpin: t * 6 });
+    setKartPose(kart, { steer: cam === null ? Math.sin(t * 1.2) : Number(new URLSearchParams(location.search).get('steer') ?? 0), wheelSpin: t * 6 });
     ink.render();
     requestAnimationFrame(frame);
   }

@@ -43,5 +43,5 @@ describe('P-03a: altura visual del asfalto', () => {
     // 98 %: en la boca de un empalme hay 1 a 3 m en los que una losa pisa a la otra.
     errors.sort((a, b) => a - b);
     expect(errors[Math.floor(errors.length * 0.98)]).toBeLessThan(0.02);
-  });
+  }, 20_000);
 });

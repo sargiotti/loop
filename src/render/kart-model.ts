@@ -3,6 +3,8 @@ import { loadModel } from './models';
 import { applyKartLook } from './kart-look';
 import { loadCharacter } from './characters';
 import type { CharacterId } from './characters';
+import { createRiderRig } from './rider-rig';
+import type { RiderRig } from './rider-rig';
 
 // Kart estándar (A-04): public/models/kart.glb, modelado en Sculta (art/models/kart.sculta).
 // 1 u = 1 m, Y arriba, frente en -Z, pivote en el suelo bajo el centro del eje de ruedas.
@@ -30,10 +32,10 @@ export const WHEEL_NAMES = ['steer_fl', 'steer_fr', 'wheel_rl', 'wheel_rr'] as c
 const SPIN_NAMES = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'] as const;
 const FLOOR_GAP = 0.015; // m mínimos entre la carrocería y el suelo
 
-const HEAD_TURN = 0.5; // rad que gira la cabeza hacia la curva con el volante a tope
-const HEAD_LEAN = 0.16; // rad que se inclina hacia adentro
+const rigs = new WeakMap<THREE.Object3D, RiderRig>();
 const MAX_STEER = THREE.MathUtils.degToRad(30);
-const MAX_WHEEL_STEER = Math.PI / 2;
+const MAX_WHEEL_STEER = THREE.MathUtils.degToRad(42); // las manos lo acompañan: más giro cruza los brazos
+const WHEEL_SHIFT = new THREE.Vector3(0, 0.05, -0.03); // el volante, a la altura de las manos del Personaje
 // Eje de la columna de dirección (~72° sobre la horizontal, inclinada hacia el Corredor).
 const COLUMN_AXIS = new THREE.Vector3(0, Math.sin(THREE.MathUtils.degToRad(72)),
   Math.cos(THREE.MathUtils.degToRad(72)));
@@ -65,7 +67,7 @@ const AXLES = {
 const STUB_IN_HUB = 0.09; // la punta del muñón queda 9 cm adentro de la cara exterior
 const WHEEL_RADIUS = 0.2; // las 4 iguales
 const WHEEL_WIDTH = 0.24; // ancho de la goma (la rueda generada viene finita: se estira en el eje)
-const STEERING_DIAMETER = 0.3;
+const STEERING_DIAMETER = 0.32;
 
 function firstMesh(root: THREE.Object3D): THREE.Mesh {
   let found: THREE.Mesh | undefined;
@@ -156,6 +158,7 @@ async function buildTemplate(): Promise<THREE.Group> {
   const steer = normalized(steerSrc, new THREE.Euler(-THREE.MathUtils.degToRad(72), 0, 0), 'x',
     STEERING_DIAMETER);
   const sw = root.getObjectByName('steering_wheel') as THREE.Mesh;
+  sw.position.add(WHEEL_SHIFT);
   sw.geometry = steer.geometry;
   sw.material = steer.material;
 
@@ -217,6 +220,7 @@ export async function createKartModel(opts: KartOptions = {}): Promise<THREE.Gro
     const anchor = kart.getObjectByName('rider_anchor')!;
     rider.position.set(-anchor.position.x, BODY_LIFT - anchor.position.y, -anchor.position.z); // el modelo ya viene en el espacio del kart
     replaceChildren(anchor, rider);
+    rigs.set(kart, createRiderRig(rider, kart.getObjectByName('steering_wheel')!, new THREE.Vector3(0, BODY_LIFT, 0), COLUMN_AXIS, STEERING_DIAMETER / 2));
   }
   if (opts.accent !== undefined) {
     kart.traverse((o) => {
@@ -246,8 +250,6 @@ export function setKartPose(kart: THREE.Object3D, pose: KartPose): void {
     const hub = pose.wheels && kart.getObjectByName(WHEEL_NAMES[i]);
     if (hub) hub.position.y = WHEEL_RADIUS + pose.wheels![i];
   }
-  const head = kart.getObjectByName('head');
-  if (head) head.rotation.set(0, -steer * HEAD_TURN, -steer * HEAD_LEAN);
   const c = pose.chassis;
   const chassis = c && kart.getObjectByName('chassis');
   if (chassis) {
@@ -257,6 +259,7 @@ export function setKartPose(kart: THREE.Object3D, pose: KartPose): void {
   }
   const sw = kart.getObjectByName('steering_wheel');
   if (sw) sw.quaternion.setFromAxisAngle(COLUMN_AXIS, -steer * MAX_WHEEL_STEER);
+  rigs.get(kart)?.pose(steer);
 }
 
 export function countTriangles(root: THREE.Object3D): number {
