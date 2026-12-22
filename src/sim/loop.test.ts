@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { kartConfig as hitConfig } from './kartConfig';
 import testLoop from '../tracks/test-loop.json';
 import { buildTrack } from './track';
-import { createSimState, stepSim } from './loop';
+import { collideKarts, createSimState, stepSim } from './loop';
 import type { SimState } from './loop';
 import { raceConfig } from './race';
 
@@ -73,7 +74,27 @@ describe('varios karts', () => {
     const nx = (a.x - b.x) / d;
     const nz = (a.z - b.z) / d;
     const vrel = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
-    expect(vrel).toBeGreaterThanOrEqual(0);
+    expect(vrel).toBeGreaterThanOrEqual(-1e-9);
     expect(a.impact).toBeGreaterThan(0);
+  });
+});
+
+describe('choques entre karts', () => {
+  // Alcance por detrás: el de atrás a 28 m/s, el de adelante a `front`. Velocidades después del golpe.
+  const rear = (front: number): [number, number] => {
+    const { karts } = createSimState(buildTrack(testLoop), 2);
+    Object.assign(karts[0], { x: 0, y: 0, z: 0, heading: 0, vx: 0, vz: 28 });
+    Object.assign(karts[1], { x: 0, y: 0, z: 1.7, heading: 0, vx: 0, vz: front });
+    collideKarts(karts, hitConfig);
+    return [karts[0].vz, karts[1].vz];
+  };
+  it('un toque empuja al de adelante y casi no frena al de atrás', () => {
+    const [a, b] = rear(22);
+    expect(a).toBeGreaterThan(27);
+    expect(b).toBeGreaterThanOrEqual(a - 1e-9); // no se atraviesan
+    expect(b).toBeLessThan(29); // ni sale disparado
+  });
+  it('un golpe fuerte contra uno parado frena de verdad', () => {
+    expect(rear(0)[0]).toBeLessThan(14);
   });
 });

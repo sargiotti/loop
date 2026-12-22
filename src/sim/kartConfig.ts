@@ -10,6 +10,9 @@ export interface KartConfig {
   offTrackMaxSpeed: number;
   wallBounce: number; // 0..1: fracción de la velocidad contra el obstáculo con que rebota
   kartBounce: number; // 0..1: rebote entre karts (componente normal de la velocidad relativa)
+  kartHitSoft: number; // m/s de choque entre karts hasta los que es un toque: casi no frena
+  kartHitHard: number; // m/s desde los que frena de lleno
+  kartHitLoss: number; // 0..1: fracción de la frenada que queda en un toque
   // Feel (H1-04).
   steerResponse: number; // 1/s: el giro real crece hacia el pedido
   steerRelease: number; // 1/s: el giro real se suelta
@@ -58,6 +61,9 @@ export const defaultKartConfig: Readonly<KartConfig> = {
   offTrackMaxSpeed: 22, // ~78 % del crucero (28 m/s): fuera de la Pista solo frena un poco
   wallBounce: 0.1, // era 0.3
   kartBounce: 0.3,
+  kartHitSoft: 9, // ~32 km/h de diferencia
+  kartHitHard: 22, // ~80 km/h: contra uno casi parado
+  kartHitLoss: 0.15,
   steerResponse: 8,
   steerRelease: 10,
   steerInputRate: 10,

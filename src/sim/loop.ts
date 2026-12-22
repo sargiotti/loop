@@ -3,6 +3,7 @@ import type { Track } from './track';
 import { createKart, NO_INPUT, stepKart } from './kart';
 import type { KartInput, KartState } from './kart';
 import { kartConfig } from './kartConfig';
+import type { KartConfig } from './kartConfig';
 import { createBoxes, createKartItem, KART_LEVEL_GAP, stepItems } from './items';
 import type { ItemBox, ItemObject, KartItem } from './items';
 import { computePositions, createRace, gridPose, gridSlot, isRaceOver, raceConfig, startRace, stepRace } from './race';
@@ -72,9 +73,20 @@ export function restartSim(state: SimState, grid?: number[], track?: Track): voi
   Object.assign(state, createSimState(track ?? state.track, state.karts.length, state.seed, state.bots.map((b) => !!b), grid));
 }
 
-// Choques entre karts: círculos iguales; se separan a mitad y rebota la componente normal.
+// Le devuelve a un kart la parte `back` (0..1) de lo que el golpe (dvx, dvz) lo frenó hacia adelante.
+function easeBrake(k: KartState, dvx: number, dvz: number, back: number): void {
+  const fx = Math.sin(k.heading);
+  const fz = Math.cos(k.heading);
+  const lost = Math.min(-(dvx * fx + dvz * fz), k.vx * fx + k.vz * fz - (dvx * fx + dvz * fz)); // no más que la velocidad que traía
+  if (lost <= 0) return;
+  k.vx += fx * lost * back;
+  k.vz += fz * lost * back;
+}
+
+// Choques entre karts: círculos iguales; se separan a mitad y rebota la componente normal. Un toque casi no frena a
+// nadie: el que viene más rápido empuja al otro. La frenada crece con la fuerza del golpe, de kartHitSoft a kartHitHard.
 // Pares en orden fijo (i < j): determinista.
-export function collideKarts(karts: KartState[], bounce: number): void {
+export function collideKarts(karts: KartState[], cfg: Pick<KartConfig, 'kartBounce' | 'kartHitSoft' | 'kartHitHard' | 'kartHitLoss'>): void {
   const minDist = KART_RADIUS * 2;
   for (let i = 0; i < karts.length; i++) {
     for (let j = i + 1; j < karts.length; j++) {
@@ -98,11 +110,23 @@ export function collideKarts(karts: KartState[], bounce: number): void {
       b.z -= nz * push;
       const vrel = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz; // < 0: se acercan
       if (vrel < 0) {
-        const j2 = (-(1 + bounce) * vrel) / 2; // masas iguales
+        const j2 = (-(1 + cfg.kartBounce) * vrel) / 2; // masas iguales
         a.vx += nx * j2;
         a.vz += nz * j2;
         b.vx -= nx * j2;
         b.vz -= nz * j2;
+        const u = Math.max(0, Math.min(1, (-vrel - cfg.kartHitSoft) / Math.max(0.1, cfg.kartHitHard - cfg.kartHitSoft)));
+        const back = (1 - cfg.kartHitLoss) * (1 - u);
+        easeBrake(a, nx * j2, nz * j2, back);
+        easeBrake(b, -nx * j2, -nz * j2, back);
+        // Lo que se devolvió no puede volver a juntarlos: ese resto lo recibe, como empujón, el que va adelante.
+        const still = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+        if (still < 0) {
+          const front = Math.sin(a.heading) * nx + Math.cos(a.heading) * nz > 0 ? a : b; // la normal apunta de b hacia a
+          const dir = front === a ? -still : still;
+          front.vx += nx * dir;
+          front.vz += nz * dir;
+        }
         const imp = -vrel;
         a.impact = Math.max(a.impact, imp);
         b.impact = Math.max(b.impact, imp);
@@ -134,7 +158,7 @@ export function stepSim(state: SimState, dt: number): void {
         kart.vz = 0;
       }
     });
-    collideKarts(karts, kartConfig.kartBounce);
+    collideKarts(karts, kartConfig);
     if (race.phase === 'racing') {
       const order = computePositions(race.racers);
       const positions = race.racers.map((r) => order.indexOf(r));
