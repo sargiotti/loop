@@ -101,13 +101,15 @@ function addOutline(mesh: THREE.Mesh): void {
 export function applyKartLook(kart: THREE.Object3D, accent?: number): void {
   const accentColor = accent === undefined ? undefined : new THREE.Color(accent);
   const meshes: THREE.Mesh[] = [];
+  const rider = new Set<THREE.Object3D>(); // el Personaje conserva sus colores: el acento es solo del kart
+  kart.getObjectByName('rider')?.traverse((o) => rider.add(o));
   kart.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh && !mesh.userData.isOutline) meshes.push(mesh);
   });
   for (const mesh of meshes) {
     const base = (mesh.userData.baseMaterial ??= mesh.material) as THREE.MeshStandardMaterial;
-    mesh.material = toonMaterial(base.name, base.color, base.map, accentColor);
+    mesh.material = toonMaterial(base.name, base.color, base.map, rider.has(mesh) ? undefined : accentColor);
     mesh.castShadow = true;
     if (!mesh.children.some((c) => c.userData.isOutline)) addOutline(mesh);
   }

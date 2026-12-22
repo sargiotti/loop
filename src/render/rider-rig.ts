@@ -6,6 +6,8 @@ import * as THREE from 'three';
 const LEAN = 0.13; // rad que se inclina el torso hacia adentro de la curva
 const HEAD_TURN = 0.5; // rad que gira la cabeza hacia la curva con el volante a tope
 const HEAD_LEAN = 0.1;
+const SWAY = 0.15; // rad de balanceo del que nunca deja de bailar (El Cangrejo)
+const SWAY_RATE = (Math.PI * 128) / 60; // un lado por pulso, a 128 por minuto
 const GRIP_ANGLE = THREE.MathUtils.degToRad(12); // manos apenas por delante del diámetro del aro
 
 export interface RiderRig {
@@ -15,7 +17,7 @@ export interface RiderRig {
 interface Arm { arm: THREE.Object3D; fore: THREE.Object3D; l1: number; l2: number; d1: THREE.Vector3; d2: THREE.Vector3; grip: THREE.Vector3; pole: THREE.Vector3 }
 
 // `lift`: corrimiento del Personaje respecto del volante; `axis`: eje de la columna; `radius`: del aro.
-export function createRiderRig(rider: THREE.Object3D, wheel: THREE.Object3D, lift: THREE.Vector3, axis: THREE.Vector3, radius: number): RiderRig {
+export function createRiderRig(rider: THREE.Object3D, wheel: THREE.Object3D, lift: THREE.Vector3, axis: THREE.Vector3, radius: number, dances = false): RiderRig {
   const node = (n: string): THREE.Object3D => {
     const o = rider.getObjectByName(n);
     if (!o) throw new Error(`Personaje sin hueso ${n}`);
@@ -38,8 +40,9 @@ export function createRiderRig(rider: THREE.Object3D, wheel: THREE.Object3D, lif
   const [inv, q] = [new THREE.Quaternion(), new THREE.Quaternion()];
   return {
     pose(steer): void {
-      spine.rotation.set(0, -steer * 0.06, -steer * LEAN);
-      head.rotation.set(0, -steer * HEAD_TURN, -steer * HEAD_LEAN);
+      const sway = dances ? Math.sin((performance.now() / 1000) * SWAY_RATE) * SWAY : 0;
+      spine.rotation.set(0, -steer * 0.06, -steer * LEAN + sway);
+      head.rotation.set(0, -steer * HEAD_TURN, -steer * HEAD_LEAN + sway * 0.7);
       inv.copy(spine.quaternion).invert();
       for (const a of arms) {
         // Punto del aro, llevado al espacio del torso y medido desde el hombro.

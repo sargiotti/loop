@@ -4,7 +4,7 @@ import { loadModel } from './models';
 
 // Personajes (C-02): public/models/characters/<id>.glb, hechos con tools/personaje.py. Malla `body` con esqueleto (torso, brazos y
 // antebrazos; ver rider-rig) y `head` rígida con pivote en el cuello, ya en el espacio del kart.
-export const CHARACTERS = ['brian', 'miss-turbo'] as const;
+export const CHARACTERS = ['brian', 'miss-turbo', 'nona', 'salaryman', 'cangrejo', 'buitre', 'fray', 'kitsu'] as const;
 export type CharacterId = (typeof CHARACTERS)[number];
 export const isCharacter = (v: unknown): v is CharacterId => CHARACTERS.includes(v as CharacterId);
 
