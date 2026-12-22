@@ -23,7 +23,7 @@ function run(acts: ReturnType<typeof createRiderActs>, secs: number, frames: (t:
 }
 
 describe('gestos del Personaje', () => {
-  it('muestra el Ítem, lo tira y vuelve al volante sin saltos', () => {
+  it('tira el Ítem y vuelve al volante sin saltos', () => {
     const acts = createRiderActs();
     const { fastest, top } = run(acts, 3, (t) => [kart({ item: t > 0.5 && t < 1 ? 'bolt' : null })]);
     expect(top).toBeGreaterThan(0.95);
@@ -35,6 +35,7 @@ describe('gestos del Personaje', () => {
     run(acts, 0.5, (t) => [kart({ z: t * 20 }), kart({ x: 2, z: 5 })]); // +x = izquierda con rumbo 0
     expect(acts.act(0)!.w).toBeGreaterThan(0.2);
     expect(acts.act(0)!.side).toBe(-1);
+    expect(acts.act(0)!.prop).toBeGreaterThan(0.5); // con su objeto en la mano
   });
   it('en un Trompo no suelta el volante', () => {
     const acts = createRiderActs();

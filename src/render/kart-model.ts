@@ -222,7 +222,7 @@ export async function createKartModel(opts: KartOptions = {}): Promise<THREE.Gro
     const anchor = kart.getObjectByName('rider_anchor')!;
     rider.position.set(-anchor.position.x, BODY_LIFT - anchor.position.y, -anchor.position.z); // el modelo ya viene en el espacio del kart
     replaceChildren(anchor, rider);
-    rigs.set(kart, createRiderRig(rider, kart.getObjectByName('steering_wheel')!, new THREE.Vector3(0, BODY_LIFT, 0), COLUMN_AXIS, STEERING_DIAMETER / 2, opts.character === 'cangrejo'));
+    rigs.set(kart, createRiderRig(rider, kart.getObjectByName('steering_wheel')!, new THREE.Vector3(0, BODY_LIFT, 0), COLUMN_AXIS, STEERING_DIAMETER / 2, opts.character));
   }
   if (opts.accent !== undefined) {
     kart.traverse((o) => {
