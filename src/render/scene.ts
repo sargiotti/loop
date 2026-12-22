@@ -12,6 +12,7 @@ import { createChaseCamera } from './camera';
 import { createFlame } from './drift-fx';
 import { createWheelFx, createWheelTrail } from './wheel-fx';
 import type { WheelTrail } from './wheel-fx';
+import { createHitFx } from './hit-fx';
 import { createKartMotion } from './kart-motion';
 import { createWindLines } from './rush';
 import type { Rush } from './rush';
@@ -140,6 +141,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   const itemsFx = createItemsRender(scene, track);
   const wind = createWindLines(scene, camera);
   const wheelFx = createWheelFx(scene);
+  const hitFx = createHitFx(scene);
   let trackMesh: THREE.Group | null = null;
   let trackToken = 0;
   let scenery: Scenery | null = null;
@@ -149,6 +151,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   let settled = false; // cargó todo: el frame siguiente precompila (así se ve la barra antes del congelamiento)
   let warmed = false;
   const loadTrack = (id: string): void => {
+    hitFx.setTheme(id);
     const token = ++trackToken;
     warmed = settled = false;
     hasScenery = id !== 'test-loop';
@@ -327,10 +330,12 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
         if (!slot.model && !slot.loading) loadKart(slot, i); // había fallado: se vuelve a intentar
       });
       wheelFx.clear();
+      hitFx.clear();
       loadTrack(id);
     },
     restart(): void {
       wheelFx.clear();
+      hitFx.clear();
     },
     render(frames: KartFrame[], focus: number, dtSeconds: number, boxes: boolean[] = [], objects: ItemObject[] = [], raceTime = 0): void {
       clock += dtSeconds;
@@ -429,6 +434,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       const fo = frames[focus];
       focusFrame = fo ?? null;
       if (fo) chase.update(fo, dtSeconds, land);
+      hitFx.update(frames, dtSeconds, camera);
       wind.update(fo?.rush, fo?.vx ?? 0, fo?.vy ?? 0, fo?.vz ?? 0, dtSeconds);
       if (topView > 0 && fo) {
         camera.position.set(fo.x, fo.y + topView, fo.z + 0.01);

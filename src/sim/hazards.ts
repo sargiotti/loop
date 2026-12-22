@@ -1,6 +1,6 @@
 // Peligros que cruzan la Pista (R-01): la campana que se hamaca y el camión de reparto. Puro: su lugar sale solo del reloj
 // de la Carrera, así que la sim, los Bots y el dibujo de cada navegador (también el de un Invitado) ven lo mismo.
-import { applySpin } from './items';
+import { applySpin, itemConfig } from './items';
 import type { KartState } from './kart';
 import type { Hazard, Track } from './track';
 
@@ -24,6 +24,7 @@ export const TRUCK = {
 const KART_R = 0.8; // m
 const KART_TALL = 1.3; // m
 const PUSH_RATE = 15; // m/s: lo más rápido que un Peligro saca a un kart de adentro (sumado a lo que el kart empuja)
+const RELEASE = 60; // m/s²: con cuánto recupera su velocidad cuando el Peligro le deja paso
 const HIT_KEEP = 0.8; // velocidad que queda tras el golpe: el resto lo cobra el Trompo, como con una Tuerca
 const KNOCK = 0.35; // fracción de la velocidad del Peligro que se lleva el kart
 
@@ -68,52 +69,82 @@ export function hazardAt(h: Hazard, t: number, out: HazardPose): HazardPose {
 
 const pose = createHazardPose();
 
-// Golpes de este paso: Trompo, y el kart sale empujado.
+// Golpes de este paso: Trompo, y el kart queda atajado hasta que el Peligro le deja paso.
 export function stepHazards(karts: KartState[], track: Track, t: number, dt: number): void {
-  for (const h of track.hazards) {
-    hazardAt(h, t, pose);
-    if (!pose.out) continue;
-    for (const k of karts) {
-      if (k.branch !== 0 || k.respawnTime > 0) continue;
-      const dx = k.x - h.x;
-      const dz = k.z - h.z;
-      const along = dx * h.tx + dz * h.tz;
-      if (Math.abs(along) > 5) continue;
-      const lat = dx * h.tz - dz * h.tx - pose.lat;
-      const above = k.y - h.y;
-      const bell = h.kind === 'bell';
-      if (above + KART_TALL < pose.y || above > pose.y + (bell ? BELL.half * 2 : TRUCK.height)) continue;
-      // Normal de salida en el marco de la Pista: la campana es redonda; el camión empuja siempre a lo largo de la
-      // Pista, para no aplastar a nadie contra el muro.
-      let na: number;
-      let nl = 0;
-      let depth: number;
-      if (bell) {
-        const d = Math.hypot(along, lat);
-        depth = BELL.radius + KART_R - d;
-        na = d > 0.01 ? along / d : -1;
-        nl = d > 0.01 ? lat / d : 0;
-      } else {
-        if (Math.abs(lat) >= TRUCK.half + KART_R) continue;
-        depth = TRUCK.halfW + KART_R - Math.abs(along);
-        na = along > 0 ? 1 : -1;
-      }
-      if (depth <= 0) continue;
-      const fresh = applySpin(k);
-      const nx = h.tx * na + h.tz * nl;
-      const nz = h.tz * na - h.tx * nl;
-      const vn = k.vx * nx + k.vz * nz;
-      const push = Math.min(depth, (PUSH_RATE + Math.max(0, -vn)) * dt);
-      k.x += nx * push;
-      k.z += nz * push;
-      // El Peligro lo ataja (no lo atraviesa) pero no le roba la velocidad: cuando deja paso, sale andando.
-      if (fresh) {
-        k.impact = Math.max(k.impact, -vn);
-        k.vx *= HIT_KEEP;
-        k.vz *= HIT_KEEP;
-        k.vx += h.tz * pose.vLat * KNOCK;
-        k.vz -= h.tx * pose.vLat * KNOCK;
-      }
+  if (track.hazards.length === 0) return;
+  for (const k of karts) {
+    if (k.branch !== 0 || k.respawnTime > 0) {
+      k.held = 0;
+      continue;
     }
+    let near = track.hazards[0];
+    let touched = false;
+    for (const h of track.hazards) {
+      if (Math.hypot(k.x - h.x, k.z - h.z) < Math.hypot(k.x - near.x, k.z - near.z)) near = h;
+      hazardAt(h, t, pose);
+      if (pose.out && collide(k, h, dt)) touched = true;
+    }
+    if (k.held !== 0) release(k, near, dt, touched);
   }
+}
+
+// Choque de un kart con el Peligro que está en `pose`. true si lo tocó.
+function collide(k: KartState, h: Hazard, dt: number): boolean {
+  const dx = k.x - h.x;
+  const dz = k.z - h.z;
+  const along = dx * h.tx + dz * h.tz;
+  if (Math.abs(along) > 5) return false;
+  const lat = dx * h.tz - dz * h.tx - pose.lat;
+  const above = k.y - h.y;
+  const bell = h.kind === 'bell';
+  if (above + KART_TALL < pose.y || above > pose.y + (bell ? BELL.half * 2 : TRUCK.height)) return false;
+  // Normal de salida en el marco de la Pista: la campana es redonda; el camión empuja siempre a lo largo de la
+  // Pista, para no aplastar a nadie contra el muro.
+  let na: number;
+  let nl = 0;
+  let depth: number;
+  if (bell) {
+    const d = Math.hypot(along, lat);
+    depth = BELL.radius + KART_R - d;
+    na = d > 0.01 ? along / d : -1;
+    nl = d > 0.01 ? lat / d : 0;
+  } else {
+    if (Math.abs(lat) >= TRUCK.half + KART_R) return false;
+    depth = TRUCK.halfW + KART_R - Math.abs(along);
+    na = along > 0 ? 1 : -1;
+  }
+  if (depth <= 0) return false;
+  const fresh = applySpin(k);
+  const nx = h.tx * na + h.tz * nl;
+  const nz = h.tz * na - h.tx * nl;
+  const push = Math.min(depth, PUSH_RATE * dt);
+  k.x += nx * push;
+  k.z += nz * push;
+  // Lo frena en serio (si no, la cámara sigue de largo y lo atraviesa), pero la velocidad que traía queda guardada.
+  const vn = k.vx * nx + k.vz * nz;
+  if (vn < 0) {
+    const ahead = (k.vx * h.tx + k.vz * h.tz) * (fresh ? HIT_KEEP : 1);
+    if (Math.abs(ahead) > Math.abs(k.held)) k.held = ahead;
+    k.vx -= nx * vn;
+    k.vz -= nz * vn;
+  }
+  if (fresh) {
+    k.impact = Math.max(k.impact, -vn);
+    k.vx += h.tz * pose.vLat * KNOCK;
+    k.vz -= h.tx * pose.vLat * KNOCK;
+  }
+  return true;
+}
+
+// Devuelve la velocidad guardada, a lo largo de la Pista. En el Trompo se gasta igual que la de cualquier kart.
+function release(k: KartState, h: Hazard, dt: number, touched: boolean): void {
+  if (k.spinTime > 0) k.held -= k.held * itemConfig.spinDrag * dt;
+  if (touched) return;
+  const dir = Math.sign(k.held);
+  const lack = Math.abs(k.held) - dir * (k.vx * h.tx + k.vz * h.tz);
+  const add = Math.min(lack, RELEASE * dt);
+  if (add <= 0 || add === lack) k.held = 0;
+  if (add <= 0) return;
+  k.vx += h.tx * dir * add;
+  k.vz += h.tz * dir * add;
 }

@@ -59,6 +59,7 @@ export interface KartState {
   wrongTime: number; // s acelerando en contramano
   autoTurn: 0 | 1 | -1; // giro automático hacia adelante en curso (+ = izquierda)
   stuckTime: number; // s acelerando sin avanzar
+  held: number; // m/s que traía cuando lo atajó un Peligro: los recupera cuando le deja paso (ver hazards)
 }
 
 export const NO_INPUT: KartInput = { throttle: 0, brake: 0, steer: 0, drift: false, item: false };
@@ -137,6 +138,7 @@ export function createKart(track: Track): KartState {
     wrongTime: 0,
     autoTurn: 0,
     stuckTime: 0,
+    held: 0,
   };
 }
 
@@ -165,6 +167,7 @@ function clearAssist(k: KartState): void {
   k.wrongTime = 0;
   k.autoTurn = 0;
   k.stuckTime = 0;
+  k.held = 0;
 }
 
 // Reaparece en la última muestra válida (estilo Lakitu): quieto, sin control durante cfg.respawnTime.

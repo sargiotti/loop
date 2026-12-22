@@ -92,16 +92,19 @@ describe('arreglos de la auditoría', () => {
   });
   it('un golpe del camión cuesta poco más que un Trompo, no una frenada en seco', () => {
     const [h] = getTrack('kuro-city').hazards;
-    let slowest = Infinity;
+    let hits = 0;
     for (let t0 = 0; t0 < 7; t0 += 0.25) {
       const st = at('kuro-city', h.s - 20, 0, 28);
       st.raceTime = t0;
-      for (let n = 0; n < 150; n++) {
-        go(st);
-        if (st.karts[0].spinTime > 0 || st.karts[0].spinImmune > 0) slowest = Math.min(slowest, Math.hypot(st.karts[0].vx, st.karts[0].vz));
-      }
+      const k = st.karts[0];
+      for (let n = 0; n < 150 && k.spinTime === 0; n++) go(st);
+      if (k.spinTime === 0) continue;
+      hits++;
+      // Mientras el camión le tapa el paso queda parado; 1,5 s después ya tiene que venir andando.
+      for (let n = 0; n < 90; n++) go(st);
+      expect(k.vx * h.tx + k.vz * h.tz).toBeGreaterThan(10);
     }
-    expect(slowest).toBeGreaterThan(6);
+    expect(hits).toBeGreaterThan(2);
   });
   it('el Torneo no usa la Pista de prueba y pasa por las dos temáticas', () => {
     expect(tournamentTrackIds).not.toContain('test-loop');
