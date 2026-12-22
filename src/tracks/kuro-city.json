@@ -462,7 +462,9 @@
    ],
    "count": 4,
    "note": "salida del canal"
-  }
+  },
+  {"id": "Z5", "s": 391, "lateral": [-4.2, 4.2], "count": 3, "note": "camino largo del Pasillo"},
+  {"id": "Z6", "s": 1116, "lateral": [-4.2, 4.2], "count": 3, "note": "camino largo del Salto del cartel"}
  ],
  "edges": [
   { "s": [30, 170], "style": "curb" },

@@ -417,7 +417,9 @@
     }
    ],
    "note": "salida de la cripta, en abanico; el abanico llega justo antes de la recta de ataque"
-  }
+  },
+  {"id": "Z5", "s": 740, "lateral": [-4.2, 4.2], "count": 3, "note": "camino largo de la Galería"},
+  {"id": "Z6", "s": 1390, "lateral": [-3.6, 3.6], "count": 3, "note": "camino largo del Rosetón"}
  ],
  "edges": [
   { "s": [300, 405], "style": "rail" },

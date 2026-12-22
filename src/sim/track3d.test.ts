@@ -45,7 +45,7 @@ describe('Pista formato 2', () => {
     expect(track.branches.map((b) => b.id)).toEqual(['main', 'roseton', 'galeria']);
     expect(track.length).toBeCloseTo(1961.7, 0);
     expect(track.pads).toHaveLength(6);
-    expect(track.itemSpots).toHaveLength(21); // 4 zonas de 5 + la caja arriesgada
+    expect(track.itemSpots).toHaveLength(27); // 4 zonas de 5, la caja arriesgada y 2 de 3 en los caminos largos
     expect(track.checkpoints).toHaveLength(9);
     expect(Math.max(...track.samples.map((s) => s.y))).toBeCloseTo(21.5, 0);
   });
