@@ -78,14 +78,16 @@ if (vRoad.z > 4.5) {
   float worn = 0.55 + 0.45 * smoothstep(0.35, 0.6, kNoise(g * 1.6));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.58, 0.66), max(dash, side) * 0.7 * worn);
   // Luz de los faroles (cada 24 m, alternando lado: kuro-scenery) y de las guirnaldas del mercado, pintada en el piso.
-  bool market = p.x > 236.0 && p.x < 452.0 && vWPos.y < 6.0;
+  float mk = smoothstep(226.0, 246.0, p.x) * (1.0 - smoothstep(438.0, 462.0, p.x)) * step(vWPos.y, 6.0);
   float k = floor((p.x - 2.0) / 24.0);
-  float along = market ? (fract((p.x - 250.5) / 19.0) - 0.5) * 19.0 : p.x - 14.0 - 24.0 * k;
-  float across = market ? p.y * 0.55 : p.y - (mod(k, 2.0) < 0.5 ? -1.0 : 1.0) * 6.5;
-  vec3 lamp = market ? vec3(1.0, 0.5, 0.25) : (vWPos.y > 10.0 ? vec3(1.0, 0.2, 0.55) : (mod(k, 4.0) < 1.5 ? vec3(0.12, 0.75, 0.9) : vec3(1.0, 0.62, 0.3)));
+  float along = p.x - 14.0 - 24.0 * k;
+  float across = p.y - (mod(k, 2.0) < 0.5 ? -1.0 : 1.0) * 6.5;
+  float gAlong = (fract((p.x - 250.5) / 19.0) - 0.5) * 19.0;
+  vec3 lamp = (vWPos.y > 10.0 ? vec3(1.0, 0.2, 0.55) : (mod(k, 4.0) < 1.5 ? vec3(0.12, 0.75, 0.9) : vec3(1.0, 0.62, 0.3)));
   if (p.x > 1640.0 && p.x < 1832.0) lamp = vec3(0.2, 0.95, 0.5); // canal
-  float r2 = (along * along + across * across) / (market ? 34.0 : 13.0);
-  roadGlow = lamp * (market ? 0.05 : 0.085) * exp(-r2) * (1.0 + patchy);
+  roadGlow = lamp * 0.085 * (1.0 - mk) * exp(-(along * along + across * across) / 13.0);
+  roadGlow += vec3(1.0, 0.5, 0.25) * 0.05 * mk * exp(-(gAlong * gAlong + p.y * p.y * 0.3) / 34.0);
+  roadGlow *= 1.0 + patchy;
 } else {
   roadGlow = diffuseColor.rgb * 0.3; // pianos, pads y rayas: pintura que se lee de noche
 }
@@ -113,6 +115,18 @@ function smoothFloor(g: THREE.BufferGeometry): void {
   }
 }
 
+// Material de normales de la calle: marca la calzada con alfa 0, y la tinta no dibuja los quiebres entre dos puntos de calzada
+// (en los peraltes vistos al ras eran una nube de puntos negros).
+function floorInk(): THREE.Material {
+  const m = new THREE.MeshNormalMaterial();
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'attribute vec4 road;\nvarying float vCls;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCls = road.z;');
+    sh.fragmentShader = 'varying float vCls;\n' + sh.fragmentShader.replace(/}\s*$/, '  if (vCls > 0.5 && vCls < 3.5) gl_FragColor.a = 0.0;\n}');
+  };
+  m.customProgramCacheKey = () => 'kuro-floor-ink';
+  return m;
+}
+
 function dress(road: THREE.Object3D): void {
   const done = new Set<THREE.Material>();
   road.traverse((o) => {
@@ -123,6 +137,7 @@ function dress(road: THREE.Object3D): void {
     const mat = m.material as THREE.MeshStandardMaterial;
     if (!mat.vertexColors || done.has(mat)) return;
     done.add(mat);
+    mat.userData.inkNormal = floorInk();
     mat.color.setRGB(1.35, 1.3, 1.35);
     mat.onBeforeCompile = (shader) => {
       shader.vertexShader =

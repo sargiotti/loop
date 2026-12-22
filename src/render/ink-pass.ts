@@ -77,7 +77,10 @@ void main() {
   float eh = bend(1.0 / zl, wc, 1.0 / zr);
   float ev = bend(1.0 / zd, wc, 1.0 / zu);
   float depthEdge = max(eh, ev) / wc;
-  float dEdge = smoothstep(depthThreshold, depthThreshold * 2.0, depthEdge);
+  // Calzada marcada con alfa 0 (ver kuro-road): entre dos puntos de calzada solo cuenta un salto grande, no sus facetas.
+  float solid = max(max(texture2D(tNormal, uvC).a, max(texture2D(tNormal, uvL).a, texture2D(tNormal, uvR).a)), max(texture2D(tNormal, uvU).a, texture2D(tNormal, uvD).a));
+  float limit = depthThreshold * (solid < 0.5 ? 12.0 : 1.0);
+  float dEdge = smoothstep(limit, limit * 2.0, depthEdge);
 
   vec3 nc = texture2D(tNormal, uvC).xyz * 2.0 - 1.0;
   vec3 nl = texture2D(tNormal, uvL).xyz * 2.0 - 1.0;
@@ -86,7 +89,7 @@ void main() {
   vec3 nd = texture2D(tNormal, uvD).xyz * 2.0 - 1.0;
   float nDiff = max(max(1.0 - dot(nc, nl), 1.0 - dot(nc, nr)), max(1.0 - dot(nc, nu), 1.0 - dot(nc, nd)));
   // Sin normales en el fondo (cielo): no hay borde de normales allí.
-  bool sky = zc > cameraFar * 0.99;
+  bool sky = zc > cameraFar * 0.99 || solid < 0.5;
   float nEdge = sky ? 0.0 : smoothstep(normalThreshold, normalThreshold * 1.8, nDiff);
 
   float edge = max(dEdge, nEdge);

@@ -5,7 +5,7 @@ import { canvasTex, lateralPt, Layer, loadPiece, patchHeightFog, rng, tightCurve
 import type { Chunk, Piece, Scenery, SceneryRig } from './scenery';
 import { createKuroSky } from './kuro-sky';
 import { getKuroTerrain } from './kuro-road';
-import { adsTexture, canalMaterial, glyph, icon, ICONS, screenMaterial } from './kuro-ads';
+import { adsTexture, canalMaterial, glyph, icon, ICONS, posterAtlas, screenMaterial, TALL_ADS, WIDE_ADS } from './kuro-ads';
 import { createSmoke } from './smoke';
 import type { SmokeSource } from './smoke';
 import { GROUND_Y } from './terrain';
@@ -292,9 +292,17 @@ const uvH = (k: number): UV => px((k % 8) * 256, 512 + Math.floor(k / 8) * 128, 
 const UV_CURVE = px(0, 768, 512, 256);
 const UV_FORK = px(512, 768, 256, 256);
 const UV_FLAT = px(840, 840, 64, 64);
+// Publicidades (posterAtlas, otra textura del mismo tamaño).
+const uvWide = (k: number): UV => px((k % 4) * 512, Math.floor(k / 4) * 256, 512, 256);
+const uvTall = (k: number): UV => px(k * 256, 512, 256, 512);
+const UV_POSTER_FLAT = px(1880, 700, 64, 64);
 
 // Tableros fusionados: caja fina con el dibujo en el frente (+Z) y, si `both`, también atrás.
 class Signs {
+  private flat: UV;
+  constructor(flat: UV = UV_FLAT) {
+    this.flat = flat;
+  }
   pos: number[] = [];
   uv: number[] = [];
   halo: { pos: number[]; uv: number[]; col: number[] } = { pos: [], uv: [], col: [] };
@@ -310,11 +318,16 @@ class Signs {
       }
     };
     face([v(-1, -1, 1), v(1, -1, 1), v(1, 1, 1), v(-1, 1, 1)], uv, mirror);
-    face([v(1, -1, -1), v(-1, -1, -1), v(-1, 1, -1), v(1, 1, -1)], both ? uv : UV_FLAT);
+    face([v(1, -1, -1), v(-1, -1, -1), v(-1, 1, -1), v(1, 1, -1)], both ? uv : this.flat);
     face([v(1, -1, 1), v(1, -1, -1), v(1, 1, -1), v(1, 1, 1)], UV_FLAT);
     face([v(-1, -1, -1), v(-1, -1, 1), v(-1, 1, 1), v(-1, 1, -1)], UV_FLAT);
     face([v(-1, 1, 1), v(1, 1, 1), v(1, 1, -1), v(-1, 1, -1)], UV_FLAT);
     face([v(-1, -1, -1), v(1, -1, -1), v(1, -1, 1), v(-1, -1, 1)], UV_FLAT);
+  }
+  // ¿Hay algún tablero a menos de `r` m?
+  near(x: number, z: number, r: number): boolean {
+    for (let i = 0; i < this.pos.length; i += 108) if (Math.hypot(this.pos[i] - x, this.pos[i + 2] - z) < r) return true;
+    return false;
   }
   // Resplandor: lámina aditiva más grande que el tablero, en su mismo plano.
   glow(x: number, y: number, z: number, yaw: number, w: number, h: number, color: number): void {
@@ -401,6 +414,7 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
   const facade = facadeMaterial();
   const atlas = signAtlas();
   const signs = new Signs();
+  const posters = new Signs(UV_POSTER_FLAT);
   const taken: Box[] = []; // plantas ocupadas
   const at = (s: number): TrackSample => main.samples[((Math.round((s / main.length) * main.samples.length) % main.samples.length) + main.samples.length) % main.samples.length];
   const seat = (b: Box): number => Math.min(terrain.heightAt(b.x, b.z), ...corners(b).map(([x, z]) => terrain.heightAt(x, z))) - 0.4;
@@ -781,6 +795,115 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
     }
   }
 
+  // ---- frentes con relieve: cornisas, balcones, aires, caños, toldos y publicidades ----
+  // Va con su propio azar, para no mover el resto de la ciudad.
+  const fr = rng(5113);
+  const ACCENT = [0xd83a6e, 0x2a9aa8, 0xd89a2a, 0x7a55c8, 0x3a8f6a].map(col);
+  const METAL = col(0x8a80b0);
+  const CELL_W = 2.9; // la misma grilla de ventanas que FACADE
+  const CELL_H = 3.4;
+  // `q`: cara (cuartos de vuelta desde el frente); `reach`: m libres delante; `roadY`: altura de la calle que la mira.
+  const relief = (b: Box, q: number, y: number, top: number, wall: THREE.Color, reach: number, roadY: number, seesRoad: boolean): void => {
+    const yaw = b.yaw + (q * Math.PI) / 2;
+    const [w, d] = q % 2 ? [b.d, b.w] : [b.w, b.d];
+    const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
+    const out = block(b.x, b.z);
+    const put = (u: number, h0: number, bw: number, bd: number, bh: number, color: THREE.Color, kind = KIND.plain, seed = 0): void => {
+      const v = d / 2 + bd / 2 - 0.05;
+      out.add({ x: b.x + u * c + v * s, z: b.z - u * s + v * c, yaw, w: bw, d: bd }, h0, bh, color, kind, seed);
+    };
+    const trim = wall.clone().multiplyScalar(0.62);
+    const light = wall.clone().multiplyScalar(1.35);
+    const cols = Math.floor(w / CELL_W);
+    const u0 = (i: number): number => -w / 2 + (i + 0.5) * CELL_W;
+    const lo = Math.max(1, Math.ceil((roadY - 5 - y) / CELL_H)); // solo lo que se ve desde la calle
+    const hi = Math.min(Math.floor((top - y) / CELL_H - 0.4), Math.floor((roadY + 26 - y) / CELL_H));
+    put(0, top - 0.75, w + 0.5, 0.45, 0.55, light); // cornisa
+    if (lo === 1) put(0, y + CELL_H - 0.12, w + 0.1, 0.35, 0.32, trim);
+    for (const k of [-1, 1]) put(k * (w / 2 - 0.2), y, 0.4, 0.22, top - y - 0.8, trim);
+    if (hi <= lo) return;
+    // Publicidad: el tablero ocupa unos pisos; lo demás se acomoda alrededor.
+    let free0 = 1e9;
+    let free1 = -1e9;
+    const pick2 = fr();
+    if (seesRoad && pick2 < 0.5 && w > 9) {
+      const tall = pick2 < 0.17 && top - Math.max(y + 4, roadY + 2) > 12;
+      const k = freshSign(tall ? 'pt' : 'pw', tall ? TALL_ADS : WIDE_ADS, b.x, b.z);
+      const pw = tall ? Math.min(5.4, w * 0.5) : Math.min(11, w * 0.86);
+      const ph = tall ? pw * 2 : pw / 2;
+      const base = Math.max(y + 4.2, roadY + 2.6);
+      if (base + ph < top - 0.9) {
+        const y0 = base + fr() * Math.min(5, top - 0.9 - base - ph);
+        const u = tall ? (fr() < 0.5 ? -1 : 1) * (w / 2 - pw / 2 - 0.6) : 0;
+        const v = d / 2 + 0.42;
+        const at3 = (vv: number): [number, number] => [b.x + u * c + vv * s, b.z - u * s + vv * c];
+        const [px3, pz3] = at3(v);
+        put(u, y0 - 0.22, pw + 0.44, 0.36, ph + 0.44, IRON);
+        posters.add(px3, y0 + ph / 2, pz3, yaw, pw, ph, 0.16, tall ? uvTall(k) : uvWide(k));
+        const [gx, gz] = at3(v + 0.3);
+        signs.glow(gx, y0 + ph / 2, gz, yaw, pw * 1.5, ph * 1.6, SIGN_COLORS[k % 4]);
+        // Lámparas sobre brazos, arriba del tablero.
+        for (let u2 = -pw / 2 + 1; u2 < pw / 2; u2 += 2.4) put(u + u2, y0 + ph + 0.3, 0.7, Math.min(reach, 0.95), 0.14, col(0xffe9b0), KIND.glow);
+        free0 = y0 - 1;
+        free1 = y0 + ph + 1;
+      }
+    }
+    const clear = (h0: number, h1: number): boolean => h1 < free0 || h0 > free1;
+    const style = Math.floor(fr() * 4);
+    const accent = ACCENT[Math.floor(fr() * ACCENT.length)];
+    if (style === 0 && reach > 0.9) {
+      // Balcones corridos de a dos ventanas.
+      const from = Math.floor(fr() * 2);
+      for (let j = lo; j < hi; j++) for (let i = from; i + 1 < cols; i += 3) {
+        const h0 = y + j * CELL_H;
+        if (!clear(h0, h0 + 1.2)) continue;
+        const u = (u0(i) + u0(i + 1)) / 2;
+        put(u, h0 + 0.42, CELL_W * 2 - 0.3, 0.95, 0.16, trim);
+        out.add({ x: b.x + u * c + (d / 2 + 0.86) * s, z: b.z - u * s + (d / 2 + 0.86) * c, yaw, w: CELL_W * 2 - 0.3, d: 0.08 }, h0 + 0.58, 0.72, accent);
+      }
+    } else if (style === 1 && reach > 0.9 && cols >= 4) {
+      // Cuerpo saliente con ventanas.
+      const n = Math.max(2, cols - 2);
+      const h0 = y + lo * CELL_H;
+      const h1 = Math.min(top - 1.2, y + hi * CELL_H + 1.4);
+      if (free1 < 0 && h1 - h0 > 5) {
+        put((u0(1) + u0(n)) / 2, h0, n * CELL_W, 0.95, h1 - h0, light, KIND.wall, Math.floor(fr() * 900) / 10);
+        put((u0(1) + u0(n)) / 2, h0 - 0.3, n * CELL_W + 0.3, 1.05, 0.3, trim);
+        put((u0(1) + u0(n)) / 2, h1, n * CELL_W + 0.3, 1.05, 0.3, trim);
+      }
+    } else if (style === 2) {
+      // Costillas verticales entre ventanas, una con tubo de neón.
+      const neon = 1 + Math.floor(fr() * Math.max(1, cols - 1));
+      const h0 = y + CELL_H + 0.2;
+      for (let i = 1; i < cols; i++) {
+        const u = -w / 2 + i * CELL_W;
+        const parts = free1 < 0 ? [[h0, top - 0.8]] : [[h0, free0], [free1, top - 0.8]];
+        for (const [a, z] of parts) if (z - a > 1.5) {
+          put(u, a, 0.3, 0.38, z - a, trim);
+          if (i === neon) put(u, a + 0.4, 0.12, 0.5, z - a - 0.8, accent, KIND.glow);
+        }
+      }
+    } else {
+      // Cornisas por piso.
+      for (let j = lo + 1; j <= hi; j += 2) if (clear(y + j * CELL_H - 0.2, y + j * CELL_H + 0.3)) put(0, y + j * CELL_H - 0.12, w, 0.42, 0.26, light);
+    }
+    // Aires acondicionados bajo algunas ventanas y un caño de bajada.
+    let units = 0;
+    for (let j = lo; j < hi && units < 5; j++) for (let i = 0; i < cols && units < 5; i++) {
+      if (fr() > 0.16 || style === 0 || style === 1) continue;
+      const h0 = y + j * CELL_H + 0.05;
+      if (!clear(h0, h0 + 0.9)) continue;
+      units++;
+      put(u0(i) + 0.5, h0, 1.05, 0.55, 0.72, METAL);
+    }
+    if (fr() < 0.6) put(-w / 2 + CELL_W * (1 + Math.floor(fr() * Math.max(1, cols - 1))) - 0.35, y, 0.18, 0.2, top - y - 0.8, METAL);
+    // Toldos en la planta baja.
+    if (lo === 1 && reach > 1.1) for (let i = 0; i < cols; i++) if (fr() < 0.45) {
+      put(u0(i), y + 2.75, 2.5, 1.15, 0.14, accent);
+      out.add({ x: b.x + u0(i) * c + (d / 2 + 1.08) * s, z: b.z - u0(i) * s + (d / 2 + 1.08) * c, yaw, w: 2.5, d: 0.07 }, y + 2.42, 0.36, accent);
+    }
+  };
+
   // ---- edificios ----
   const WALLS = [0x4b4270, 0x2f4a72, 0x6b3f6c, 0x3f3a68, 0x5e4c74, 0x2c5266, 0x7a4558].map(col);
   const ROOF = col(0x3a3458);
@@ -813,6 +936,25 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
       }
     }
     roofs.push({ b, y: top, look });
+    // La cara que da a la calle: el frente, o en el relleno la más cercana.
+    let q = 0;
+    if (!front) {
+      let best = Infinity;
+      for (let k = 0; k < 4; k++) {
+        const f = b.yaw + (k * Math.PI) / 2;
+        const h = (k % 2 ? b.w : b.d) / 2 + 2;
+        const at4 = space.road(b.x + Math.sin(f) * h, b.z + Math.cos(f) * h, 60).d;
+        if (at4 < best) [best, q] = [at4, k];
+      }
+    }
+    const rd = space.road(b.x, b.z, 55);
+    if (rd.d < 42 && top > rd.y + 1) {
+      const f = b.yaw + (q * Math.PI) / 2;
+      const [fw, fd] = q % 2 ? [b.d, b.w] : [b.w, b.d];
+      const ahead: Box = { x: b.x + Math.sin(f) * (fd / 2 + 0.7), z: b.z + Math.cos(f) * (fd / 2 + 0.7), yaw: f, w: fw, d: 1.2 };
+      const room = !taken.some((o) => o !== b && boxesTouch(o, ahead)) && space.free(ahead, y, top, 0.2);
+      relief(b, q, y, top, wall, room ? 1.3 : 0.5, rd.y, front || rd.d < 30);
+    }
     // Carteles en el frente.
     if (!front) return true;
     const [fx, fz] = [s, c];
@@ -827,7 +969,7 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
       signs.add(x, yy, z, b.yaw + Math.PI / 2, w, h, 0.4, uvV(k), true);
       signs.glow(x, yy, z, b.yaw + Math.PI / 2, w * 3.4, h * 1.5, SIGN_COLORS[k % 4]);
     }
-    if (r() < 0.6) {
+    if (r() < 0.6 && !posters.near(b.x, b.z, 9)) {
       const k = freshSign('h', H_SIGNS, b.x, b.z);
       const w = Math.min(b.w * 0.75, 5 + r() * 4);
       const yy = cy(w / 2, 3.8);
@@ -995,12 +1137,12 @@ export async function createKuroScenery(track: Track, rig: SceneryRig, onPiece?:
   }
   const chunks: Chunk[] = [];
   for (const l of [...Object.values(layers), ...houses, ...food]) if (l.count) l.build(chunks, group);
-  {
+  for (const [set, map, name] of [[signs, atlas, 'signs'], [posters, posterAtlas(), 'posters']] as const) {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(signs.pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(signs.uv, 2));
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: atlas }));
-    m.name = 'signs';
+    g.setAttribute('position', new THREE.Float32BufferAttribute(set.pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(set.uv, 2));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map }));
+    m.name = name;
     g.computeVertexNormals();
     group.add(m);
   }

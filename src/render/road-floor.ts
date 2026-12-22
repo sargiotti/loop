@@ -111,7 +111,10 @@ export function createFloorCoords(ctx: RoadIndex): (bi: number, i: number, p: V3
     const n = br.samples.length;
     const q = project(br.samples[i], br.samples[(i + 1) % n], step(br), p[0], p[2]);
     const map = own[bi];
-    const edge = (2 * q.lat) / br.samples[i].w;
+    // Ancho en el punto, no el del tramo: si no, la línea del borde sale en escalones donde la calzada se ensancha.
+    const w0 = br.samples[i].w;
+    const w1 = (br.samples[i + 1] ?? br.samples[br.closed ? 0 : i]).w;
+    const edge = (2 * q.lat) / (w0 + (w1 - w0) * THREE.MathUtils.clamp(q.t, 0, 1));
     if (!map) return { s: q.s, lat: q.lat, edge, zone: zoneWeights(track, ((q.s % br.length) + br.length) % br.length) };
     const m = onMain(p);
     const k = m ? m.k : 1;

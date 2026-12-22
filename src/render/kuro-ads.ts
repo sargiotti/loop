@@ -142,6 +142,127 @@ export function adsTexture(r: () => number): THREE.CanvasTexture {
   return t;
 }
 
+// Publicidades de marcas inventadas (2048 x 1024): 8 apaisadas de 512 x 256 arriba y 7 verticales de 256 x 512 abajo; el
+// último hueco queda liso, para cantos y dorsos.
+export const WIDE_ADS = 8;
+export const TALL_ADS = 7;
+export function posterAtlas(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 2048;
+  c.height = 1024;
+  const g = c.getContext('2d') as G;
+  g.lineJoin = g.lineCap = 'round';
+  g.fillStyle = '#241a3a';
+  g.fillRect(0, 0, 2048, 1024);
+  const ADS: [string, string, string, Icon | 'tire' | 'mochi' | 'nut', string, string, string, string][] = [
+    // marca (dos renglones), lema, dibujo, fondo, rayos, tinta, dibujo
+    ['KURO', 'COLA', 'COLD SINCE NEVER', 'can', '#b3123f', '#d11a4c', '#fff6ea', '#ffe23a'],
+    ['RAMEN', 'NUEVE', 'OPEN 25 HOURS', 'bowl', '#e8a514', '#f5bb2a', '#4a0f3a', '#c2126b'],
+    ['VOLT', 'UP!', 'SLEEP IS OPTIONAL', 'bolt', '#10204e', '#18306e', '#ffe23a', '#1fe0ee'],
+    ['PEZ', 'LOCO', 'SUSHI TO GO FASTER', 'fish', '#0a7f96', '#0c95ae', '#fff6ea', '#ff5a3c'],
+    ['GATO', 'AIR', '9 LIVES, 1 TICKET', 'cat', '#4b1c8f', '#5d28ab', '#fff6ea', '#ffe23a'],
+    ['LOOP', 'TIRES', 'ROUND. AGAIN.', 'tire', '#e2502a', '#f26a3c', '#1a1024', '#1a1024'],
+    ['MEGA', 'MOCHI', 'SOFT LIKE YOUR BRAKES', 'mochi', '#e56aa8', '#f283ba', '#4a0f3a', '#fff6ea'],
+    ['DR.', 'TUERCA', 'MECHANIC & DENTIST', 'nut', '#1c8f5e', '#24a870', '#fff6ea', '#ffe23a'],
+  ];
+  const picture = (kind: (typeof ADS)[number][3], x: number, y: number, s: number, ink: string, dark: string): void => {
+    g.fillStyle = g.strokeStyle = ink;
+    const disc = (r: number, color: string): void => {
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(x, y, r * s, 0, Math.PI * 2);
+      g.fill();
+    };
+    if (kind === 'tire') {
+      disc(0.5, ink);
+      disc(0.27, '#f3ecdf');
+      disc(0.1, ink);
+    } else if (kind === 'mochi') {
+      for (const [dx, dy, col] of [[-0.24, 0.18, '#9be0b4'], [0.24, 0.18, '#ffd98a'], [0, -0.16, ink]] as const) {
+        g.fillStyle = col;
+        g.beginPath();
+        g.ellipse(x + dx * s, y + dy * s, 0.27 * s, 0.21 * s, 0, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.fillStyle = dark;
+      for (const k of [-1, 1]) g.fillRect(x + k * 0.09 * s - 3, y - 0.2 * s, 7, 14);
+    } else if (kind === 'nut') {
+      g.beginPath();
+      for (let k = 0; k < 6; k++) g.lineTo(x + 0.5 * s * Math.cos((k * Math.PI) / 3), y + 0.5 * s * Math.sin((k * Math.PI) / 3));
+      g.closePath();
+      g.fill();
+      disc(0.22, dark);
+    } else if (kind === 'can' || kind === 'cat') {
+      // Estos dibujos recortan el fondo: van en un lienzo aparte.
+      const t = document.createElement('canvas');
+      t.width = t.height = Math.ceil(s * 1.2);
+      const q = t.getContext('2d') as G;
+      q.lineJoin = q.lineCap = 'round';
+      q.fillStyle = q.strokeStyle = ink;
+      icon(q, kind, s * 0.6, s * 0.6, s);
+      g.drawImage(t, x - s * 0.6, y - s * 0.6);
+    } else icon(g, kind, x, y, s);
+  };
+  const card = (k: number, x: number, y: number, w: number, h: number, px: number, py: number): void => {
+    const [, , , , a, b] = ADS[k];
+    g.save();
+    g.beginPath();
+    g.rect(x + 6, y + 6, w - 12, h - 12);
+    g.clip();
+    g.fillStyle = a;
+    g.fillRect(x, y, w, h);
+    g.fillStyle = b;
+    for (let i = 0; i < 12; i++) {
+      const t = (i * Math.PI) / 6 + k;
+      g.beginPath();
+      g.moveTo(px, py);
+      g.arc(px, py, w + h, t, t + Math.PI / 12);
+      g.fill();
+    }
+    g.restore();
+  };
+  const text = (s: string, x: number, y: number, size: number, max: number, color: string, shadow: string): void => {
+    g.font = `900 italic ${size}px "Arial Black", Impact, Arial, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = shadow;
+    g.fillText(s, x + size * 0.06, y + size * 0.06, max);
+    g.fillStyle = color;
+    g.fillText(s, x, y, max);
+  };
+  const strip = (s: string, x: number, y: number, w: number, h: number, bg: string, color: string): void => {
+    g.fillStyle = bg;
+    g.fillRect(x, y, w, h);
+    g.font = `900 ${Math.round(h * 0.62)}px Arial, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = color;
+    g.fillText(s, x + w / 2, y + h / 2 + 2, w - 20);
+  };
+  const dark = '#1a1024';
+  ADS.forEach(([one, two, motto, pic, , , ink, art], k) => {
+    const sh = ink === '#fff6ea' || ink === '#ffe23a' ? dark : '#fff6ea55';
+    const x = (k % 4) * 512;
+    const y = Math.floor(k / 4) * 256;
+    card(k, x, y, 512, 256, x + 116, y + 108);
+    picture(pic, x + 116, y + 108, 168, art, dark);
+    text(one, x + 350, y + 62, 88, 286, ink, sh);
+    text(two, x + 350, y + 148, 88, 286, ink, sh);
+    strip(motto, x + 6, y + 204, 500, 46, dark, '#fff6ea');
+    if (k >= TALL_ADS) return;
+    const vx = k * 256;
+    card(k, vx, 512, 256, 512, vx + 128, 672);
+    picture(pic, vx + 128, 664, 200, art, dark);
+    text(one, vx + 128, 826, 78, 226, ink, sh);
+    text(two, vx + 128, 906, 78, 226, ink, sh);
+    strip(motto, vx + 6, 968, 244, 40, dark, '#fff6ea');
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
 // Pantalla: cambia de anuncio cada 3 s con un barrido en bloques. Atributos: uv 0..1 del panel y `slot` (0/1 vertical, 2 apaisado).
 export function screenMaterial(map: THREE.Texture): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
