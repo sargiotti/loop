@@ -1,6 +1,7 @@
 // Ajustes (U-01): sonido, idioma, calidad y aceleración automática. Se abre desde el menú y desde la pausa.
 import { detectQuality, getQualityChoice, quality, qualityForced, setQualityChoice } from '../render/quality';
 import type { QualityChoice } from '../render/quality';
+import { getSpeedLines, setSpeedLines } from '../render/rush';
 import { getAutoAccel, setAutoAccel, touchEnabled } from '../input/touch';
 import type { GameAudio } from '../audio';
 import { getLang, LANGS, onLangChange, setLang, t } from './strings';
@@ -87,6 +88,7 @@ export function createSettings(root: HTMLElement, audio: GameAudio): Settings {
       row(t('music'), h('div', 'set-sound', music)),
       row(t('language'), segmented(t('language'), LANGS, getLang(), setLang)),
       row(t('quality'), segmented(t('quality'), levels, getQualityChoice(), pickQuality), note),
+      row(t('speedLines'), segmented(t('speedLines'), [['on', t('on')], ['off', t('off')]], getSpeedLines() ? 'on' : 'off', (v: string) => setSpeedLines(v === 'on'))),
     );
     if (touchEnabled()) {
       const pick = (v: string): void => setAutoAccel(v === 'on');

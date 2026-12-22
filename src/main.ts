@@ -9,6 +9,7 @@ import type { RaceMode, Tournament } from './sim/tournament';
 import type { TournamentView } from './net/protocol';
 import { computePositions } from './sim/race';
 import { createScene } from './render/scene';
+import { createRush } from './render/rush';
 import type { KartFrame } from './render/scene';
 import { createInput } from './input';
 import { touchEnabled } from './input/touch';
@@ -83,6 +84,7 @@ let engine: ReturnType<typeof createEngine> | null = null;
 function createEngine(firstTrack: string) {
   let sceneTrack = firstTrack;
   const scene = createScene(document.body, firstTrack, getTrack(firstTrack));
+  const rush = createRush();
   const input = createInput(document.body);
   // Panel de manejo: en DEV (cerrado) o con `?tune`; en celular no se monta.
   if (!touchEnabled() && (import.meta.env.DEV || params.has('tune'))) {
@@ -168,6 +170,7 @@ function createEngine(firstTrack: string) {
       if (lastPhase === 'finished') pause.close();
       const boxes = source.boxes();
       const objects = source.objects();
+      if (fr[focus]) fr[focus].rush = rush.update(fr[focus], dt / 1000);
       scene.render(fr, focus, dt / 1000, boxes, objects);
       drawn = true;
       const ping = view.pingMs == null ? '' : ` · ${view.pingMs} ${t('ping')}`;

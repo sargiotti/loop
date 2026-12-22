@@ -135,7 +135,9 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
   const jetNode = gain(ownBus);
   const jetBand = biquad(jetNode, 'bandpass', 900, 0.7);
   const roarNode = gain(ownBus);
-  loop('noise', 0, roadLow, jetBand, biquad(roarNode, 'lowpass', 190, 0.9));
+  const windNode = gain(ownBus);
+  const windBand = biquad(windNode, 'bandpass', 620, 0.8);
+  loop('noise', 0, roadLow, jetBand, windBand, biquad(roarNode, 'lowpass', 190, 0.9));
   const gravelNode = gain(ownBus);
   const gravelSrc = loop('gravel', 0, gravelNode);
   const squealNode = gain(ownBus);
@@ -158,6 +160,8 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
     jet: new Knob(jetNode.gain, 0.08),
     jetBand: new Knob(jetBand.frequency, 0.12, 900),
     roar: new Knob(roarNode.gain, 0.1),
+    wind: new Knob(windNode.gain, 0.12),
+    windBand: new Knob(windBand.frequency, 0.15, 620),
     squeal: new Knob(squealNode.gain, 0.04),
     squealRate: new Knob(squealSrc.playbackRate, 0.05, 1),
     scrape: new Knob(scrapeNode.gain, 0.03),
@@ -319,6 +323,9 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
     k.jet.to(!f.boosting ? 0 : f.nitro ? c.nitro * 0.55 : c.turbo * 0.3, t);
     k.jetBand.to(f.nitro ? 1500 : 1000, t);
     k.roar.to(f.boosting && f.nitro ? c.nitro * 0.55 : 0, t);
+    const rush = f.rush;
+    k.wind.to(rush ? c.wind * (0.35 * rush.level + 0.65 * rush.gust) : 0, t);
+    k.windBand.to(560 + (rush ? 240 * rush.level + 620 * rush.gust : 0), t);
     // Roce sostenido.
     k.scrape.to(c.scrape * 0.8 * tr.contact * Math.min(1, v / 15), t);
     k.scrapeRate.to(0.75 + 0.35 * vn, t);

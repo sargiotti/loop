@@ -18,6 +18,8 @@ export const cameraConfig = {
   fovBoost: 6, // ° extra durante el Mini-turbo
   fovBoostIn: 14, // 1/s: golpe al empezar el turbo
   fovBoostOut: 2.5, // 1/s: vuelta lenta al terminar
+  fovRush: 1.2, // ° extra a tope en una recta larga (ver rush)
+  fovGust: 2.4, // ° extra en cada ráfaga
   pullBack: 0.35, // m que se atrasa la cámara al acelerar a fondo (y que se acerca al frenar)
   pullRate: 4, // 1/s, suavizado del tirón
   camRoll: 2, // ° de roll de cámara hacia la curva
@@ -47,6 +49,7 @@ export interface ChaseInput {
   yawRate: number; // rad/s (+ = izquierda)
   impact: number; // m/s
   offTrack: boolean;
+  rush?: { level: number; gust: number }; // velocidad a tope sostenida (ver rush)
   y?: number; // altura del kart (Pistas 3D)
 }
 
@@ -129,7 +132,7 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera, floor?: (x: n
       boostBlend += ((f.boosting ? 1 : 0) - boostBlend) * (1 - Math.exp(-(f.boosting ? c.fovBoostIn : c.fovBoostOut) * dt));
       const open = Math.min(1, Math.max(0, f.speedRatio) / c.fovCruise) ** c.fovCurve;
       speedBlend += (open - speedBlend) * (1 - Math.exp(-c.fovRate * dt));
-      const fov = c.fovMin + (c.fovMax - c.fovMin) * speedBlend + c.fovBoost * boostBlend;
+      const fov = c.fovMin + (c.fovMax - c.fovMin) * speedBlend + c.fovBoost * boostBlend + (f.rush ? c.fovRush * f.rush.level + c.fovGust * f.rush.gust : 0);
       if (Math.abs(camera.fov - fov) > 0.01) {
         camera.fov = fov;
         camera.updateProjectionMatrix();

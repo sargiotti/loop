@@ -11,6 +11,8 @@ import { createFlame } from './drift-fx';
 import { createWheelFx, createWheelTrail } from './wheel-fx';
 import type { WheelTrail } from './wheel-fx';
 import { createKartMotion } from './kart-motion';
+import { createWindLines } from './rush';
+import type { Rush } from './rush';
 import { createInkPass } from './ink-pass';
 import { createItemsRender } from './items';
 import { createKuroScenery } from './kuro-scenery';
@@ -53,6 +55,7 @@ export interface KartFrame {
   branch: number; // rama de la Pista (para la cámara)
   hint: number;
   respawning: boolean; // en la penalización de reaparición: parpadea
+  rush?: Rush; // solo el kart que sigue la cámara: velocidad a tope sostenida
 }
 
 export interface RenderScene {
@@ -128,6 +131,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   scene.add(sun);
 
   const itemsFx = createItemsRender(scene, track);
+  const wind = createWindLines(scene, camera);
   const wheelFx = createWheelFx(scene);
   let trackMesh: THREE.Group | null = null;
   let trackToken = 0;
@@ -386,6 +390,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       const fo = frames[focus];
       focusFrame = fo ?? null;
       if (fo) chase.update(fo, dtSeconds, land);
+      wind.update(fo?.rush, fo?.vx ?? 0, fo?.vy ?? 0, fo?.vz ?? 0, dtSeconds);
       if (topView > 0 && fo) {
         camera.position.set(fo.x, fo.y + topView, fo.z + 0.01);
         camera.lookAt(fo.x, fo.y, fo.z);

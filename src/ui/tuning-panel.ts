@@ -27,6 +27,8 @@ const CAMERA_RANGES: Record<keyof typeof cameraConfig, [number, number, number]>
   fovBoost: [0, 20, 0.5],
   fovBoostIn: [1, 30, 0.5],
   fovBoostOut: [0.5, 20, 0.5],
+  fovRush: [0, 6, 0.1],
+  fovGust: [0, 8, 0.1],
   pullBack: [0, 2, 0.05],
   pullRate: [0.5, 20, 0.5],
   camRoll: [0, 8, 0.1],
@@ -73,6 +75,7 @@ const FX_RANGES: Record<keyof typeof fxConfig, [number, number, number]> = {
 const AUDIO_RANGES: Record<keyof typeof audioConfig, [number, number, number]> = {
   engine: [0, 1, 0.01],
   road: [0, 1, 0.01],
+  wind: [0, 1, 0.01],
   gravel: [0, 1, 0.01],
   squeal: [0, 1, 0.01],
   chime: [0, 1, 0.01],

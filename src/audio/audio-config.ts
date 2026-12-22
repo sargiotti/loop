@@ -3,6 +3,7 @@ export const audioConfig = {
   // Volumen de cada capa.
   engine: 0.21,
   road: 0.2,
+  wind: 0.2, // a tope en una recta larga: sube de a poco y sopla en cada ráfaga
   gravel: 0.24, // fuera de la Pista
   squeal: 0.16, // chirrido del Derrape
   chime: 0.26, // aviso de nivel del Derrape
