@@ -23,7 +23,8 @@ export const TRUCK = {
 };
 const KART_R = 0.8; // m
 const KART_TALL = 1.3; // m
-const PUSH_RATE = 15; // m/s: lo más rápido que un Peligro saca a un kart de adentro
+const PUSH_RATE = 15; // m/s: lo más rápido que un Peligro saca a un kart de adentro (sumado a lo que el kart empuja)
+const HIT_KEEP = 0.8; // velocidad que queda tras el golpe: el resto lo cobra el Trompo, como con una Tuerca
 const KNOCK = 0.35; // fracción de la velocidad del Peligro que se lleva el kart
 
 export interface HazardPose {
@@ -99,18 +100,17 @@ export function stepHazards(karts: KartState[], track: Track, t: number, dt: num
       }
       if (depth <= 0) continue;
       const fresh = applySpin(k);
-      const push = Math.min(depth, PUSH_RATE * dt);
       const nx = h.tx * na + h.tz * nl;
       const nz = h.tz * na - h.tx * nl;
+      const vn = k.vx * nx + k.vz * nz;
+      const push = Math.min(depth, (PUSH_RATE + Math.max(0, -vn)) * dt);
       k.x += nx * push;
       k.z += nz * push;
-      const vn = k.vx * nx + k.vz * nz;
-      if (vn < 0) {
-        k.vx -= nx * vn;
-        k.vz -= nz * vn;
-        k.impact = Math.max(k.impact, -vn);
-      }
+      // El Peligro lo ataja (no lo atraviesa) pero no le roba la velocidad: cuando deja paso, sale andando.
       if (fresh) {
+        k.impact = Math.max(k.impact, -vn);
+        k.vx *= HIT_KEEP;
+        k.vz *= HIT_KEEP;
         k.vx += h.tz * pose.vLat * KNOCK;
         k.vz -= h.tx * pose.vLat * KNOCK;
       }

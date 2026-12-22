@@ -56,6 +56,7 @@ const RAMP_DECIDE = 75; // m antes de una rampa en que el Bot elige subirla o es
 const RAMP_WEIGHT = 0.9; // probabilidad de subirla cuando el Peligro vecino lo deja
 const RAMP_REACH = 5.5; // m que se corre como mucho entre un Peligro y una rampa
 const HAZARD_LOOK = 60; // m antes de un Peligro en que lo empieza a esquivar
+const HAZARD_BRAKE = 24; // m antes de un Peligro en que levanta el pie si igual lo va a tocar
 const DODGE_RATE = 7; // m/s de desplazamiento lateral para una rampa o un Peligro
 const FORK_FORGET = 20; // m después de la bifurcación en que olvida la elección
 
@@ -153,18 +154,21 @@ function lipSpeed(track: Track, branch: number, s0: number, speed: number, boost
 }
 
 const hz = createHazardPose();
-// Carril para pasar lejos de un Peligro que está `d` m adelante. NaN: cuando llegue no va a estorbar.
-function dodgeLane(state: SimState, h: Hazard, d: number, speed: number, half: number): number {
+// Carril para pasar lejos de un Peligro que está `d` m adelante, viniendo por el lateral `lat`: si por ahí pasa, sigue
+// derecho; si no, el lado libre más cercano (sin zigzaguear). NaN: cuando llegue no va a estorbar a nadie.
+function dodgeLane(state: SimState, h: Hazard, d: number, speed: number, half: number, lat: number): number {
   hazardAt(h, state.raceTime + d / Math.max(8, speed), hz);
-  // El camión se pasa por detrás; la campana, por el lado contrario.
   const room = h.kind === 'bell' ? BELL.radius + 2.6 : TRUCK.half + 2.6;
   if (!hz.out || Math.abs(hz.lat) > half + room) return NaN;
-  const side = h.kind === 'truck' ? -hz.dir : hz.lat >= 0 ? -1 : 1;
-  const to = hz.lat + side * room;
-  return clamp(Math.abs(to) <= half - 1.5 ? to : hz.lat - side * room, 1.5 - half, half - 1.5);
+  const max = half - 1.5;
+  if (Math.abs(hz.lat - lat) >= room) return clamp(lat, -max, max);
+  const [a, b] = [hz.lat + room, hz.lat - room];
+  if (Math.abs(a) > max) return clamp(b, -max, max);
+  if (Math.abs(b) > max) return a;
+  return Math.abs(a - lat) < Math.abs(b - lat) ? a : b;
 }
 // Carril para lo que viene en la recta: subir o esquivar una rampa, o pasar lejos de un Peligro. NaN: nada cerca.
-function stuntLane(state: SimState, bot: BotState, s: number, speed: number, half: number, skill: number): number {
+function stuntLane(state: SimState, bot: BotState, s: number, speed: number, half: number, skill: number, lat: number): number {
   const { track } = state;
   const gap = (at: number): number => (((at - s) % track.length) + track.length) % track.length;
   let lane = NaN;
@@ -182,7 +186,7 @@ function stuntLane(state: SimState, bot: BotState, s: number, speed: number, hal
       bot.trick = nextRandom(state.rng) < skill;
       // No la sube si el Peligro de antes o de después lo obliga a cruzarse de lado a lado.
       for (const h of track.hazards) {
-        const to = dodgeLane(state, h, gap(h.s), speed, half);
+        const to = dodgeLane(state, h, gap(h.s), speed, half, r.lateral);
         if (gap(h.s) < toEnd + HAZARD_LOOK && Math.abs(to - r.lateral) > RAMP_REACH) bot.rampTake = false;
       }
     }
@@ -193,10 +197,22 @@ function stuntLane(state: SimState, bot: BotState, s: number, speed: number, hal
     const d = gap(h.s);
     if (d > HAZARD_LOOK || d > near) continue;
     near = d;
-    const to = dodgeLane(state, h, d, speed, half);
+    const to = dodgeLane(state, h, d, speed, half, lat);
     if (!Number.isNaN(to)) lane = to;
   }
   return lane;
+}
+
+// ¿Va a tocar un Peligro que tiene cerca, siguiendo por el lateral `lat`?
+function hazardAhead(state: SimState, s: number, lat: number, speed: number): boolean {
+  const { track, raceTime } = state;
+  for (const h of track.hazards) {
+    const d = (((h.s - s) % track.length) + track.length) % track.length;
+    if (d > HAZARD_BRAKE || d < 2) continue;
+    hazardAt(h, raceTime + d / Math.max(8, speed), hz);
+    if (hz.out && hz.y < 1.3 && Math.abs(hz.lat - lat) < (h.kind === 'bell' ? BELL.radius : TRUCK.half) + 1) return true;
+  }
+  return false;
 }
 
 export function botInput(state: SimState, index: number, cfg: BotConfig): KartInput {
@@ -245,7 +261,8 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
   }
   const ahead = (d: number) => sampleAhead(track, kart.branch, kart.trackHint, d, bot.take, bot.abort);
 
-  const stunt = kart.branch === 0 && bot.take === 0 ? stuntLane(state, bot, here.s, speed, here.w / 2, dp.trickSkill) : NaN;
+  const lateral = (kart.x - here.x) * here.tz - (kart.z - here.z) * here.tx;
+  const stunt = kart.branch === 0 && bot.take === 0 ? stuntLane(state, bot, here.s, speed, here.w / 2, dp.trickSkill, lateral) : NaN;
   // En el aire no hay control: espera aterrizar derecho.
   if (kart.airborne) return { throttle: 1, brake: 0, steer: 0, drift: false, item: false };
 
@@ -322,6 +339,12 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
     throttle = 0;
     brake = 1;
   } else if (speed > allowed) throttle = 0;
+  if (racing && kart.branch === 0 && speed > 9) {
+    if (hazardAhead(state, here.s, lateral, speed)) {
+      throttle = 0;
+      brake = 1;
+    }
+  }
 
   // Derrape: entra en curvas largas que no se toman sin derrapar; suelta al nivel de la dificultad.
   let drift = false;

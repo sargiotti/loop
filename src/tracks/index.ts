@@ -13,8 +13,8 @@ export const trackRegistry: Record<string, TrackData> = {
 export const trackIds = Object.keys(trackRegistry);
 export const DEFAULT_TRACK = 'test-loop';
 
-// Pistas del Torneo, en orden, hasta que haya más Pistas.
-export const tournamentTrackIds: string[] = ['test-loop', 'nave-quemada', 'test-loop', 'nave-quemada'];
+// Pistas del Torneo, en orden: las dos temáticas, ida y vuelta, hasta que haya más.
+export const tournamentTrackIds: string[] = ['nave-quemada', 'kuro-city', 'nave-quemada', 'kuro-city'];
 
 export const isTrackId = (id: unknown): id is string => typeof id === 'string' && Object.hasOwn(trackRegistry, id);
 

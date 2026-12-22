@@ -49,15 +49,15 @@ describe('Pista 3D en red', () => {
     const slots = [{ id: 'host', name: 'H' }, { id: 'guest', name: 'G' }];
     const host = createHostSession(ht, { track: getTrack(tournamentTrackIds[0]), slots, localInput: () => NO_INPUT, mode: 'tournament' });
     const guest = createClientSession(gt, { hostId: 'host', slots, start: { slots, seed: 1, mode: 'tournament', race: 1, total: 4, points: [0, 0], track: host.trackId } });
-    expect(host.trackId).toBe('test-loop');
-    expect(guest.trackId).toBe('test-loop');
+    expect(host.trackId).toBe(tournamentTrackIds[0]);
+    expect(guest.trackId).toBe(tournamentTrackIds[0]);
     host.tournament!.gained = [0, 0];
     host.sim.race.phase = 'finished';
     host.restart();
     await tick();
-    expect(host.trackId).toBe('nave-quemada');
-    expect(host.sim.track).toBe(nave);
-    expect(guest.trackId).toBe('nave-quemada');
+    expect(host.trackId).toBe('kuro-city');
+    expect(host.sim.track).toBe(getTrack('kuro-city'));
+    expect(guest.trackId).toBe('kuro-city');
   });
 
   it('el Anfitrión de Carrera única arranca en la Pista elegida', () => {

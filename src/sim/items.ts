@@ -132,9 +132,9 @@ export function drawItem(rng: { s: number }, position: number, count: number): I
   return 'nitro';
 }
 
-// Trompo: false si el kart ya está girando o es inmune.
+// Trompo: false si el kart ya está girando, es inmune o está reapareciendo.
 export function applySpin(kart: KartState): boolean {
-  if (kart.spinTime > 0 || kart.spinImmune > 0) return false;
+  if (kart.spinTime > 0 || kart.spinImmune > 0 || kart.respawnTime > 0) return false;
   kart.spinTime = itemConfig.spinTime;
   kart.spinImmune = 0;
   return true;
@@ -219,7 +219,7 @@ function stepObjects(karts: KartState[], objects: ItemObject[], track: Track, dt
         for (let i = 0; i < karts.length; i++) {
           const k = karts[i];
           if (i === o.owner && o.bounces === 0) continue;
-          if (k.spinTime > 0 || k.spinImmune > 0 || Math.abs(k.y - (o.y ?? 0)) > KART_LEVEL_GAP) continue;
+          if (k.spinTime > 0 || k.spinImmune > 0 || k.respawnTime > 0 || Math.abs(k.y - (o.y ?? 0)) > KART_LEVEL_GAP) continue;
           if (distToSegment(k.x, k.z, ox, oz, o.x, o.z) < NUT_HIT_RADIUS) {
             applySpin(k);
             gone = true;
@@ -266,7 +266,17 @@ export function stepItems(
     const pressing = free[i] && inputs[i].item && kart.spinTime <= 0; // en Trompo no hay control
     const pressed = pressing && !ki.held;
     ki.held = pressing;
-    if (pressed && ki.item !== null && ki.roll === 0) useItem(kart, ki, i, objects, ids);
+    if (pressed && ki.item !== null && ki.roll === 0) {
+      const oil = ki.item === 'oil';
+      useItem(kart, ki, i, objects, ids);
+      const o = objects[objects.length - 1];
+      if (oil && o) {
+        // La mancha cae al suelo, aunque se tire en un salto; sobre un foso se pierde.
+        const q = queryTrack(track, o.x, o.z, o.index, o.branch, o.y);
+        if (q.hole) objects.pop();
+        else Object.assign(o, { y: q.y, branch: q.branch, index: q.index });
+      }
+    }
     if (!free[i]) return;
     for (const b of boxes) {
       if (b.cooldown > 0 || Math.hypot(kart.x - b.x, kart.z - b.z) > BOX_RADIUS || Math.abs(kart.y - b.y) > BOX_LEVEL_TOL) continue;

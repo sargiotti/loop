@@ -1,6 +1,6 @@
 // Manejo arcade del kart. Puro: sin three ni DOM, determinista, solo dt.
 import type { Track, TrackQuery, TrackSample } from './track';
-import { kartWallMargin, onOtherRoad, queryTrack, KART_HALF_W, START_INDEX } from './track';
+import { kartWallMargin, nearestWall, onOtherRoad, queryTrack, KART_HALF_W, START_INDEX } from './track';
 import type { KartConfig } from './kartConfig';
 import { itemConfig } from './items';
 
@@ -530,14 +530,12 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
   const limit = q.w / 2 + kartWallMargin(track);
   if (Math.abs(q.lateral) > limit && !onOtherRoad(track, q, k.x, k.z)) {
     pushed = true;
-    const sm = track.branches[q.branch].samples[q.index];
-    const nx = sm.tz; // normal izquierda
-    const nz = -sm.tx;
-    const sign = q.lateral > 0 ? 1 : -1;
-    const push = (Math.abs(q.lateral) - limit) * sign;
-    k.x -= nx * push;
-    k.z -= nz * push;
-    wallHit(k, cfg, nx * sign, nz * sign, sm, 0, input.drift, dt);
+    const { sm, side, depth } = nearestWall(track, q, k.x, k.z);
+    const nx = sm.tz * side; // hacia el muro
+    const nz = -sm.tx * side;
+    k.x -= nx * depth;
+    k.z -= nz * depth;
+    wallHit(k, cfg, nx, nz, sm, 0, input.drift, dt);
   }
   touchGores(k, track, 0, (ux, uz, depth, post) => {
     k.x += ux * depth;
@@ -561,9 +559,16 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
     const sm = track.samples[q.index];
     const side = off >= 0 ? 1 : -1;
     const depth = (reach - Math.abs(off)) * side;
+    pushed = true;
+    if (r.s1 - q.s < Math.abs(depth)) {
+      // Contra el frente a pique (en contramano): sale hacia adelante, por donde vino.
+      k.x += sm.tx * (r.s1 - q.s + 0.05);
+      k.z += sm.tz * (r.s1 - q.s + 0.05);
+      wallHit(k, cfg, -sm.tx, -sm.tz, sm, side, input.drift, dt);
+      continue;
+    }
     k.x += sm.tz * depth;
     k.z -= sm.tx * depth;
-    pushed = true;
     wallHit(k, cfg, -sm.tz * side, sm.tx * side, sm, 0, input.drift, dt);
   }
   if (pushed) {
@@ -571,11 +576,9 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
     q = queryTrack(track, k.x, k.z, q.index, q.branch, k.y);
     const lim2 = q.w / 2 + kartWallMargin(track);
     if (Math.abs(q.lateral) > lim2 && !onOtherRoad(track, q, k.x, k.z)) {
-      const sm2 = track.branches[q.branch].samples[q.index];
-      const sg = q.lateral > 0 ? 1 : -1;
-      const pu = (Math.abs(q.lateral) - lim2) * sg;
-      k.x -= sm2.tz * pu;
-      k.z += sm2.tx * pu;
+      const w = nearestWall(track, q, k.x, k.z);
+      k.x -= w.sm.tz * w.side * w.depth;
+      k.z += w.sm.tx * w.side * w.depth;
       q = queryTrack(track, k.x, k.z, q.index, q.branch, k.y);
     }
   } // el suelo bajo la posición ya corregida
@@ -584,7 +587,8 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
   const g = cfg.gravity;
   if (!k.airborne) {
     const yb = k.y + k.vy * dt - 0.5 * g * dt * dt; // trayectoria balística desde la velocidad vertical del suelo
-    if (q.hole || (q.y < yb - TAKEOFF_EPS && q.branch === q0.branch && !pushed)) {
+    // Contra el muro el suelo se corrige a mano: ahí solo cuenta un escalón de verdad.
+    if (q.hole || (q.y < yb - (pushed ? MAX_GROUND_STEP : TAKEOFF_EPS) && q.branch === q0.branch)) {
       k.airborne = true;
       k.airTime = 0;
       k.rampJump = q0.ramp >= 0 && q.ramp < 0 && q.s > track.ramps[q0.ramp].s1; // por el borde, no por el costado
@@ -597,10 +601,10 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
         k.driftLocked = input.drift;
       }
     } else {
-      // Velocidad vertical del suelo bajo el kart: por diferencia, salvo con un escalón (cambio de rama) o contra la
-      // pared (el suelo se corrige a mano), donde se estima con el gradiente.
+      // Velocidad vertical del suelo bajo el kart: por diferencia, salvo con un escalón (cambio de rama, costado de una
+      // rampa) o contra la pared (el suelo se corrige a mano), donde se estima con el gradiente.
       const dy = q.y - k.y;
-      k.vy = !pushed && q.branch === q0.branch && Math.abs(dy) <= MAX_GROUND_STEP ? dy / dt : q.gx * k.vx + q.gz * k.vz;
+      k.vy = !pushed && q.branch === q0.branch && q.ramp === q0.ramp && Math.abs(dy) <= MAX_GROUND_STEP ? dy / dt : q.gx * k.vx + q.gz * k.vz;
       k.y = q.y;
       k.groundY = q.y;
       if (!k.offTrack && track.branches[q.branch].samples[q.index].s <= track.branches[q.branch].safeUntil) {
@@ -622,7 +626,9 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
       if (k.rampJump || k.airTime >= cfg.landBoostMinAir) {
         const sm = track.branches[q.branch].samples[q.index];
         const along = Math.sin(k.heading) * sm.tx + Math.cos(k.heading) * sm.tz;
-        if (along >= MIN_CLEAN_COS) {
+        if (k.spinTime > 0) {
+          // En Trompo no hay premio ni castigo por caer.
+        } else if (along >= MIN_CLEAN_COS) {
           // De una rampa, el turbo hay que ganárselo con el truco.
           const level = k.rampJump ? (k.trickDone ? cfg.trickBoost : 0) : cfg.landBoost;
           if (level > 0) k.boostTimeLeft = Math.max(k.boostTimeLeft, cfg.boostTime[Math.min(2, level - 1)]);

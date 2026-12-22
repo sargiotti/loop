@@ -725,6 +725,29 @@ export function onOtherRoad(track: Track, q: TrackQuery, x: number, z: number): 
   return false;
 }
 
+// Muro más cercano para un punto que quedó fuera de la calzada de todas las ramas: el de su rama o, en un empalme, el de
+// la otra si se metió menos en ese (si no, al separarse las calzadas el kart saltaría de un muro al otro).
+// `side`: lado de esa rama (+ = izquierda); `depth`: m que hay que volver.
+export function nearestWall(track: Track, q: TrackQuery, x: number, z: number): { sm: TrackSample; side: 1 | -1; depth: number } {
+  const margin = kartWallMargin(track);
+  let sm = track.branches[q.branch].samples[q.index];
+  let side: 1 | -1 = q.lateral > 0 ? 1 : -1;
+  let depth = Math.abs(q.lateral) - q.w / 2 - margin;
+  for (let b = 0; b < track.branches.length; b++) {
+    const br = track.branches[b];
+    if (b === q.branch || (!br.closed && (q.s < br.from - FORK_REACH || q.s > br.to + FORK_REACH))) continue;
+    const at = br.closed ? q.s / br.length : (q.s - br.from) / (br.to - br.from);
+    const o = scan(br, x, z, Math.round(Math.max(0, Math.min(1, at)) * (br.samples.length - 1)), HINT_WINDOW);
+    const m = br.samples[o.i];
+    const d = Math.abs(o.lateral) - m.w / 2 - margin;
+    if (o.d2 === Infinity || d >= depth || Math.abs(m.y - o.lateral * Math.tan(m.bank) - q.y) >= 1.5) continue;
+    sm = m;
+    side = o.lateral > 0 ? 1 : -1;
+    depth = Math.max(0, d);
+  }
+  return { sm, side, depth };
+}
+
 // Muestra a `dist` m por delante de (rama, índice): sigue la rama y, al terminar una ruta B, la principal.
 // Con `take` (id de una ruta), desde la principal entra a esa ruta en su bifurcación.
 export function sampleAhead(track: Track, branch: number, index: number, dist: number, take?: number, leave = false): TrackSample {
