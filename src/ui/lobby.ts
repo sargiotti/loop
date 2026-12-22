@@ -36,9 +36,9 @@ import missturboImg from './img/char-miss-turbo.webp';
 import nonaImg from './img/char-nona.webp';
 import salarymanImg from './img/char-salaryman.webp';
 import cangrejoImg from './img/char-cangrejo.webp';
-import buitreImg from './img/char-buitre.webp';
-import frayImg from './img/char-fray.webp';
-import kitsuImg from './img/char-kitsu.webp';
+import therianImg from './img/char-therian.webp';
+import sergioImg from './img/char-sergio.webp';
+import dealerImg from './img/char-dealer.webp';
 
 const CONNECT_TIMEOUT_MS = 20000;
 const NAME_KEY = 'loop.name';
@@ -72,7 +72,7 @@ interface Setup {
 }
 
 const TRACK_IMG: Record<string, string> = { 'nave-quemada': naveImg, 'kuro-city': kuroImg, 'test-loop': testImg };
-const CHAR_IMG: Record<CharacterId, string> = { brian: brianImg, 'miss-turbo': missturboImg, nona: nonaImg, salaryman: salarymanImg, cangrejo: cangrejoImg, buitre: buitreImg, fray: frayImg, kitsu: kitsuImg };
+const CHAR_IMG: Record<CharacterId, string> = { brian: brianImg, 'miss-turbo': missturboImg, nona: nonaImg, salaryman: salarymanImg, cangrejo: cangrejoImg, therian: therianImg, sergio: sergioImg, dealer: dealerImg };
 const menuTracks = [...trackIds].sort((a, b) => Number(a === TEST_TRACK) - Number(b === TEST_TRACK));
 const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 6.5" fill="none" stroke="currentColor" stroke-width="4.5"/></svg>';
 

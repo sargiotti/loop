@@ -1,7 +1,7 @@
 import { readPref, writePref } from './prefs';
 
 // Elenco de Personajes, sin Three.js: lo usan los menús, la red y el render. El orden es el de la grilla.
-export const CHARACTERS = ['brian', 'miss-turbo', 'nona', 'salaryman', 'cangrejo', 'buitre', 'fray', 'kitsu'] as const;
+export const CHARACTERS = ['brian', 'miss-turbo', 'nona', 'salaryman', 'cangrejo', 'therian', 'sergio', 'dealer'] as const;
 export type CharacterId = (typeof CHARACTERS)[number];
 export const isCharacter = (v: unknown): v is CharacterId => CHARACTERS.includes(v as CharacterId);
 

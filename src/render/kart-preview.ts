@@ -10,7 +10,7 @@ export interface KartPreview {
 }
 
 const BACKDROP: Record<CharacterId, number> = {
-  brian: 0x2f6fd6, 'miss-turbo': 0xf7c9da, nona: 0xf0a23a, salaryman: 0x8fc7c4, cangrejo: 0x7a3fd0, buitre: 0xe8c9a0, fray: 0x7d2f35, kitsu: 0x16b8b4,
+  brian: 0x2f6fd6, 'miss-turbo': 0xf7c9da, nona: 0xf0a23a, salaryman: 0x8fc7c4, cangrejo: 0x7a3fd0, therian: 0x7fa6c9, sergio: 0xe0c24a, dealer: 0x7fcf8a,
 };
 const FRONT = THREE.MathUtils.degToRad(155); // ángulo de cámara del que se parte: de frente, un poco de costado
 const SPIN = 0.55; // rad/s

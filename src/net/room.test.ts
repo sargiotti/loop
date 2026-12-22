@@ -71,11 +71,11 @@ describe('Sala', () => {
     await tick();
     await tick();
     expect(host.state!.players.map((p) => p.character)).toEqual([undefined, 'nona', undefined]);
-    host.setCharacter('fray');
-    a.setCharacter('kitsu');
+    host.setCharacter('sergio');
+    a.setCharacter('dealer');
     await tick();
     await tick();
-    expect(a.state!.players.slice(0, 2).map((p) => p.character)).toEqual(['fray', 'kitsu']);
+    expect(a.state!.players.slice(0, 2).map((p) => p.character)).toEqual(['sergio', 'dealer']);
   });
 
   it('nombres y códigos', () => {
