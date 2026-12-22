@@ -226,19 +226,29 @@ function nutGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-// Charco: disco de borde irregular; el shader pinta un negro aceitoso con reflejos de arcoíris según el ángulo de vista.
+// Charco: mancha de borde quebrado con gotas salpicadas; el shader la pinta negra, con borde de tinta y un brillo sobrio.
 function puddleGeometry(): THREE.BufferGeometry {
-  const seg = 40;
-  const pos: number[] = [0, 0, 0];
-  const ring: number[] = [0];
-  for (let i = 0; i < seg; i++) {
-    const a = (i / seg) * Math.PI * 2;
-    const r = 1.0 + 0.16 * Math.sin(a * 3 + 0.7) + 0.1 * Math.sin(a * 5 + 2.1) + 0.06 * Math.sin(a * 9 + 4.0);
-    pos.push(Math.cos(a) * r, 0, Math.sin(a) * r);
-    ring.push(1);
-  }
+  const pos: number[] = [];
+  const ring: number[] = [];
   const idx: number[] = [];
-  for (let i = 0; i < seg; i++) idx.push(0, 1 + ((i + 1) % seg), 1 + i); // cara hacia +Y
+  // Abanico con centro (cx, cz): cara hacia +Y.
+  const blot = (cx: number, cz: number, seg: number, radius: (i: number, a: number) => number): void => {
+    const c = pos.length / 3;
+    pos.push(cx, 0, cz);
+    ring.push(0);
+    for (let i = 0; i < seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const r = radius(i, a);
+      pos.push(cx + Math.cos(a) * r, 0, cz + Math.sin(a) * r);
+      ring.push(1);
+      idx.push(c, c + 1 + ((i + 1) % seg), c + 1 + i);
+    }
+  };
+  const jag = (i: number): number => Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1); // quiebre fijo por vértice
+  blot(0, 0, 48, (i, a) => 0.86 + 0.19 * Math.sin(a * 3 + 0.7) + 0.13 * Math.sin(a * 5 + 2.1) + 0.14 * (jag(i) - 0.5) + (i % 16 === 5 ? 0.22 : 0));
+  for (const [a, d, r] of [[0.5, 1.28, 0.13], [1.9, 1.2, 0.09], [2.7, 1.36, 0.07], [3.9, 1.18, 0.15], [5.3, 1.3, 0.1]]) {
+    blot(Math.cos(a) * d, Math.sin(a) * d, 9, (i) => r * (0.75 + 0.5 * jag(i + a * 9)));
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('ring', new THREE.Float32BufferAttribute(ring, 1));
@@ -263,7 +273,7 @@ function puddleMaterial(): THREE.ShaderMaterial {
       void main() {
         vec3 p = position;
         float a = atan(p.z, p.x);
-        p.xz *= 1.0 + ring * 0.05 * sin(uTime * 1.6 + a * 3.0) + ring * 0.03 * sin(uTime * 2.7 + a * 7.0); // chorrea
+        p.xz *= 1.0 + ring * 0.04 * sin(uTime * 1.6 + a * 3.0) + ring * 0.02 * sin(uTime * 2.7 + a * 7.0); // chorrea
         vLocal = p.xz;
         vRing = ring;
         vec4 w = modelMatrix * vec4(p, 1.0);
@@ -278,16 +288,20 @@ function puddleMaterial(): THREE.ShaderMaterial {
       varying float vRing;
       void main() {
         vec3 v = normalize(cameraPosition - vWorld);
-        float fres = 1.0 - clamp(v.y, 0.0, 1.0);
-        float swirl = sin(vLocal.x * 3.0 + uTime * 0.8) * 0.5 + sin(vLocal.y * 4.0 - uTime * 0.6) * 0.5;
-        float t = fres * 1.6 + swirl * 0.25 + length(vLocal) * 0.35 + uTime * 0.05;
-        vec3 rainbow = 0.55 + 0.45 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));
-        vec3 base = vec3(0.05, 0.04, 0.08);
-        float sheen = 0.45 + 0.4 * fres;
-        float spec = pow(max(0.0, 1.0 - length(vLocal + vec2(0.25, -0.2)) * 1.3), 3.0);
-        vec3 col = mix(base, rainbow, sheen) + vec3(spec * 0.5);
-        float edge = 1.0 - smoothstep(0.82, 1.0, length(vLocal) * 0.92);
-        gl_FragColor = vec4(col, uFade * (0.8 + 0.2 * edge));
+        float graze = 1.0 - clamp(v.y, 0.0, 1.0);
+        float r = length(vLocal);
+        float wob = 0.06 * sin(vLocal.x * 5.0 + uTime * 0.9) + 0.05 * sin(vLocal.y * 7.0 - uTime * 0.7);
+        vec3 col = vec3(0.045, 0.03, 0.024);
+        // Reflejo del cielo, en un escalón, solo de costado.
+        col = mix(col, vec3(0.13, 0.085, 0.05), 0.6 * smoothstep(0.80, 0.82, graze + wob * 0.5));
+        // Dos brillos de cómic en media luna y un resto de tornasol, apenas.
+        float arc = smoothstep(0.035, 0.015, abs(length(vLocal - vec2(0.12, -0.1)) - 0.55 - wob)) * smoothstep(0.1, 0.5, dot(normalize(vLocal + 0.001), vec2(-0.7, 0.7)));
+        float dotGlint = smoothstep(0.1, 0.07, length((vLocal - vec2(0.3, -0.32)) * vec2(1.0, 1.7)));
+        vec3 tint = 0.5 + 0.5 * cos(6.28318 * (r * 1.3 + wob * 2.0 + graze + vec3(0.0, 0.33, 0.67)));
+        col += tint * 0.07 * smoothstep(0.25, 0.45, r) * smoothstep(0.85, 0.6, r);
+        col = mix(col, vec3(0.62, 0.5, 0.36), max(arc, dotGlint));
+        col = mix(col, vec3(0.008, 0.005, 0.004), smoothstep(0.86, 0.9, vRing)); // tinta en el borde
+        gl_FragColor = vec4(col, uFade * 0.94);
       }`,
   });
 }

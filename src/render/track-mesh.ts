@@ -74,6 +74,12 @@ class Mesher {
     this.tri(a, b, c, color);
     this.tri(a, c, d, color);
   }
+  // Pared vertical con su dibujo de ladrillo (ver road-floor). `uv` de cada punta: m a lo largo y m bajo el borde.
+  wallFace(a: V3, b: V3, c: V3, d: V3, color: THREE.Color, uv: [number, number][]): void {
+    const at = this.road.length;
+    this.quad(a, b, c, d, color);
+    [0, 1, 2, 0, 2, 3].forEach((k, v) => this.road.splice(at + v * 4, 4, uv[k][0], uv[k][1], FLOOR.skirt, 0));
+  }
   get triangles(): number {
     return this.pos.length / 9;
   }
@@ -274,6 +280,7 @@ interface WallEnd {
   out: V3;
   bottom: number;
   high: boolean; // tramo elevado: lleva baranda
+  s: number; // m a lo largo, para el dibujo de la pared
 }
 const lift = (p: V3, up: number): V3 => [p[0], p[1] + up, p[2]];
 const mix = (p: V3, q: V3, t: number): V3 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
@@ -281,7 +288,7 @@ const mid = (p: V3, q: V3, up: number): V3 => [(p[0] + q[0]) / 2, (p[1] + q[1]) 
 
 function wallEnd(br: Branch, plan: Plan, i: number, k: number): WallEnd {
   const o = br.samples[i].w / 2 + SHOULDER;
-  return { in: surf(br, i, SIDES[k] * o), out: surf(br, i, SIDES[k] * (o + WALL_T)), bottom: plan.bottoms[i][k], high: br.samples[i].y > HIGH_Y };
+  return { in: surf(br, i, SIDES[k] * o), out: surf(br, i, SIDES[k] * (o + WALL_T)), bottom: plan.bottoms[i][k], high: br.samples[i].y > HIGH_Y, s: br.samples[i].s };
 }
 
 // Muro bajo entre dos puntas, de la cara interior hacia afuera (la pared invisible llega a esa cara), con su faldón hasta
@@ -295,7 +302,12 @@ function wallPiece(m: Mesher, a: WallEnd, b: WallEnd, side: number): void {
   face(ta, a.in, b.in, tb, C.wall); // cara interior
   face(ta, tb, ub, ua, C.wallTop);
   face(ua, ub, b.out, a.out, C.wall); // cara exterior
-  face(a.out, b.out, [b.out[0], b.bottom, b.out[2]], [a.out[0], a.bottom, a.out[2]], C.skirt); // del pie al suelo
+  // Del pie al suelo. La longitud se cuenta desde la s de `a`: en el cierre de la vuelta la de `b` vuelve a 0.
+  const s1 = a.s + Math.hypot(b.out[0] - a.out[0], b.out[2] - a.out[2]);
+  const foot: [V3, V3] = [[a.out[0], a.bottom, a.out[2]], [b.out[0], b.bottom, b.out[2]]];
+  const uv: [number, number][] = [[a.s, 0], [s1, 0], [s1, b.out[1] - b.bottom], [a.s, a.out[1] - a.bottom]];
+  if (side > 0) m.wallFace(a.out, b.out, foot[1], foot[0], C.skirt, uv);
+  else m.wallFace(a.out, foot[0], foot[1], b.out, C.skirt, [uv[0], uv[3], uv[2], uv[1]]);
   if (!a.high) return;
   const r0 = mid(a.in, a.out, RAIL_H);
   const r1 = mid(b.in, b.out, RAIL_H);
@@ -339,7 +351,7 @@ function buildMouthWalls(track: Track, plans: Plan[], group: THREE.Group, mat: T
           const p = surf(br, tip, lat);
           return [p[0] + sm.tx * along, p[1] + sm.slope * along, p[2] + sm.tz * along];
         };
-        path.splice(1, 0, { in: at(SIDES[k] * o, out), out: at(SIDES[k] * (o + WALL_T), out - inward * WALL_T), bottom: Math.min(em.bottom, eb.bottom), high: em.high });
+        path.splice(1, 0, { in: at(SIDES[k] * o, out), out: at(SIDES[k] * (o + WALL_T), out - inward * WALL_T), bottom: Math.min(em.bottom, eb.bottom), high: em.high, s: em.s + Math.abs(out) });
       }
       // Piso entre el muro nuevo y la calzada: los pies del muro y los mismos puntos corridos hacia adentro.
       const inner = (b: Branch, i: number): V3 => surf(b, i, SIDES[k] * (b.samples[i].w / 2 - 0.5));
@@ -414,11 +426,25 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
       });
       // Cara de abajo de la losa donde el faldón no llega al suelo: sin ella, bajo un puente se veía el cielo.
       if (plan.open[i][0] || plan.open[i][1] || plan.open[j][0] || plan.open[j][1]) {
-        const low = (s: number, k: number, half: number): V3 => {
-          const p = surf(br, s, SIDES[k] * (half + WALL_T));
-          return [p[0], plan.bottoms[s][k], p[2]];
-        };
+        // Pegada a la losa: con un lado sobre otra carretera y el otro en muro hasta el suelo, seguir el pie de los
+        // faldones la dejaba en diagonal, como un telón liso dentro del paso.
+        const low = (s: number, k: number, half: number): V3 => lift(surf(br, s, SIDES[k] * (half + WALL_T)), -SKIRT);
         m.quad(low(i, 0, o0), low(j, 0, o1), low(j, 1, o1), low(i, 1, o0), C.skirt);
+      }
+      // Estribo del paso bajo un puente: la pared de ladrillo donde los dos faldones vuelven a llegar al suelo.
+      const closed = (s: number): boolean => !plan.open[s][0] && !plan.open[s][1];
+      if (ctx.terrain && closed(i) !== closed(j)) {
+        const [at, over, half] = closed(i) ? [i, j, o0] : [j, i, o1];
+        if (roadBelow(ctx, surf(br, over, half + WALL_T)) || roadBelow(ctx, surf(br, over, -(half + WALL_T)))) {
+          const l = lift(surf(br, at, half + WALL_T), -SKIRT);
+          const r = lift(surf(br, at, -(half + WALL_T)), -SKIRT);
+          const lb: V3 = [l[0], Math.min(l[1], plan.bottoms[at][0]), l[2]];
+          const rb: V3 = [r[0], Math.min(r[1], plan.bottoms[at][1]), r[2]];
+          const width = 2 * (half + WALL_T);
+          const uv: [number, number][] = [[0, 0], [width, 0], [width, r[1] - rb[1]], [0, l[1] - lb[1]]];
+          m.wallFace(l, r, rb, lb, C.skirt, uv); // de las dos caras
+          m.wallFace(l, lb, rb, r, C.skirt, [uv[0], uv[3], uv[2], uv[1]]);
+        }
       }
       // Raya transversal en la punta de la ruta, donde sobresale de la principal.
       m.floor = FLOOR.clean;
@@ -466,8 +492,9 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
         const t1 = surf(br, i, w);
         const b0: V3 = [t0[0], t0[1] - SKIRT * 2, t0[2]];
         const b1: V3 = [t1[0], t1[1] - SKIRT * 2, t1[2]];
-        if (facing > 0) m.quad(t0, b0, b1, t1, C.skirt);
-        else m.quad(t0, t1, b1, b0, C.skirt);
+        const uv: [number, number][] = [[0, 0], [2 * w, 0], [2 * w, t1[1] - b1[1]], [0, t0[1] - b0[1]]];
+        if (facing > 0) m.wallFace(t0, b0, b1, t1, C.skirt, [uv[0], uv[3], uv[2], uv[1]]);
+        else m.wallFace(t0, t1, b1, b0, C.skirt, uv);
       }
     }
     if (m.triangles > 0) group.add(Object.assign(m.build(mat), { name: `road:${br.id}` }));

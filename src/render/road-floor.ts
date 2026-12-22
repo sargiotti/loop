@@ -9,7 +9,7 @@ import { quality } from './quality';
 // (s, lateral), la clase de superficie y el peso de cada zona, y el shader dibuja losas, hiladas, chapas o grietas.
 // Los dibujos con dirección salen de (s, lateral) y siguen la curva; las manchas, de la posición en el mundo.
 
-export const FLOOR = { none: 0, road: 1, painted: 2, clean: 3 }; // clase: sin dibujo de zona, asfalto, pintado encima (se ve el relieve), liso
+export const FLOOR = { none: 0, road: 1, painted: 2, clean: 3, skirt: 4 }; // clase: sin dibujo de zona, asfalto, pintado encima (se ve el relieve), liso, pared
 
 // Zonas a lo largo de la principal (s del diseño, longitud DESIGN_LENGTH). Orden de los pesos: [ábside, metal, ceniza, cripta]; la nave es lo que falta.
 const DESIGN_LENGTH = 1961.71;
@@ -179,7 +179,30 @@ vec2 rBricks(vec2 p, vec2 size, float w, vec2 f) {
 `;
 
 const BODY = /* glsl */ `
-if (vRoad.z < 0.5) {
+if (vRoad.z > 3.5) {
+  // Paredes de contención (B-05): ladrillo en hiladas, contrafuertes de hierro remachado cada 8 m, cornisa bajo la
+  // calzada y una viga corrida. x = s de la Pista, y = m por debajo del borde de arriba.
+  vec2 p = vRoad.xy;
+  vec2 f = max(vec2(length(vec2(dFdx(p.x), dFdy(p.x))), length(vec2(dFdx(p.y), dFdy(p.y)))), 1e-4);
+  vec2 b = rBricks(p, vec2(1.6, 0.6), 0.05, f);
+  float soot = rNoise(vec2(p.x * 0.35, p.y * 0.6));
+  vec3 col = vec3(0.21, 0.125, 0.078) * (1.0 + 0.65 * b.y) * (1.0 - 0.3 * rStep(0.55, soot, 0.03)) * (1.0 - 0.7 * b.x);
+  float px = abs(fract(p.x / 8.0) - 0.5) * 8.0; // distancia al eje del contrafuerte
+  float beam = abs(p.y - 3.3);
+  float iron = max(rStep(-0.42, -px, f.x), rStep(-0.24, -beam, f.y));
+  col = mix(col, vec3(0.105, 0.098, 0.095), iron);
+  col *= 1.0 - 0.75 * max(rLine(abs(px - 0.45), 0.06, f.x), rLine(abs(beam - 0.27), 0.05, f.y)); // tinta
+  vec2 r = vec2(px - 0.24, (fract(p.y / 0.7) - 0.5) * 0.7); // remaches del contrafuerte
+  vec2 r2 = vec2((fract(p.x / 0.8) - 0.5) * 0.8, beam - 0.11); // y de la viga
+  float fr = max(f.x, f.y);
+  float rivet = (1.0 - rStep(0.065, min(length(r), length(r2)), fr * 0.7)) * (1.0 - smoothstep(0.07, 0.16, fr)) * iron;
+  col = mix(col, vec3(0.36, 0.3, 0.23), rivet);
+  float cornice = rStep(-0.5, -p.y, f.y);
+  col = mix(col, vec3(0.3, 0.23, 0.17) * (1.0 - 0.6 * rLine(abs(fract(p.x / 2.0) - 0.5) * 2.0, 0.04, f.x)), cornice);
+  col *= 1.0 - 0.7 * rLine(abs(p.y - 0.52), 0.05, f.y);
+  diffuseColor.rgb = col;
+  roadGlow = col * (0.22 + 0.12 * cornice); // luz rebotada: de espaldas al sol no queda en negro
+} else if (vRoad.z < 0.5) {
   // Muros, islas y rellenos: el adoquinado de siempre en lo horizontal, por posición en el mundo.
   vec2 q = vWPos.xz;
   q.x += floor(q.y) * 0.5;

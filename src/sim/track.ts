@@ -34,7 +34,7 @@ export interface TrackData {
   checkpoints?: { s: number; w?: number }[];
   grid?: { firstRow: number; spacing: number; lateral: number[] };
   itemZones?: { id: string; s: number; lateral: number[]; count: number; risky?: { lateral: number }[] }[];
-  landmarks?: { id: string; kind: string; x: number; z: number; r?: number }[];
+  landmarks?: { id: string; kind: string; x: number; z: number; r?: number; lateral?: number }[];
   boostPads?: { id: string; route?: string; s: number; lateral: number; len: number; w: number }[];
   routes?: RouteData[];
 }
@@ -329,7 +329,7 @@ export function buildTrack(data: TrackData): Track {
   }
   matchJunctionBanks(branches);
   track.gores = buildGores(track);
-  // Brasero de la Galería: un poste con colisión sobre el centro de la ruta.
+  // Brasero de la Galería: un poste con colisión de radio `r`, corrido `lateral` m del eje de la ruta (+ = izquierda).
   for (const lm of data.landmarks ?? []) {
     if (lm.kind !== 'brazier') continue;
     let best: { bi: number; i: number; d: number } | null = null;
@@ -340,7 +340,11 @@ export function buildTrack(data: TrackData): Track {
     if (!best) continue;
     const { bi, i } = best as { bi: number; i: number; d: number };
     const sm = branches[bi].samples[i];
-    track.gores.push({ kind: 'post', branch: bi, pts: [{ x: sm.x, z: sm.z, y: sm.y, hw: 1.1, ya: sm.y, yb: sm.y, ax: sm.x, az: sm.z, bx: sm.x, bz: sm.z }] });
+    const lat = lm.lateral ?? 0;
+    const x = sm.x + sm.tz * lat;
+    const z = sm.z - sm.tx * lat;
+    const y = sm.y - lat * Math.tan(sm.bank);
+    track.gores.push({ kind: 'post', branch: bi, pts: [{ x, z, y, hw: lm.r ?? 1.1, ya: y, yb: y, ax: x, az: z, bx: x, bz: z }] });
   }
   const surfaceY = (br: Branch, i: number, lateral: number): number => br.samples[i].y - lateral * Math.tan(br.samples[i].bank);
   for (const p of data.boostPads ?? []) {

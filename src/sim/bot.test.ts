@@ -85,11 +85,11 @@ describe('B-03a: los Bots y el salto del rosetón', () => {
   const jumpBranch = nave.branches.findIndex((b) => b.id === 'roseton');
   const fork = nave.branches[jumpBranch].from;
 
-  // 5 semillas de 8 Bots: pasadas por la bifurcación, saltos y caídas al foso.
-  function count(difficulty: 'easy' | 'normal' | 'hard'): { passes: number; jumps: number; falls: number } {
+  // Semillas de 8 Bots: pasadas por la bifurcación, saltos y caídas al foso.
+  function count(difficulty: 'easy' | 'normal' | 'hard', seeds: number): { passes: number; jumps: number; falls: number } {
     botConfig.difficulty = difficulty;
     const c = { passes: 0, jumps: 0, falls: 0 };
-    for (const seed of [1, 2, 3, 4, 5]) {
+    for (let seed = 1; seed <= seeds; seed++) {
       const s = createSimState(nave, 8, seed, Array(8).fill(true));
       const near = s.karts.map(() => false);
       const jumping = s.karts.map(() => false);
@@ -113,12 +113,12 @@ describe('B-03a: los Bots y el salto del rosetón', () => {
   }
 
   it.each(['normal', 'hard'] as const)('%s: salta entre el 15 y el 35 % de las pasadas y casi no cae', (difficulty) => {
-    const c = count(difficulty);
+    const c = count(difficulty, 10); // con 5, una sola Carrera mueve la cuenta más de un punto
     expect(c.jumps / c.passes).toBeGreaterThan(0.15);
     expect(c.jumps / c.passes).toBeLessThan(0.35);
     expect(c.falls / c.jumps).toBeLessThan(0.05);
   }, 120000);
   it('fácil: no lo toma', () => {
-    expect(count('easy').jumps).toBe(0);
+    expect(count('easy', 5).jumps).toBe(0);
   }, 120000);
 });

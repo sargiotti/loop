@@ -82,7 +82,7 @@ describe('B-02d: brasero', () => {
       br.samples.forEach((sm, j) => { if (Math.hypot(sm.x - post.x, sm.z - post.z) < Math.hypot(br.samples[i].x - post.x, br.samples[i].z - post.z)) i = j; });
       const sm = br.samples[i - 8];
       const k = createKart(track);
-      const lat = off;
+      const lat = (post.x - br.samples[i].x) * br.samples[i].tz - (post.z - br.samples[i].z) * br.samples[i].tx + off; // el poste no está en el eje
       Object.assign(k, { x: sm.x + sm.tz * lat, z: sm.z - sm.tx * lat, y: sm.y, groundY: sm.y, branch: gal, trackHint: i - 8, safeBranch: gal, safeIndex: i - 8, heading: Math.atan2(sm.tx, sm.tz), vx: sm.tx * 20, vz: sm.tz * 20 });
       const h0 = k.heading;
       for (let t = 0; t < 30; t++) stepKart(k, NO, track, kartConfig, STEP_SECONDS);

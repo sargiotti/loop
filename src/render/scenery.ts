@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { quality } from './quality';
 import { branchSampleAt, SHOULDER_W, WALL_MARGIN, WALL_T } from '../sim/track';
+import { kartConfig } from '../sim/kartConfig';
 import { cryptRoofY, GROUND_Y, getNaveTerrain, terrainCell } from './terrain';
 import type { Branch, Track, TrackSample } from '../sim/track';
 import naveData from '../tracks/nave-quemada.json';
@@ -351,6 +352,75 @@ function turn(br: Branch, i: number): number {
   return -Math.atan2(a.tx * b.tz - a.tz * b.tx, a.tx * b.tx + a.tz * b.tz);
 }
 
+// Radio (m) por debajo del cual, a velocidad de crucero, el kart no dobla sin soltar el acelerador o derrapar.
+function tightRadius(): number {
+  const c = kartConfig;
+  const v = c.accel / c.drag;
+  return v / (c.steerRate * (1 - (1 - c.steerAtMax) * (v / c.maxSpeed)));
+}
+
+// Curvas cerradas de una rama: tramos que giran más de 45° hacia un mismo lado y en alguna parte piden menos de
+// `tightRadius`. `i0`..`i1`: muestras; `dir`: + = a la izquierda.
+function tightCurves(br: Branch): { i0: number; i1: number; dir: number }[] {
+  const n = br.samples.length;
+  const at = (i: number): TrackSample => br.samples[br.closed ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i))];
+  const ds = br.length / (br.closed ? n : n - 1);
+  const limit = 1 / tightRadius();
+  const k = br.samples.map((_, i) => {
+    const a = at(i - 6);
+    const b = at(i + 6);
+    return -Math.atan2(a.tx * b.tz - a.tz * b.tx, a.tx * b.tx + a.tz * b.tz) / (12 * ds);
+  });
+  const out: { i0: number; i1: number; dir: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const dir = Math.sign(k[i]);
+    let j = i;
+    let angle = 0;
+    let max = 0;
+    while (j < n && Math.abs(k[j]) >= 1 / 70 && Math.sign(k[j]) === dir) {
+      angle += Math.abs(k[j]) * ds;
+      max = Math.max(max, Math.abs(k[j]));
+      j++;
+    }
+    if (j === i) continue;
+    if (max > limit && angle > Math.PI / 4) out.push({ i0: i, i1: j - 1, dir });
+    i = j - 1;
+  }
+  return out;
+}
+
+// Panel de curva: chapa oscura remachada con dos chevrones ámbar que apuntan a la derecha (para la izquierda se espeja).
+function chevronTexture(): THREE.CanvasTexture {
+  const t = canvasTex(256, (g, s) => {
+    g.scale(1, 3 / 1.73); // el panel mide 3 x 1,73 m: se dibuja en sus proporciones
+    const h = (s * 1.73) / 3;
+    g.fillStyle = '#2a211b';
+    g.fillRect(0, 0, s, h);
+    g.strokeStyle = '#0d0906';
+    g.lineWidth = 12;
+    g.strokeRect(0, 0, s, h);
+    g.fillStyle = '#7a6a58';
+    for (const x of [18, s / 2, s - 18]) for (const y of [15, h - 15]) {
+      g.beginPath();
+      g.arc(x, y, 4.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.fillStyle = '#f0a22c';
+    g.lineWidth = 7;
+    g.lineJoin = 'miter';
+    for (const x of [46, 130]) {
+      g.beginPath();
+      g.moveTo(x, 26); g.lineTo(x + 38, 26); g.lineTo(x + 86, h / 2); g.lineTo(x + 38, h - 26); g.lineTo(x, h - 26); g.lineTo(x + 46, h / 2);
+      g.closePath();
+      g.stroke();
+      g.fill();
+    }
+  });
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
 // ---- cielo, suelo, partículas -----------------------------------------------------------------------------
 
 function stoneTexture(): THREE.CanvasTexture {
@@ -386,21 +456,60 @@ function stoneTexture(): THREE.CanvasTexture {
   return t;
 }
 
+// Lava de la fundición: placas de costra oscura separadas por grietas de brasa, con alguna placa todavía fundida.
 function lavaTexture(): THREE.CanvasTexture {
   const rand = rng(11);
   const t = canvasTex(256, (g, s) => {
-    g.fillStyle = '#c2400f';
-    g.fillRect(0, 0, s, s);
-    for (let i = 0; i < 160; i++) {
-      const hot = rand();
-      g.fillStyle = hot > 0.4 ? `rgba(255,${170 + rand() * 70},60,0.35)` : `rgba(${110 + rand() * 40},30,8,0.4)`;
-      const r = 6 + rand() * 26;
-      g.beginPath();
-      g.ellipse(rand() * s, rand() * s, r, r * (0.4 + rand() * 0.5), rand() * 3, 0, Math.PI * 2);
-      g.fill();
+    const N = 6; // celdas por lado; la vecindad se toma dando la vuelta, así la textura se repite sin costura
+    const cell = s / N;
+    const pts = Array.from({ length: N * N }, () => ({ x: 0.02 + rand() * 0.96, y: 0.02 + rand() * 0.96, hot: rand() < 0.14, tone: rand() }));
+    const img = g.createImageData(s, s);
+    for (let py = 0; py < s; py++) {
+      for (let px = 0; px < s; px++) {
+        // Borde quebrado: las grietas no salen rectas.
+        const u = (px / s) * Math.PI * 2;
+        const v = (py / s) * Math.PI * 2;
+        const qx = (px + 9 * Math.sin(2 * u + 3 * v + 1) + 5 * Math.sin(5 * v - 3 * u) + 2 * Math.sin(11 * u + 9 * v)) / cell;
+        const qy = (py + 9 * Math.sin(3 * u - 2 * v + 4) + 5 * Math.sin(4 * u + 5 * v) + 2 * Math.sin(8 * v - 13 * u)) / cell;
+        let d1 = 9, d2 = 9, hit = pts[0];
+        for (let y = Math.floor(qy) - 1; y <= Math.floor(qy) + 1; y++) {
+          for (let x = Math.floor(qx) - 1; x <= Math.floor(qx) + 1; x++) {
+            const p = pts[((((y % N) + N) % N) * N) + (((x % N) + N) % N)];
+            const d = Math.hypot(x + p.x - qx, y + p.y - qy);
+            if (d < d1) {
+              d2 = d1;
+              d1 = d;
+              hit = p;
+            } else if (d < d2) d2 = d;
+          }
+        }
+        const gap = d2 - d1;
+        let c: number[];
+        if (gap < 0.045) c = [255, 208, 92]; // corazón de la grieta
+        else if (gap < 0.12) c = [240, 112, 24];
+        else if (hit.hot) c = d1 < 0.25 ? [236, 122, 30] : [186, 62, 14];
+        else if (gap < 0.2) c = [120, 34, 10];
+        else c = hit.tone < 0.5 ? [48, 24, 17] : [62, 32, 20];
+        img.data.set([c[0], c[1], c[2], 255], (py * s + px) * 4);
+      }
     }
+    g.putImageData(img, 0, 0);
   });
-  t.repeat.set(1 / 8, 1 / 8);
+  t.repeat.set(1 / 23, 1 / 23);
+  t.anisotropy = 4;
+  return t;
+}
+
+// Copo de ceniza: un polígono irregular y chico (entra en el círculo, para poder girarlo en el shader).
+function flakeTexture(): THREE.CanvasTexture {
+  const t = canvasTex(64, (g) => {
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.moveTo(14, 24); g.lineTo(31, 9); g.lineTo(38, 21); g.lineTo(55, 27); g.lineTo(43, 36); g.lineTo(46, 52); g.lineTo(29, 43); g.lineTo(13, 46); g.lineTo(21, 34);
+    g.closePath();
+    g.fill();
+  });
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   return t;
 }
 
@@ -778,6 +887,83 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   }
   group.add(signs);
 
+  // Flechas de curva (B-05): paneles detrás del muro de afuera de cada curva cerrada, de cara al que llega. Se distinguen
+  // de los carteles de bifurcación por la forma (apaisados, bajos, dos chevrones). Tres dibujos: paneles a cada mano y
+  // sus patas.
+  {
+    const PW = 3;
+    const PH = 1.73;
+    const chevMat = new THREE.MeshBasicMaterial({ map: chevronTexture() });
+    // Todo lo que no es la cara usa un texel liso de la chapa.
+    const flat = (uv: THREE.BufferAttribute, from: number, to: number): void => {
+      for (let v = from; v < to; v++) uv.setXY(v, 0.06, 0.5);
+    };
+    const panelGeo = (mirror: boolean): THREE.BoxGeometry => {
+      const g = new THREE.BoxGeometry(PW, PH, 0.16);
+      const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+      flat(uv, 0, 16); // costados, arriba y abajo
+      flat(uv, 20, 24); // dorso
+      if (mirror) for (let v = 16; v < 20; v++) uv.setX(v, 1 - uv.getX(v));
+      return g;
+    };
+    const legGeo = new THREE.BoxGeometry(0.16, 1, 0.16).translate(0, -0.5, 0); // cuelga del origen
+    flat(legGeo.getAttribute('uv') as THREE.BufferAttribute, 0, 24);
+    const right: THREE.Matrix4[] = [];
+    const left: THREE.Matrix4[] = [];
+    const legs: THREE.Matrix4[] = [];
+    const one = new THREE.Vector3(1, 1, 1);
+    const down = new THREE.Vector3(0, -1, 0);
+    track.branches.forEach((br, bi) => {
+      for (const { i0, i1, dir } of tightCurves(br)) {
+        const ds = br.length / (br.closed ? br.samples.length : br.samples.length - 1);
+        const len = (i1 - i0) * ds;
+        const count = THREE.MathUtils.clamp(Math.round(len / 18), 3, 5);
+        const side = -dir;
+        for (let c = 0; c < count; c++) {
+          // Desde un poco antes de la curva hasta sus tres cuartos.
+          const i = Math.round(i0 - 4 / ds + ((0.75 * len + 4) / ds) * (c / (count - 1)));
+          if (i < 0 || i >= br.samples.length || (bi === 0 && inTunnel(i, 10))) continue;
+          const sm = br.samples[i];
+          const edge = sm.w / 2 + SHOULDER_W + WALL_T;
+          const lat = side * (edge + 1.7);
+          const [x, z] = lateralPt(sm, lat);
+          if (blocked(grid, x, GROUND_Y, z, 1.7, 400, bi, sm.s)) continue; // hay otra calzada ahí
+          const top = sm.y - side * edge * Math.tan(sm.bank);
+          const bottom = top + 1.35;
+          // Normal de la cara: contra la marcha y un poco hacia la Pista.
+          const nx = -sm.tx - side * sm.tz * 0.6;
+          const nz = -sm.tz + side * sm.tx * 0.6;
+          const q = new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, yawToward(nx, nz));
+          (dir > 0 ? left : right).push(new THREE.Matrix4().compose(new THREE.Vector3(x, bottom + PH / 2, z), q, one));
+          // Patas hasta el suelo; en los tramos elevados, cortas y con una ménsula contra el canto de la losa.
+          const high = sm.y > 5;
+          const foot = high ? top - 0.6 : Math.min(gy(x, z), top) - 0.3;
+          const across = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+          for (const k of [-0.85, 0.85]) {
+            const p = new THREE.Vector3(x + across.x * k, bottom + 0.1, z + across.z * k);
+            legs.push(new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, bottom + 0.1 - Math.max(foot, top - 4.5), 1)));
+            if (!high) continue;
+            const inward = new THREE.Vector3(-side * sm.tz, 0, side * sm.tx);
+            const off = (p.x - sm.x) * -inward.x + (p.z - sm.z) * -inward.z - edge; // cuánto sobresale del muro
+            legs.push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, foot + 0.08, p.z), new THREE.Quaternion().setFromUnitVectors(down, inward), new THREE.Vector3(1, off + 0.1, 1)));
+          }
+          taken.push({ x, z, r: 1.8 });
+        }
+      }
+    });
+    const add = (name: string, geo: THREE.BufferGeometry, list: THREE.Matrix4[]): void => {
+      if (!list.length) return;
+      const im = new THREE.InstancedMesh(geo, chevMat, list.length);
+      list.forEach((m, k) => im.setMatrixAt(k, m));
+      im.computeBoundingSphere();
+      im.name = name;
+      group.add(im);
+    };
+    add('chevrons-right', panelGeo(false), right);
+    add('chevrons-left', panelGeo(true), left);
+    add('chevrons-legs', legGeo, legs);
+  }
+
   // Cripta: columnas, osarios y velas dentro del túnel, apoyados en su piso (o en la trinchera, junto a los portales).
   const roofY = GROUND_Y;
   const floorY = (x: number, z: number): number => Math.max(FLOOR_Y, terrain.groundAt(x, z));
@@ -1049,20 +1235,21 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
   }
   // Brasero central de la Galería: poste con colisión (track.gores, kind 'post') sobre la cubierta.
   const post = track.gores.find((g) => g.kind === 'post')?.pts[0];
-  const brazier = post ? { x: post.x, y: post.y, z: post.z } : undefined;
+  const brazier = post ? { x: post.x, y: post.y, z: post.z, k: post.hw / 1.1 } : undefined; // k: escala según el radio de colisión
   const stoneMat = new THREE.MeshToonMaterial({ color: 0x4a3f36 });
   if (brazier) {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 1.1, 10), stoneMat);
     const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.0, 1.0, 10), new THREE.MeshToonMaterial({ color: 0x2f2620 }));
     const fire = new THREE.Mesh(new THREE.ConeGeometry(1.2, 2.8, 8), glowMat);
     const core = new THREE.Mesh(new THREE.ConeGeometry(0.7, 1.9, 7), new THREE.MeshBasicMaterial({ color: 0xffd27a }));
-    base.position.set(brazier.x, brazier.y + 0.55, brazier.z);
-    bowl.position.set(brazier.x, brazier.y + 1.6, brazier.z);
-    fire.position.set(brazier.x, brazier.y + 3.5, brazier.z);
-    core.position.set(brazier.x, brazier.y + 3.2, brazier.z);
-    for (const m of [base, bowl, fire, core]) m.name = 'brazier'; // obstáculo con colisión propia (poste)
+    const k = brazier.k;
+    for (const [m, up] of [[base, 0.55], [bowl, 1.6], [fire, 3.5], [core, 3.2]] as const) {
+      m.position.set(brazier.x, brazier.y + up * k, brazier.z);
+      m.scale.setScalar(k);
+      m.name = 'brazier'; // obstáculo con colisión propia (poste)
+    }
     group.add(base, bowl, fire, core);
-    halos.push(brazier.x, brazier.y + 3.6, brazier.z);
+    halos.push(brazier.x, brazier.y + 3.6 * brazier.k, brazier.z);
   }
   // Piezas de ambientación (instancias de arriba): geometrías unidas con color por vértice.
   {
@@ -1168,8 +1355,56 @@ export async function createScenery(track: Track, rig: SceneryRig, onPiece?: (k:
     // Con normales: el pase de normales de la tinta no detecta el cambio de variante (sin normales) y la compilaba en
     // plena Carrera, cuando el orden de dibujo lo forzaba (tirón de ~250 ms al ver el foso).
     lg.computeVertexNormals();
-    lavaMesh = new THREE.Mesh(lg, new THREE.MeshBasicMaterial({ map: lava, color: 0xffd0a0, side: THREE.DoubleSide }));
+    lavaMesh = new THREE.Mesh(lg, new THREE.MeshBasicMaterial({ map: lava, side: THREE.DoubleSide }));
     group.add(lavaMesh);
+
+    // Foso (B-05): las paredes reciben el resplandor de la lava y una costra de escoria rompe los bordes rectos.
+    const [h0, h1] = rb.holes[0];
+    const dc = rb.samples[Math.min(rb.samples.length - 1, Math.round(h0))].w / 2 + SHOULDER_W + 6; // semiancho plano del foso (terrain)
+    const rows: TrackSample[] = [];
+    for (let k = branchSampleAt(rb, h0) - 2; k <= branchSampleAt(rb, h1) + 2; k += 2) rows.push(rb.samples[k]);
+    const rf = rng(515);
+    const gp: number[] = [];
+    const gc: number[] = [];
+    const STEPS = 6;
+    const rocks: THREE.Matrix4[] = [];
+    for (const side of [1, -1]) {
+      // Resplandor: franja sobre el talud, de la lava hacia arriba, que se apaga.
+      const col = rows.map((sm) => Array.from({ length: STEPS + 1 }, (_, j) => {
+        const [x, z] = lateralPt(sm, side * (dc + j * 1.5));
+        const y = Math.max(-5.95, terrain.seatAt(x, z, 0, cell) + 0.15);
+        return { x, y, z, f: Math.pow(THREE.MathUtils.clamp(1 - (y + 6) / 4.6, 0, 1), 1.5) };
+      }));
+      for (let i = 0; i + 1 < col.length; i++) {
+        for (let j = 0; j < STEPS; j++) {
+          const q = [col[i][j], col[i + 1][j], col[i + 1][j + 1], col[i][j + 1]];
+          for (const v of [q[0], q[1], q[2], q[0], q[2], q[3]]) {
+            gp.push(v.x, v.y, v.z);
+            gc.push(0.85 * v.f, 0.27 * v.f, 0.03 * v.f);
+          }
+        }
+      }
+      // Escoria al pie de la pared y alguna placa suelta adentro.
+      for (const sm of rows) {
+        for (const [lat, size] of [[dc + 0.4 + rf() * 1.2, 0.9 + rf() * 1.3], [rf() * (dc - 2), rf() < 0.22 ? 0.6 + rf() * 0.9 : 0]]) {
+          if (!size) continue;
+          const [x, z] = lateralPt(sm, side * lat);
+          const rot = new THREE.Quaternion().setFromEuler(new THREE.Euler((rf() - 0.5) * 0.4, rf() * 6.28, (rf() - 0.5) * 0.4));
+          rocks.push(new THREE.Matrix4().compose(new THREE.Vector3(x, -6.05, z), rot, new THREE.Vector3(size * (1 + rf() * 0.6), size * (0.25 + rf() * 0.35), size)));
+        }
+      }
+    }
+    const glow = new THREE.BufferGeometry();
+    glow.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
+    glow.setAttribute('color', new THREE.Float32BufferAttribute(gc, 3));
+    glow.computeVertexNormals();
+    const glowMesh = new THREE.Mesh(glow, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    glowMesh.name = 'pit-glow';
+    const crust = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1), new THREE.MeshToonMaterial({ color: 0x3a2318, emissive: 0x2a0d03 }), rocks.length);
+    rocks.forEach((m, k) => crust.setMatrixAt(k, m));
+    crust.computeBoundingSphere();
+    crust.name = 'pit-crust';
+    group.add(glowMesh, crust);
   }
   const { ground, under } = terrain.mesh(cell, stone);
   stone.repeat.set(1 / 14, 1 / 14);
@@ -1237,13 +1472,43 @@ vNear = smoothstep(4.0, 14.0, haloD);`,
   }
 
   // Ceniza en la procesión (Z3, s 1185-1225): copos que bajan y se corren con el viento, a la altura del kart.
-  const ASH_N = quality.level === 'low' ? 90 : 200;
+  const ASH_N = quality.level === 'low' ? 110 : 240;
   const ashPos = new Float32Array(ASH_N * 3);
   const ashSeed = new Float32Array(ASH_N * 3);
+  const ashTurn = new Float32Array(ASH_N);
+  const ashCol = new Float32Array(ASH_N * 3);
   for (let k = 0; k < ASH_N * 3; k++) ashSeed[k] = rand();
+  for (let k = 0; k < ASH_N; k++) {
+    ashTurn[k] = ashSeed[k * 3 + 2] * 6.28;
+    new THREE.Color(k % 3 === 0 ? 0x2e2925 : k % 3 === 1 ? 0xd9cfbd : 0xa3968a).toArray(ashCol, k * 3); // carbonizada o gris
+  }
   const ashGeo = new THREE.BufferGeometry();
   ashGeo.setAttribute('position', new THREE.BufferAttribute(ashPos, 3));
-  const ash = new THREE.Points(ashGeo, new THREE.PointsMaterial({ map: radialTex('rgba(200,190,175,0.9)', 'rgba(200,190,175,0)'), size: 0.9, color: 0xb8a890, transparent: true, opacity: 0.8, depthWrite: false }));
+  ashGeo.setAttribute('color', new THREE.BufferAttribute(ashCol, 3));
+  ashGeo.setAttribute('turn', new THREE.BufferAttribute(ashTurn, 1));
+  const ashMat = new THREE.PointsMaterial({ map: flakeTexture(), size: 0.3, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false });
+  const ashTime = { value: 0 };
+  // Cada copo gira y da vueltas a su ritmo, y cerca de la cámara casi desaparece.
+  ashMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = ashTime;
+    shader.vertexShader = 'attribute float turn;\nuniform float uTime;\nvarying float vTurn;\nvarying float vFlip;\nvarying float vNear;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+vTurn = turn + uTime * (fract(turn) - 0.5) * 3.0;
+vFlip = max(0.3, abs(cos(turn * 3.0 + uTime * (1.0 + fract(turn * 7.0)))));
+vNear = smoothstep(3.0, 18.0, length(mvPosition.xyz));`,
+    );
+    shader.fragmentShader = 'varying float vTurn;\nvarying float vFlip;\nvarying float vNear;\n' + shader.fragmentShader.replace(
+      '#include <map_particle_fragment>',
+      `vec2 pc = gl_PointCoord - 0.5;
+pc = mat2(cos(vTurn), -sin(vTurn), sin(vTurn), cos(vTurn)) * pc;
+pc.y /= vFlip;
+diffuseColor *= texture2D(map, pc + 0.5);
+diffuseColor.a *= 0.25 + 0.75 * vNear;`,
+    );
+  };
+  ashMat.customProgramCacheKey = () => 'ash';
+  const ash = new THREE.Points(ashGeo, ashMat);
   ash.frustumCulled = false;
   group.add(ash);
 
@@ -1336,6 +1601,7 @@ vNear = smoothstep(4.0, 14.0, haloD);`,
         ashPos[i * 3 + 2] = sm.z - sm.tx * lat + Math.cos(t * 0.7 + a * 30) * 0.8;
       }
       ashGeo.attributes.position.needsUpdate = true;
+      ashTime.value = t;
       smoke?.update(t);
       live.update(dt, fx, fz, karts);
     },
