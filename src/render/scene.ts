@@ -114,6 +114,8 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   };
   const chase = createChaseCamera(camera, floorAt);
   // Depuración: `?perf` mide cada render (frames lentos y programas de shader nuevos) en window.__perf.
+  // Depuración (capturas): `?top=<m>` mira desde arriba, a esa altura sobre el kart (norte arriba).
+  const topView = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get('top')) : 0;
   const probe = import.meta.env.DEV && new URLSearchParams(location.search).has('perf') ? createPerfProbe(renderer) : null;
   if (probe) (window as unknown as { __scene: THREE.Scene }).__scene = scene;
   const ink = createInkPass(renderer, scene, camera);
@@ -383,6 +385,10 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       const fo = frames[focus];
       focusFrame = fo ?? null;
       if (fo) chase.update(fo, dtSeconds, land);
+      if (topView > 0 && fo) {
+        camera.position.set(fo.x, fo.y + topView, fo.z + 0.01);
+        camera.lookAt(fo.x, fo.y, fo.z);
+      }
       if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z, frames);
       if (!warmed && !settled) {
         settled = allLoaded();

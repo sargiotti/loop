@@ -398,6 +398,7 @@ function buildBranch(br: Branch, bi: number, ctx: RoadCtx, plan: Plan, group: TH
           side > 0 ? strip(l0, h0, l1, h1, col, up) : strip(-h0, -l0, -h1, -l1, col, up);
         m.floor = FLOOR.painted;
         if (plan.shoulder[k][i] < keep || plan.shoulder[k][j] < keep) band(w0, o0, w1, o1, C.shoulder);
+        else if (bi > 0 && (plan.shoulder[k][i] < 2 || plan.shoulder[k][j] < 2)) band(w0, o0, w1, o1, C.shoulder, -raise - FLOOR_SINK); // hundida: asoma solo donde la principal tampoco tiene banquina
         m.floor = FLOOR.clean;
         const [t0, t1] = [plan.stripe[k][i * 2], plan.stripe[k][i * 2 + 1]];
         if (t1 > t0) {

@@ -57,6 +57,15 @@ describe('K-01: Kuro City', () => {
     expect(run(28)).toEqual({ fell: false, landed: true });
     expect(run(12).fell).toBe(true);
   });
+  it('las rutas de riesgo nacen y mueren dentro de la calle, sin rincones cerrados', () => {
+    for (const br of track.branches.slice(1)) {
+      for (const tip of [br.samples[0], br.samples[br.samples.length - 1]]) {
+        const near = track.samples.filter((m) => Math.abs(m.y - tip.y) < 2).map((m) => ({ m, d: Math.hypot(m.x - tip.x, m.z - tip.z) }));
+        const { m, d } = near.reduce((a, b) => (b.d < a.d ? b : a));
+        expect(d + tip.w / 2).toBeLessThan(m.w / 2 + 0.3);
+      }
+    }
+  });
   it('ninguna malla invade el paso, con el terreno fino y con el grueso', () => {
     const terrain = createTerrain(track);
     const tex = new THREE.Texture();
