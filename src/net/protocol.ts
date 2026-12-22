@@ -7,6 +7,8 @@ import { ITEM_KINDS, itemConfig, MAX_BOXES, MAX_OBJECTS } from '../sim/items';
 import { DEFAULT_TRACK, isTrackId } from '../tracks';
 import type { ItemKind, ItemObject } from '../sim/items';
 import type { RaceMode } from '../sim/tournament';
+import { isCharacter } from '../characters';
+import type { CharacterId } from '../characters';
 import { tournamentConfig } from '../sim/tournament';
 
 export const SNAP_HZ = 20;
@@ -41,6 +43,7 @@ export interface SlotInfo {
   id: string; // PeerId (los Bots usan `bot:N`)
   name: string;
   bot?: boolean; // lo maneja la IA del Anfitrión; los Invitados no la corren
+  character?: CharacterId; // solo aspecto
 }
 // `slots[i]` = Jugador (o Bot) dueño del kart i. Los Espectadores no aparecen.
 export interface StartMsg {
@@ -279,7 +282,10 @@ export function decodeStart(data: unknown): StartMsg | null {
   const slots: SlotInfo[] = [];
   for (const s of d.slots) {
     if (!s || typeof s.id !== 'string' || typeof s.name !== 'string') return null;
-    slots.push(s.bot === true ? { id: s.id, name: s.name.slice(0, 16), bot: true } : { id: s.id, name: s.name.slice(0, 16) });
+    const slot: SlotInfo = { id: s.id, name: s.name.slice(0, 16) };
+    if (s.bot === true) slot.bot = true;
+    if (isCharacter(s.character)) slot.character = s.character;
+    slots.push(slot);
   }
   const raw = d as { mode?: unknown; race?: unknown; points?: unknown };
   const seed = typeof d.seed === 'number' ? d.seed : 0;

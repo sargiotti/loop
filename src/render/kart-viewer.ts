@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CHARACTERS, isCharacter } from './characters';
+import { CHARACTERS, isCharacter } from '../characters';
 import { createInkPass } from './ink-pass';
 import { countTriangles, createKartModel, setKartPose } from './kart-model';
 
@@ -45,6 +45,15 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
   floor.receiveShadow = true;
   scene.add(floor);
 
+  // ?bg=<hex>&y=<m>: fondo liso y altura a la que mira (retratos del menú, tools/retratos.mjs).
+  const query = new URLSearchParams(location.search);
+  const bg = query.get('bg');
+  if (bg) {
+    scene.background = new THREE.Color(`#${bg}`);
+    floor.visible = false;
+  }
+  const lookY = Number(query.get('y') ?? 0);
+
   const ink = createInkPass(renderer, scene, camera);
   const who = new URLSearchParams(location.search).get('char'); // ?kart&char=brian
   const kart = await createKartModel({ character: isCharacter(who) ? who : CHARACTERS[0] });
@@ -61,7 +70,8 @@ export async function startKartViewer(parent: HTMLElement): Promise<void> {
     const t = cam === null ? now / 1000 : 0;
     const a = cam === null ? t * 0.3 : THREE.MathUtils.degToRad(Number(cam));
     camera.position.set(Math.sin(a) * dist, 0.45 + dist * 0.32, Math.cos(a) * dist);
-    camera.lookAt(0, cam === null ? 0.45 : dist < 2 ? 0.8 : 0.6, 0);
+    if (lookY) camera.position.y = lookY + 0.08;
+    camera.lookAt(0, lookY || (cam === null ? 0.45 : dist < 2 ? 0.8 : 0.6), 0.1);
     setKartPose(kart, { steer: cam === null ? Math.sin(t * 1.2) : Number(new URLSearchParams(location.search).get('steer') ?? 0), wheelSpin: t * 6 });
     ink.render();
     requestAnimationFrame(frame);

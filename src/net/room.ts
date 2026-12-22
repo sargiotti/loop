@@ -1,5 +1,7 @@
 // Sala (sin DOM): el Anfitrión es la autoridad del roster. Habla solo por Transport.
 import type { PeerId, Transport } from './transport';
+import { isCharacter } from '../characters';
+import type { CharacterId } from '../characters';
 
 export const MAX_PLAYERS = 8;
 const MAX_SPECTATORS = 8;
@@ -11,6 +13,7 @@ export interface Player {
   id: PeerId;
   name: string;
   slot: number; // 0-7; -1 = Espectador
+  character?: CharacterId; // sin elegir (o versión vieja): se reparte uno libre
 }
 export interface RoomState {
   code: string;
@@ -52,6 +55,7 @@ export interface Room {
   readonly state: RoomState | null; // null hasta que llega el primer roster (Invitado)
   readonly me: Player | null;
   onChange(cb: () => void): void; // roster o status cambiaron
+  setCharacter(id: CharacterId): void;
   startRace(): void; // solo Anfitrión: phase = racing
   endRace(): void; // solo Anfitrión: vuelve al lobby; los Espectadores toman slots libres
   leave(): void;
@@ -59,16 +63,17 @@ export interface Room {
 
 export function createRoom(
   transport: Transport,
-  opts: { code: string; name: string; host: boolean },
+  opts: { code: string; name: string; host: boolean; character?: CharacterId },
 ): Room {
   const name = sanitizeName(opts.name);
+  let character = opts.character;
   const isHost = opts.host;
   let status: RoomStatus = isHost ? 'joined' : 'connecting';
   let state: RoomState | null = isHost
     ? {
         code: opts.code,
         hostId: transport.selfId,
-        players: [{ id: transport.selfId, name, slot: 0 }],
+        players: [{ id: transport.selfId, name, slot: 0, character }],
         phase: 'lobby',
       }
     : null;
@@ -83,14 +88,17 @@ export function createRoom(
     for (let s = 0; s < MAX_PLAYERS; s++) if (!used.has(s)) return s;
     return -1;
   };
-  const sayHello = (to?: PeerId): void => transport.send('hello', { name }, to);
+  const sayHello = (to?: PeerId): void => transport.send('hello', { name, character }, to);
 
   transport.on('hello', (data, from) => {
     if (!isHost || !state) return;
     const pname = sanitizeName((data as { name?: unknown } | null)?.name);
+    const raw = (data as { character?: unknown } | null)?.character;
+    const pchar = isCharacter(raw) ? raw : undefined;
     const existing = state.players.find((p) => p.id === from);
     if (existing) {
       existing.name = pname;
+      existing.character = pchar;
     } else {
       let slot = -1;
       if (state.phase === 'lobby') {
@@ -103,7 +111,7 @@ export function createRoom(
         transport.send('full', null, from);
         return;
       }
-      state.players.push({ id: from, name: pname, slot });
+      state.players.push({ id: from, name: pname, slot, character: pchar });
     }
     broadcastRoster();
     emit();
@@ -157,6 +165,17 @@ export function createRoom(
     },
     onChange(cb) {
       listeners.push(cb);
+    },
+    setCharacter(id) {
+      character = id;
+      if (!isHost) {
+        if (state) sayHello(state.hostId); // el Anfitrión actualiza el roster y lo difunde
+        return;
+      }
+      const me = state?.players.find((p) => p.id === transport.selfId);
+      if (me) me.character = id;
+      broadcastRoster();
+      emit();
     },
     startRace() {
       if (!isHost || !state) return;

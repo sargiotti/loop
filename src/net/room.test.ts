@@ -63,6 +63,21 @@ describe('Sala', () => {
     expect(b.status).toBe('closed');
   });
 
+  it('el Personaje viaja en el saludo, se puede cambiar en la Sala y uno inválido se ignora', async () => {
+    const { net, host } = setup();
+    const join = (id: string, character: unknown) => createRoom(net.join(id), { code: 'ABC234', name: id, host: false, character: character as 'nona' });
+    const a = join('a', 'nona');
+    join('b', '<img>');
+    await tick();
+    await tick();
+    expect(host.state!.players.map((p) => p.character)).toEqual([undefined, 'nona', undefined]);
+    host.setCharacter('fray');
+    a.setCharacter('kitsu');
+    await tick();
+    await tick();
+    expect(a.state!.players.slice(0, 2).map((p) => p.character)).toEqual(['fray', 'kitsu']);
+  });
+
   it('nombres y códigos', () => {
     expect(sanitizeName('  <b>Hola</b> mundo muy largo de verdad ')).toHaveLength(16);
     expect(sanitizeName('<>')).toBe('Player');

@@ -1,3 +1,5 @@
+import { assignCharacters, isCharacter, myCharacter } from './characters';
+import type { CharacterId } from './characters';
 import { DEFAULT_TRACK, getTrack, isTrackId, tournamentTrackIds, trackLabelKey } from './tracks';
 import { createFixedStepLoop, createSimState, restartSim, stepSim } from './sim/loop';
 import type { SimState } from './sim/loop';
@@ -51,6 +53,7 @@ interface Source {
   frames(): KartFrame[] | null; // null: todavía no hay nada que dibujar
   hud(): HudView;
   focus(): number;
+  characters: readonly CharacterId[]; // Personaje de cada kart
   trackId(): string; // Pista de la Carrera en curso (cambia entre Carreras de un Torneo)
   boxes(): boolean[]; // cajas activas
   objects(): ItemObject[]; // Tuercas y manchas
@@ -199,6 +202,7 @@ function createEngine(firstTrack: string) {
     run(s: Source): void {
       this.stop();
       source = s;
+      scene.setCharacters(s.characters);
       dropBack = onBack(openPause);
       pauseButton.style.display = '';
       document.documentElement.classList.add('racing');
@@ -294,7 +298,9 @@ function startPractice(bots?: BotChoice, mode: RaceMode = 'single', trackId?: st
     stepSim(state, dt);
     if (tour && !tour.gained && state.race.phase === 'finished') finishRace(tour, finishOrderOf(state.race));
   });
+  const testChar = import.meta.env.DEV ? params.get('char') : null; // capturas: `?char=nona`
   e.run({
+    characters: assignCharacters([isCharacter(testChar) ? testChar : myCharacter(), ...Array<undefined>(count - 1).fill(undefined)]),
     advance: (ms) => loop.advance(ms),
     frames: () => simFrames(state, loop.alpha()),
     hud: () => ({ race: state.race, raceTime: state.raceTime, names, focus: 0, tournament: tourView(tour), item: itemView(state, 0), spinTime: state.karts[0].spinTime }),
@@ -318,10 +324,13 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     const players = [...(room.state?.players ?? [])]
       .filter((p) => p.slot >= 0)
       .sort((a, b) => a.slot - b.slot)
-      .map((p) => ({ id: p.id, name: p.name }));
+      .map((p) => ({ id: p.id, name: p.name, character: p.character }));
     const botSlots = Array.from({ length: Math.max(0, Math.min(bots.count, 8 - players.length)) }, (_, i) => ({ id: `bot:${i}`, name: botName(i) }));
     botConfig.difficulty = bots.difficulty;
-    const session = createHostSession(transport, { track: getTrack(firstId), trackId: firstId, slots: players, bots: botSlots, localInput: () => e.readInput(), mode });
+    // Los reparte el Anfitrión: todos ven a cada uno con el mismo Personaje.
+    const cast = assignCharacters([...players, ...botSlots].map((s) => ('character' in s ? s.character : undefined)));
+    const withCast = <T extends object>(list: T[], from: number) => list.map((s, i) => ({ ...s, character: cast[from + i] }));
+    const session = createHostSession(transport, { track: getTrack(firstId), trackId: firstId, slots: withCast(players, 0), bots: withCast(botSlots, players.length), localInput: () => e.readInput(), mode });
     const names: string[] = [];
     const refreshNames = (): void => {
       session.slots.forEach((s, i) => (names[i] = s.bot ? botLabel(s.name) : s.name));
@@ -338,6 +347,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     e.hud.configure({ onNext: restart, onExit: back, exitKey: 'backToRoom', askExit: true });
     session.begin();
     e.run({
+      characters: cast,
       sync: { loaded: () => session.loaded(), waiting: () => waitView(session.waiting(), names, session.selfIndex) },
       advance: (ms) => session.advance(ms),
       frames: () => simFrames(session.sim, session.alpha()),
@@ -381,6 +391,7 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
   };
   const focus = (): number => (session.selfIndex >= 0 ? session.selfIndex : leader());
   e.run({
+    characters: assignCharacters(session.slots.map((s) => s.character)),
     sync: { loaded: () => session.loaded(), waiting: () => waitView(session.waiting(), names, session.selfIndex) },
     advance: (ms) => inputLoop.advance(ms),
     frames: () => {

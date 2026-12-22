@@ -63,7 +63,47 @@ export const LOBBY_CSS = `
 .places .free .chip{color:#9b9c9e}
 .guest{align-items:flex-start;padding:clamp(12px,3.4vh,28px);justify-content:center}
 
+.char-btn{position:relative;flex:none;display:block;width:76px;height:76px;padding:0;border:0;border-radius:12px;overflow:hidden;background:var(--dark);color:var(--cream);box-shadow:0 0 0 2px var(--cream);cursor:pointer;touch-action:manipulation;font:600 14px/1 var(--font)}
+.char-btn img{display:block;width:100%;height:100%;object-fit:cover}
+.char-btn .change{position:absolute;left:0;right:0;bottom:0;padding:4px 0 5px;background:rgba(14,16,18,.8);text-align:center}
+.char-btn:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+.char-btn.wide{display:flex;align-items:center;gap:14px;width:100%;height:clamp(52px,11vh,76px);padding-right:18px;background:var(--fill);box-shadow:inset 0 0 0 1px var(--line);text-align:left}
+.char-btn.wide img{width:auto;height:100%;aspect-ratio:1}
+.char-btn.wide .who{flex:1;min-width:0;font:italic 800 25px/1 var(--font);text-transform:uppercase}
+.char-btn.wide .who>*{display:block}
+.char-btn.wide small{margin-bottom:4px;font:600 14px/1 var(--font);letter-spacing:.09em;color:var(--mute)}
+.char-btn.wide .change{position:static;padding:0;background:none;font-size:18px;text-decoration:underline;text-underline-offset:4px}
+@media(hover:hover){.char-btn:hover img{filter:brightness(1.12)}.char-btn.wide:hover{background:rgba(245,242,236,.2)}}
+.id-row{display:flex;align-items:flex-end;gap:14px}
+.id-row .ui-field{flex:1;min-width:0}
+.mid .id-row{width:100%;max-width:420px}
+
+.pick .cols{flex:1 1 auto;min-height:0;align-items:center}
+.cards.chars{grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(8px,1.2vw,16px)}
+.chars .ui-card img{aspect-ratio:1;opacity:.8}
+.chars .ui-card.on img{opacity:1}
+.chars .ui-card .name{padding:22px 8px 7px;font-size:clamp(14px,1.55vw,21px)}
+.pick .show{align-self:stretch;min-height:0}
+.kart-view{position:relative;flex:1 1 0;min-height:180px;overflow:hidden;border-radius:16px;background:var(--dark)}
+.kart-view canvas{position:absolute;inset:0}
+.kart-view img{width:100%;height:100%;object-fit:contain}
+.char-info p{margin-top:5px;color:var(--mute)}
+.places li img{flex:none;height:100%;aspect-ratio:1;object-fit:cover;margin-left:-10px}
+.places .who{flex:1}
+.places .change{flex:none;align-self:stretch;min-width:44px;padding:0 6px;border:0;background:none;color:var(--cream);font:600 16px/1 var(--font);text-decoration:underline;text-underline-offset:3px;cursor:pointer;touch-action:manipulation}
+.places .change:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+
 @media(max-height:480px){
+  .char-btn{width:66px;height:66px}
+  .char-btn.wide{height:48px}
+  .char-btn.wide .who{font-size:20px}
+  .char-btn.wide small{display:none}
+  .pick .cols{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+  .chars .ui-card .name{padding:14px 5px 4px;font-size:14px}
+  .kart-view{min-height:110px}
+  .char-info .ui-title{font-size:23px}.char-info p{margin-top:1px;font-size:16px;line-height:1.1}
+  .places li img{height:40px;margin-left:-6px}
+  .places .change{font-size:14px}
   .bar .ui-title{font-size:28px}
   .cols{grid-template-columns:minmax(0,.84fr) minmax(0,1fr);gap:16px;padding-top:8px}
   .col{gap:7px}
@@ -71,6 +111,7 @@ export const LOBBY_CSS = `
   .scr{padding-top:calc(8px + var(--st));padding-bottom:calc(10px + var(--sb))}
   .menu-gear{top:calc(8px + var(--st))}
   .go{min-height:48px;font-size:25px}
+  .solo>.col:last-child{align-self:start;position:sticky;top:0}
   .solo .cards{grid-template-columns:1fr}
   .solo .ui-card img{aspect-ratio:auto;height:max(76px,calc(50vh - 66px))}
   .room .cards{gap:10px}
@@ -98,6 +139,11 @@ export const LOBBY_CSS = `
   .home-box{width:100%;justify-content:flex-end;padding-bottom:3vh}
   .ui .logo{font-size:30vw}
   .bar .ui-title{font-size:30px}
+  .pick .cols{display:flex;flex-direction:column;align-items:stretch}
+  .pick .show{display:contents}
+  .kart-view{order:-2;flex:1 1 240px}.char-info{order:-1}
+  .chars .ui-card .name{font-size:14px;padding:14px 4px 5px}
+  .places li img{height:40px}
   .ui-card .name{font-size:18px;padding:20px 10px 7px}
 }
 `;

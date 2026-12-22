@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { loadModel } from './models';
 import { applyKartLook } from './kart-look';
 import { loadCharacter } from './characters';
-import type { CharacterId } from './characters';
+import type { CharacterId } from '../characters';
 import { createRiderRig } from './rider-rig';
 import type { RiderRig } from './rider-rig';
 

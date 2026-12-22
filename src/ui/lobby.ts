@@ -22,12 +22,23 @@ import { decodeStart, KINDS } from '../net/protocol';
 import { isTrackId, tournamentTrackIds, trackIds, trackLabelKey } from '../tracks';
 import type { StartMsg } from '../net/protocol';
 import { readPref, writePref } from '../prefs';
-import { addCss, button, confirmDialog, cssColor, h, iconButton, installTheme, onBack, radio, segmented, stepper } from './theme';
+import { assignCharacters, CHARACTERS, myCharacter, setMyCharacter } from '../characters';
+import type { CharacterId } from '../characters';
+import type { KartPreview } from '../render/kart-preview';
+import { addCss, button, confirmDialog, cssColor, h, iconButton, installTheme, onBack, radio, reducedMotion, segmented, stepper } from './theme';
 import type { Settings } from './settings';
 import { LOBBY_CSS } from './lobby-css';
 import naveImg from './img/nave-quemada.webp';
 import kuroImg from './img/kuro-city.webp';
 import testImg from './img/test-loop.webp';
+import brianImg from './img/char-brian.webp';
+import missturboImg from './img/char-miss-turbo.webp';
+import nonaImg from './img/char-nona.webp';
+import salarymanImg from './img/char-salaryman.webp';
+import cangrejoImg from './img/char-cangrejo.webp';
+import buitreImg from './img/char-buitre.webp';
+import frayImg from './img/char-fray.webp';
+import kitsuImg from './img/char-kitsu.webp';
 
 const CONNECT_TIMEOUT_MS = 20000;
 const NAME_KEY = 'loop.name';
@@ -61,6 +72,7 @@ interface Setup {
 }
 
 const TRACK_IMG: Record<string, string> = { 'nave-quemada': naveImg, 'kuro-city': kuroImg, 'test-loop': testImg };
+const CHAR_IMG: Record<CharacterId, string> = { brian: brianImg, 'miss-turbo': missturboImg, nona: nonaImg, salaryman: salarymanImg, cangrejo: cangrejoImg, buitre: buitreImg, fray: frayImg, kitsu: kitsuImg };
 const menuTracks = [...trackIds].sort((a, b) => Number(a === TEST_TRACK) - Number(b === TEST_TRACK));
 const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 6.5" fill="none" stroke="currentColor" stroke-width="4.5"/></svg>';
 
@@ -109,6 +121,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
   let inGame = false;
   let dropBack: (() => void) | null = null;
   let closeAsk: (() => void) | null = null;
+  let closePreview: (() => void) | null = null;
   let updateRoom: (() => void) | null = null; // la Sala está en pantalla: solo se actualiza lo que cambia
   let redraw: () => void = () => {};
 
@@ -125,7 +138,8 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     window.clearTimeout(timeoutId);
     dropBack?.();
     closeAsk?.();
-    dropBack = closeAsk = updateRoom = null;
+    closePreview?.();
+    dropBack = closeAsk = closePreview = updateRoom = null;
   };
   const page = (p: Page, ...body: HTMLElement[]): void => {
     drop();
@@ -201,6 +215,23 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     img.draggable = false;
     return img;
   };
+  const charImg = (id: CharacterId): HTMLImageElement => {
+    const img = h('img');
+    img.src = CHAR_IMG[id];
+    img.alt = '';
+    img.draggable = false;
+    return img;
+  };
+  // Botón con el retrato elegido: abre la pantalla de Personajes y vuelve a `back`.
+  const charButton = (back: () => void, wide: boolean): HTMLButtonElement => {
+    const id = myCharacter();
+    const b = h('button', `char-btn${wide ? ' wide' : ''}`, charImg(id));
+    b.type = 'button';
+    b.append(wide ? h('span', 'who', h('small', '', t('character')), h('span', '', t(`char_${id}`))) : '', h('span', 'change', t('change')));
+    b.setAttribute('aria-label', `${t('character')}: ${t(`char_${id}`)}. ${t('change')}`);
+    b.addEventListener('click', () => renderCharacters(back));
+    return b;
+  };
   // Pista en tarjetas (en Torneo, la lista de sus Carreras), modo, Bots y dificultad. `max`: Bots que entran.
   const setupControls = (s: Setup, key: string, max: () => number, onBots: () => void): { tracks: HTMLElement; options: HTMLElement[]; drawBots(): void } => {
     const save = (): void => writePref(key, JSON.stringify(s));
@@ -248,12 +279,71 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     return { tracks, options: [option(t('mode'), mode), option(t('bots'), count.el), option(t('difficulty'), difficulty)], drawBots: count.draw };
   };
 
+  // ---- Personajes --------------------------------------------------------------------------------------------
+  // `accent`: color del kart en la vista previa. `onPick`: avisar a la Sala.
+  const renderCharacters = (back: () => void, accent = 0, onPick: (id: CharacterId) => void = () => {}): void => {
+    let preview: KartPreview | null = null;
+    let closed = false;
+    const view = h('div', 'kart-view');
+    const name = h('h2', 'ui-title');
+    const joke = h('p');
+    const info = h('div', 'char-info', name, joke);
+    info.setAttribute('aria-live', 'polite');
+    const fallback = (): void => view.replaceChildren(charImg(myCharacter())); // sin 3D queda el retrato
+    const draw = (): void => {
+      const id = myCharacter();
+      name.textContent = t(`char_${id}`);
+      joke.textContent = t(`line_${id}`);
+      if (preview) preview.show(id);
+      else if (view.querySelector('img')) fallback();
+    };
+    const cards = h('div', 'cards chars');
+    cards.setAttribute('role', 'radiogroup');
+    cards.setAttribute('aria-label', t('character'));
+    let first: HTMLElement | undefined;
+    for (const id of CHARACTERS) {
+      const on = id === myCharacter();
+      const card = h('label', `ui-card${on ? ' on' : ''}`, charImg(id), h('span', 'name', t(`char_${id}`)));
+      const pick = radio('character', on, () => {
+        setMyCharacter(id);
+        cards.querySelectorAll('.on').forEach((c) => c.classList.remove('on'));
+        card.classList.add('on');
+        onPick(id);
+        draw();
+      });
+      if (on) first = pick;
+      card.append(pick);
+      cards.append(card);
+    }
+    const done = button(t('ready'), 'main', back);
+    done.classList.add('go');
+    page({ cls: 'pick', title: t('pickCharacter'), back, focus: first, canReload: !room, draw: () => renderCharacters(back, accent, onPick) },
+      h('div', 'cols', cards, h('div', 'col show', view, info, done)));
+    if (room) updateRoom = () => {}; // los cambios de la Sala no sacan de esta pantalla
+    closePreview = () => {
+      closed = true;
+      preview?.dispose();
+    };
+    draw();
+    void import('../render/kart-preview').then((m) => {
+      if (closed) return;
+      preview = m.createKartPreview(view, accent, reducedMotion(), () => {
+        preview?.dispose();
+        preview = null;
+        fallback();
+      });
+      preview.show(myCharacter());
+    }).catch(() => {
+      if (!closed) fallback();
+    });
+  };
+
   // ---- inicio ------------------------------------------------------------------------------------------------
   const renderHome = (): void => {
     const name = nameInput();
     const play = button(t('playSolo'), 'main', renderSolo);
     onEnter(name, renderSolo);
-    const box = h('div', 'home-box', logo(), field(t('nameLabel'), name), play,
+    const box = h('div', 'home-box', logo(), h('div', 'id-row', charButton(renderHome, false), field(t('nameLabel'), name)), play,
       button(t('createRoom'), 'alt', () => void enterRoom(generateRoomCode(), true)),
       button(t('joinWithCode'), 'alt', () => renderCode('')),
     );
@@ -268,7 +358,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     go.classList.add('go');
     const c = setupControls(solo, SOLO_KEY, () => MAX_BOTS, () => {});
     page({ title: t('playSolo'), back: renderHome, focus: go, draw: renderSolo },
-      h('div', 'cols solo', c.tracks, h('div', 'col', ...c.options, go)));
+      h('div', 'cols solo', c.tracks, h('div', 'col', charButton(renderSolo, true), ...c.options, go)));
   };
 
   // ---- entrar ------------------------------------------------------------------------------------------------
@@ -300,7 +390,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     const join = button(t('join'), 'main', go);
     onEnter(name, go);
     page({ back: goHome, focus: name.value ? join : name, draw: renderInvite },
-      h('div', 'mid', h('h1', 'ui-title', t('invitedTo').replace('{code}', roomParam)), field(t('nameLabel'), name),
+      h('div', 'mid', h('h1', 'ui-title', t('invitedTo').replace('{code}', roomParam)), h('div', 'id-row', charButton(renderInvite, false), field(t('nameLabel'), name)),
         h('div', 'ui-row', button(t('backToStart'), 'alt', goHome), join)));
   };
   const waitDots = (): HTMLElement => h('div', 'wait', h('i'), h('i'), h('i'));
@@ -344,7 +434,7 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
       return;
     }
     if (mine !== attempt) return transport.leave(); // se canceló mientras conectaba
-    room = createRoom(transport, { code, name, host });
+    room = createRoom(transport, { code, name, host, character: myCharacter() });
     const r = room;
     const tr = transport;
     const leaveGame = (): void => {
@@ -438,22 +528,31 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
     const status = h('p', 'ui-title');
     status.setAttribute('role', 'status');
 
-    const place = (i: number, name: string, tags: string[], cls = ''): HTMLElement => {
+    const place = (i: number, name: string, tags: string[], cls = '', character?: CharacterId): HTMLElement => {
       const chip = h('span', 'chip', String(i + 1));
       if (cls !== 'free') chip.style.background = cssColor(KART_ACCENTS[i % KART_ACCENTS.length]);
-      return h('li', cls, chip, h('span', 'who', h('span', '', name), ...(tags.length ? [h('small', '', tags.join(' · '))] : [])));
+      const li = h('li', cls, chip, ...(character ? [charImg(character)] : []), h('span', 'who', h('span', '', name), ...(tags.length ? [h('small', '', tags.join(' · '))] : [])));
+      if (cls === 'me') {
+        const change = h('button', 'change', t('change'));
+        change.type = 'button';
+        change.setAttribute('aria-label', t('pickCharacter'));
+        change.addEventListener('click', () => renderCharacters(() => renderRoom(r), i, (id) => r.setCharacter(id)));
+        li.append(change);
+      }
+      return li;
     };
     const drawList = (): void => {
       const st = r.state;
       if (!st) return;
       // El color de un kart sale de su orden en la parrilla: si alguien se va, los de atrás se corren.
       const players = st.players.filter((p) => p.slot >= 0).sort((a, b) => a.slot - b.slot);
+      const bots = r.isHost ? Math.min(roomSetup.bots.count, maxBots()) : 0; // el Invitado no recibe cuántos Bots hay
+      const cast = assignCharacters([...players.map((p) => p.character), ...Array<undefined>(bots).fill(undefined)]); // el mismo reparto que al largar
       const rows = players.map((p, i) => {
         const tags = [...(p.id === st.hostId ? [t('host')] : []), ...(p.id === r.selfId ? [t('you')] : [])];
-        return place(i, p.name, tags, p.id === r.selfId ? 'me' : '');
+        return place(i, p.name, tags, p.id === r.selfId ? 'me' : '', cast[i]);
       });
-      const bots = r.isHost ? Math.min(roomSetup.bots.count, maxBots()) : 0; // el Invitado no recibe cuántos Bots hay
-      for (let b = 0; b < bots; b++) rows.push(place(rows.length, botName(b), [t('botTag')]));
+      for (let b = 0; b < bots; b++) rows.push(place(rows.length, botName(b), [t('botTag')], '', cast[rows.length]));
       while (rows.length < MAX_PLAYERS) rows.push(place(rows.length, t('emptyPlace'), [], 'free'));
       list.replaceChildren(...rows);
       const names = st.players.filter((p) => p.slot < 0).map((p) => p.name);

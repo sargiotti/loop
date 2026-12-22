@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { queryTrack } from '../sim/track';
 import type { Track } from '../sim/track';
 import { createTrackMesh } from './track';
-import { CHARACTERS, isCharacter } from './characters';
+import { CHARACTERS } from '../characters';
+import type { CharacterId } from '../characters';
 import { createKartModel, KART_ACCENTS, setKartPose, WHEEL_NAMES } from './kart-model';
 import type { KartPose } from './kart-model';
 import { createContactShadow, KART_ORDER } from './contact-shadow';
@@ -63,6 +64,7 @@ export interface RenderScene {
   // `frames[i]` = kart i, armado desde fuera (sim local o snapshots); `focus` = kart que sigue la cámara.
   render(frames: KartFrame[], focus: number, dtSeconds: number, boxes?: boolean[], objects?: ItemObject[]): void;
   // Cambia de Pista (Torneo con varias Pistas): reemplaza la malla de la carretera y las Cajas.
+  setCharacters(ids: readonly CharacterId[]): void; // Personaje de cada kart; se llama antes de cada Carrera
   setTrack(id: string, track: Track): void;
   // Empieza otra Carrera: borra lo que quedó en el piso.
   restart(): void;
@@ -197,6 +199,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     tilt: THREE.Group;
     motion: ReturnType<typeof createKartMotion>;
     model: THREE.Group | null;
+    character: CharacterId | null; // el del modelo cargado o en camino
     loading: boolean; // el modelo todavía no cargó ni falló
     flame: ReturnType<typeof createFlame> | null;
     rear: { node: THREE.Object3D; trail: WheelTrail }[]; // ruedas traseras
@@ -220,17 +223,26 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     root.add(tilt);
     scene.add(root);
     const slot: KartSlot = {
-      root, tilt, motion: createKartMotion(), model: null, loading: true, flame: null, rear: [], wasDrifting: false, hopT: HOP_TIME, shadow: true, pitch: 0, roll: 0,
+      root, tilt, motion: createKartMotion(), model: null, character: null, loading: true, flame: null, rear: [], wasDrifting: false, hopT: HOP_TIME, shadow: true, pitch: 0, roll: 0,
       lift: NaN, contact: createContactShadow(scene), wheels: [], ground: [0, 0, 0, 0], pose: { steer: 0, wheelSpin: 0 },
     };
     slots.push(slot);
     loadKart(slot, i);
   }
-  const testChar = import.meta.env.DEV ? new URLSearchParams(location.search).get('char') : null; // `?char=miss-turbo`, hasta que haya menú
+  let characters: readonly CharacterId[] = CHARACTERS;
   function loadKart(slot: KartSlot, i: number): void {
+    const character = characters[i] ?? CHARACTERS[i % CHARACTERS.length];
     slot.loading = true;
+    slot.character = character;
     warmed = settled = false;
-    createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length], character: i === 0 && isCharacter(testChar) ? testChar : CHARACTERS[i % CHARACTERS.length] }).then((k) => {
+    if (slot.model) {
+      slot.tilt.remove(slot.model); // cambió de Personaje: geometrías y materiales son compartidos, solo se va el esqueleto
+      slot.model.traverse((o) => (o as THREE.SkinnedMesh).skeleton?.dispose());
+      slot.model = slot.flame = null; slot.shadow = true;
+      slot.rear.length = slot.wheels.length = 0;
+    }
+    createKartModel({ accent: KART_ACCENTS[i % KART_ACCENTS.length], character }).then((k) => {
+      if (slot.character !== character) return; // mientras cargaba se eligió otro
       slot.model = k;
       slot.tilt.add(k);
       slot.flame = createFlame(k);
@@ -242,7 +254,9 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       k.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) o.renderOrder = KART_ORDER; // después de las sombras de contacto
       });
-    }).catch((e) => console.error(`No cargó el kart ${i + 1}`, e)).finally(() => (slot.loading = false));
+    }).catch((e) => console.error(`No cargó el kart ${i + 1}`, e)).finally(() => {
+      if (slot.character === character) slot.loading = false;
+    });
   }
 
   window.addEventListener('resize', () => {
@@ -283,6 +297,12 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       const sc = hasScenery ? w.scenery : 0;
       const sum = loaded.mesh * w.mesh + loaded.scenery * sc + kartsLoaded() * w.karts + (itemsFx.loaded() ? w.items : 0) + (warmed ? w.warm : 0);
       return sum / (w.mesh + sc + w.karts + w.items + w.warm);
+    },
+    setCharacters(ids): void {
+      characters = ids;
+      slots.forEach((slot, i) => {
+        if (ids[i] && slot.character !== ids[i]) loadKart(slot, i);
+      });
     },
     setTrack(id: string, t: Track): void {
       track = t;
