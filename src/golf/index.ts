@@ -20,7 +20,8 @@ import { BEACH_LOOK, buildWorld, createSky } from './render/world';
 import type { World } from './render/world';
 import { createMarks } from './render/marks';
 import { createHoledFx } from './render/holed-fx';
-import { createDummy } from './render/dummy';
+import { createGolfer } from './render/golfer';
+import type { Mood } from './render/golfer';
 import { createGolfCamera } from './render/camera';
 import { createResolution } from './render/resolution';
 import { celLight } from './render/cel';
@@ -75,7 +76,7 @@ export function startGolf(root: HTMLElement): void {
 
   const marks = createMarks(scene);
   const fx = createHoledFx(scene);
-  const dummy = createDummy(scene);
+  const golfer = createGolfer(scene, 'brian');
   const cam = createGolfCamera(camera);
   const audio = createGolfAudio();
   const loading = createHoleLoading(root);
@@ -423,10 +424,11 @@ export function startGolf(root: HTMLElement): void {
     loading.chips([`${t('golfPar')} ${def.par}`, `${hole.length} y`, `${t('golfWind')} ${next.wind.speed} m/s`]);
     loading.progress(0.3);
     await paint();
-    const w = await buildWorld(hole, (k) => loading.progress(0.3 + k * 0.6));
+    const [w] = await Promise.all([buildWorld(hole, (k) => loading.progress(0.3 + k * 0.6)), golfer.ready]);
     world = w;
     scene.add(w.group);
     s = next;
+    lost = false;
     w.setWind(s.wind.angle, s.wind.speed);
     Object.assign(shown, { x: s.ball.x, y: s.ball.y, z: s.ball.z });
     const a = suggest(s);
@@ -448,6 +450,7 @@ export function startGolf(root: HTMLElement): void {
     if (!s) return;
     s = startHole(s.hole, seed + index);
     strokes[index] = null;
+    lost = false;
     fx.stop();
     hud.showBar(true);
     nextShot(true);
@@ -472,6 +475,13 @@ export function startGolf(root: HTMLElement): void {
     card.show(cardData(() => `${t('golfRoundEnd')}${best ? ` · ${t('golfNewBest')}` : ''}`, at), { label: () => t('playAgain'), go: newRound }, { label: () => t('golfToClub'), go: toClub });
   }
 
+  // Desde dónde pegó. Si la embocó de lejos, cuando la cámara corta al Hoyo ya está cerca: así se lo ve festejar.
+  function whereFrom(): { x: number; z: number } {
+    const { from, hole: { pin } } = s!;
+    const d = pinFrom();
+    const k = phase !== 'flight' && holedCut && d > 7 ? 5 / d : 1;
+    return { x: pin.x + (from.x - pin.x) * k, z: pin.z + (from.z - pin.z) * k };
+  }
   const pinFrom = (): number => (s ? Math.hypot(s.hole.pin.x - s.from.x, s.hole.pin.z - s.from.z) : 0);
 
   // ---- cámara ------------------------------------------------------------------------------------------------
@@ -663,10 +673,17 @@ export function startGolf(root: HTMLElement): void {
     if (active) Object.assign(barAt, { zone: zoneFor(s, club, power ?? Math.max(0, x ?? 0)), reach: reach(s, club), bend: lieAngle(s, heading), pin: pinDistance(s) / reach(s, club) });
     if (active || struck < 1.2) hud.bar({ x, power, impact, quality: verdict, ...barAt });
     // El jugador se queda donde pegó mientras la pelota vuela.
-    const stand = phase === 'flight' || phase === 'settle' || phase === 'holed' || phase === 'card' ? { x: s.from.x, z: s.from.z } : s.ball;
+    const stand = phase === 'flight' || phase === 'settle' || phase === 'holed' || phase === 'card' ? whereFrom() : s.ball;
     eye = active ? clamp(eye + (overhead ? dt / 0.95 : -dt / 0.5), 0, 1) : 0;
-    dummy.root.visible = eye < 0.12;
-    dummy.pose({ x: stand.x, y: world.ground(stand.x, stand.z) + BALL_R, z: stand.z }, heading, club0, putting(), time);
+    golfer.root.visible = eye < 0.12;
+    const scenePhase = phase as Phase;
+    if (scenePhase !== 'card' && scenePhase !== 'club' && scenePhase !== 'loading') {
+      const over = s.strokes - s.hole.def.par;
+      golfer.update(dt, time, {
+        phase: scenePhase, clock, s: club0, club, heading, at: { x: stand.x, y: world.ground(stand.x, stand.z), z: stand.z },
+        ball: shown, pin: s.hole.pin, camera: camera.position, mood: (over < 0 ? 'great' : over === 0 ? 'good' : 'bad') as Mood, sorry: lost, ground: world.ground,
+      });
+    }
 
     // La barra ocupa el borde de abajo: la imagen se corre para arriba y la pelota queda a la vista.
     const [vw, vh] = [window.innerWidth, window.innerHeight];
