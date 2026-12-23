@@ -5,6 +5,8 @@ import { random, YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import { air, assemble, model, MOVE } from './kit';
 import type { Kit, Placed } from './kit';
+import { lighthouse, village, whales } from './wonders';
+import type { Wonder } from './wonders';
 import { VARYING_W } from './ground';
 import { palms, toLine } from './plants';
 import type { Palm } from './plants';
@@ -25,6 +27,7 @@ export function layProps(hole: Hole, scene: Scene, seed: number): Layout {
     near.push({ piece, x, z, y: piece === 'muelle' ? 0.1 : Math.max(-0.1, hole.height(x, z)), turn: turn * rad, size });
     keep.push({ x, z, r: (ROOM[piece] ?? 2) * size });
   }
+  if (scene.landmark?.file === 'faro') keep.push({ x: (scene.landmark.x + 4) * YARD, z: -(scene.landmark.y - 4) * YARD, r: 13 * scene.landmark.size }); // la torre y la casita
   // Piedras en la rompiente, de a dos o tres: siempre en el agua o al filo, donde la pelota ya se perdió.
   const r = random(seed + 31);
   const groups = low ? 5 : 9;
@@ -92,15 +95,18 @@ export function props(kit: Kit, lay: Layout): THREE.Mesh[] {
 }
 
 // La pieza que hace único al Hoyo. `update` recibe el tiempo en segundos.
-export async function landmark(scene: Scene, kit: Kit): Promise<{ group: THREE.Group; update(t: number): void } | null> {
+export async function landmark(hole: Hole, scene: Scene, kit: Kit): Promise<Wonder | null> {
   const l = scene.landmark;
   const m = l && (await model(l.file));
   if (!l || !m) return null;
+  if (l.file === 'palafito') return village(l, m, kit);
+  if (l.file === 'ballena') return whales(l, m, kit);
   const group = new THREE.Group();
   group.name = l.file;
   group.position.set(l.x * YARD, -l.sink, -l.y * YARD);
   group.rotation.y = l.turn * rad;
   group.scale.setScalar(l.size);
+  if (l.file === 'faro') return lighthouse(hole, group, m, l.sink);
   const body = new THREE.Mesh(m.geometry, l.file === 'cascada' ? m.material : soaked(m.material, l.file === 'galeon' ? 0.35 : 0.2));
   body.userData.noInk = l.file !== 'cascada';
   group.add(body);

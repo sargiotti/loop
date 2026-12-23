@@ -1,0 +1,134 @@
+// Las piezas propias de los Hoyos 4 a 6 (G-10): el pueblito sobre el agua, el faro y la ballena con su cría.
+import * as THREE from 'three';
+import { smooth, YARD } from '../../sim/hole';
+import type { Hole } from '../../sim/hole';
+import { air, assemble, MOVE, reduced } from './kit';
+import type { Kit, Model, Placed } from './kit';
+import type { Landmark } from './scenes';
+import { foamRings } from './water';
+
+export interface Wonder { group: THREE.Group; update(t: number): void }
+const rad = Math.PI / 180;
+
+// Cabañas iguales en una sola malla; cada techo con su tono de paja.
+export function village(l: Landmark, m: Model, kit: Kit): Wonder {
+  const tints = [0xffffff, 0xfff1dc, 0xf4ead8, 0xffe9d0, 0xf8f6ea];
+  const huts = [[l.x, l.y, l.turn, l.size] as const, ...(l.more ?? [])].map(([x, y, turn, size = l.size], i): Placed => ({ piece: 'hut', x: x * YARD, y: -l.sink, z: -y * YARD, turn: turn * rad, size, tint: tints[i % 5] }));
+  const mat = m.material.clone();
+  mat.userData = {};
+  mat.vertexColors = true;
+  const body = new THREE.Mesh(assemble(new Map([['hut', m.geometry]]), huts)!, mat);
+  body.name = 'palafitos';
+  body.castShadow = body.receiveShadow = true;
+  const group = new THREE.Group();
+  group.add(body, foamRings(kit, huts, m.geometry));
+  return { group, update: () => undefined };
+}
+
+// El faro en su loma. De día la linterna apenas destella cuando la lente te mira.
+export function lighthouse(hole: Hole, group: THREE.Group, m: Model, sink: number): Wonder {
+  group.position.y = hole.height(group.position.x, group.position.z) - sink;
+  const body = new THREE.Mesh(m.geometry, m.material);
+  body.castShadow = body.receiveShadow = true;
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uTime: air.time },
+    vertexShader: `uniform float uTime; varying vec2 vP; varying float vK;
+void main() {
+  vP = uv * 2.0 - 1.0; vec4 w = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0); vec3 to = cameraPosition - w.xyz;
+  vK = 0.22 + 0.78 * pow(abs(cos(atan(to.x, to.z) - uTime * ${(0.42 * MOVE).toFixed(3)})), 40.0);
+  vec4 v = viewMatrix * w; v.xyz += normalize(-v.xyz) * 3.4; v.xy += position.xy * (7.0 + 11.0 * vK); gl_Position = projectionMatrix * v;
+}`,
+    fragmentShader: `varying vec2 vP; varying float vK;
+void main() {
+  float r = length(vP), star = max(0.0, 1.0 - abs(vP.x * vP.y) * 90.0) * smoothstep(1.0, 0.1, r);
+  float a = (exp(-r * r * 9.0) * smoothstep(1.0, 0.6, r) + star * 0.45 * vK) * vK;
+  gl_FragColor = vec4(vec3(1.0, 0.90, 0.62) * a, a);
+  #include <colorspace_fragment>
+}`,
+  }));
+  glow.position.y = 0.765 * 26;
+  glow.userData.noInk = true;
+  glow.renderOrder = 3;
+  glow.frustumCulled = false;
+  group.add(body, glow);
+  return { group, update: () => undefined };
+}
+
+// La ballena y su cría: salen, soplan, pasean un rato y se van levantando la cola. Un paseo cada 34 s, sin apuro.
+const WALK = 34;
+export function whales(l: Landmark, m: Model, kit: Kit): Wonder {
+  const group = new THREE.Group();
+  const one = (size: number, late: number, dx: number, dz: number): ((t: number) => void) => {
+    const root = new THREE.Group();
+    root.rotation.y = l.turn * rad;
+    root.scale.setScalar(size);
+    const bend = { value: 0 };
+    const mat = m.material.clone();
+    mat.userData = {};
+    mat.customProgramCacheKey = () => 'golf-whale';
+    mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, { uTime: air.time, uBend: bend });
+      // La cola sube y baja, y las aletas acompañan. Donde toca el agua lleva un borde de espuma.
+      sh.vertexShader = 'uniform float uTime, uBend; varying float vSeaY; varying vec2 vSeaP;\n' + sh.vertexShader
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+  float tail = smoothstep(-0.5, -11.5, position.z); transformed.y += tail * tail * (uBend + 0.55 * sin(uTime * 1.3 + ${late.toFixed(1)}));
+  transformed.y += smoothstep(2.2, 5.5, abs(position.x)) * step(-3.0, position.z) * 0.5 * sin(uTime * 1.1 + ${late.toFixed(1)});`)
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 seaW = modelMatrix * vec4(transformed, 1.0); vSeaY = seaW.y; vSeaP = seaW.xz;');
+      sh.fragmentShader = 'uniform float uTime; varying float vSeaY; varying vec2 vSeaP;\n' + sh.fragmentShader
+        .replace('#include <opaque_fragment>', 'float lap = vSeaY - 0.16 - 0.10 * sin(vSeaP.x * 1.9 + uTime * 0.9) * sin(vSeaP.y * 1.7 - uTime * 0.7);\noutgoingLight = mix(outgoingLight, vec3(0.90, 0.97, 0.98), 1.0 - smoothstep(-0.05, 0.05, lap));\n#include <opaque_fragment>');
+    };
+    const body = new THREE.Mesh(m.geometry, mat);
+    body.name = 'ballena';
+    body.userData.noInk = true; // se deforma en el shader y ya trae su tinta pintada
+    body.rotation.order = 'YXZ';
+    // El soplido: un surtidor dibujado que mira siempre a la cámara, sube, se abre en dos y se deshace.
+    const jet = { value: 0 };
+    const spout = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), new THREE.ShaderMaterial({
+      transparent: true, side: THREE.DoubleSide, uniforms: { uTime: air.time, uK: jet, uFoam: { value: kit.foam } },
+      vertexShader: `varying vec2 vP;
+void main() {
+  vP = vec2(uv.x * 2.0 - 1.0, uv.y); vec4 w = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0); vec2 f = normalize(cameraPosition.xz - w.xz); float s = length(modelMatrix[1].xyz);
+  w.xyz += (vec3(f.y, 0.0, -f.x) * position.x * 6.4 + vec3(0.0, position.y * 6.8, 0.0)) * s; gl_Position = projectionMatrix * viewMatrix * w;
+}`,
+      fragmentShader: `uniform float uTime, uK; uniform sampler2D uFoam; varying vec2 vP;
+void main() {
+  float n = texture2D(uFoam, vec2(vP.x * 0.21, vP.y * 0.16 - uTime * 0.16)).b - 0.5, ax = abs(vP.x + n * 0.10);
+  float high = 0.92 * smoothstep(0.0, 0.22, uK) * (1.0 - 0.30 * smoothstep(0.55, 1.0, uK)), open = 0.25 + 0.55 * smoothstep(0.08, 0.60, uK);
+  float u = ax / open, arc = high * (0.80 + 0.20 * sin(min(u, 1.0) * 3.0) - 0.62 * u * u * u); // cada copete sube un poco y cae
+  float cap = (0.105 + 0.10 * n) * (1.0 - 0.55 * u) * smoothstep(0.0, 0.15, uK) - abs(vP.y - arc) * 0.8;
+  float stem = min(0.050 + 0.085 * vP.y + 0.10 * n - ax, arc - vP.y);
+  float d = max(u < 1.0 ? cap : -1.0, stem) - 0.17 * smoothstep(0.50, 1.0, uK) * (0.75 + n + 0.6 * (1.0 - vP.y)); // se deshace desde abajo
+  if (d < 0.0) discard;
+  gl_FragColor = vec4(mix(vec3(0.50, 0.86, 0.92), vec3(0.97, 1.0, 1.0), smoothstep(0.012, 0.020, d + 0.02 * n)), 1.0);
+  #include <colorspace_fragment>
+}`,
+    }));
+    spout.frustumCulled = false;
+    spout.renderOrder = 2; // después del mar
+    spout.userData.noInk = true;
+    const ring = foamRings(kit, [{ piece: '', x: 0, y: -l.sink, z: 0, turn: 0, size: 1 }], m.geometry);
+    root.add(body, spout, ring);
+    group.add(root);
+    const [sx, sz] = [Math.sin(l.turn * rad), Math.cos(l.turn * rad)];
+    return (time) => {
+      const t = reduced ? 8 : (time + WALK - 3 - late) % WALK;
+      const up = smooth(0, 4, t); // sale
+      const dive = smooth(15, 21, t); // y se va
+      const go = 1.5 * Math.min(t, 21);
+      root.visible = t < 22.5;
+      root.position.set((l.x * YARD) + dx + sx * go, 0, -l.y * YARD + dz + sz * go);
+      body.position.y = -l.sink - 5.5 * (1 - up) - 11 * dive * dive + 0.16 * Math.sin(time * 0.9 + late) * MOVE;
+      body.rotation.x = -0.16 * (1 - up) + 0.62 * smooth(14.5, 20, t); // nariz arriba al salir, abajo al hundirse
+      bend.value = 2.6 * smooth(15, 18.5, t) - 1.2 * smooth(18.5, 21, t);
+      const wet = smooth(2.2, 4.5, t) * (1 - smooth(15.5, 18.5, t));
+      ring.visible = wet > 0.02;
+      ring.scale.set(0.4 + 0.6 * wet, 1, 0.4 + 0.6 * wet);
+      // Dos soplidos por paseo.
+      jet.value = t > 4.5 && t < 7 ? (t - 4.5) / 2.5 : t > 11 && t < 13.5 ? (t - 11) / 2.5 : 0;
+      spout.visible = jet.value > 0 && !reduced;
+      spout.position.set(0, body.position.y + 3.0, 3.6);
+    };
+  };
+  const steps = [one(l.size, 0, 0, 0), one(l.size * 0.48, 1.7, 8.5, 5.5)];
+  return { group, update: (t) => steps.forEach((s) => s(t)) };
+}

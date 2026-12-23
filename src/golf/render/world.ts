@@ -145,7 +145,7 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
   const group = new THREE.Group();
   const scene = sceneOf(hole.def.id);
   const kit = await loadKit();
-  const own = await landmark(scene, kit);
+  const own = await landmark(hole, scene, kit);
   step(0.25);
   const lay = layProps(hole, scene, hole.def.seed);
   const spots = layPlants(hole, hole.def.seed, lay.keep);

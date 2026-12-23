@@ -33,12 +33,19 @@ export function sign(hole: Hole, scene: Scene): THREE.Mesh | null {
     g.strokeText(n, 92, H / 2 + 8);
     g.fillStyle = '#fffaf0';
     g.fillText(n, 92, H / 2 + 8);
+    // En un renglón si entra grande; si no, en dos.
     const name = holeName(hole.def.id);
-    let px_ = 82;
-    do g.font = `800 ${px_}px Golf, sans-serif`;
-    while (g.measureText(name).width > W - 196 && (px_ -= 3) > 24);
+    const fit = (lines: string[], most: number): number => {
+      let k = most;
+      do g.font = `800 ${k}px Golf, sans-serif`;
+      while (lines.some((l) => g.measureText(l).width > W - 196) && (k -= 3) > 24);
+      return k;
+    };
+    const cut = name.lastIndexOf(' ');
+    const lines = fit([name], 82) < 58 && cut > 0 ? [name.slice(0, cut), name.slice(cut + 1)] : [name];
+    const tall = fit(lines, lines.length > 1 ? 72 : 82);
     g.fillStyle = '#5c1e30';
-    g.fillText(name, 172 + (W - 190) / 2, H / 2 + 6);
+    lines.forEach((l, i) => g.fillText(l, 172 + (W - 190) / 2, H / 2 + 6 + (i - (lines.length - 1) / 2) * tall * 0.98));
     map.needsUpdate = true;
   };
   paint();
