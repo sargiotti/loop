@@ -3,8 +3,8 @@
 // Diestro: parado a la izquierda de la pelota. Espacio local: frente en +x, la bandera hacia -z, origen entre los pies.
 import * as THREE from 'three';
 import { loadModel } from '../../render/models';
-import { CLUBS, PUTTER } from '../sim/clubs';
-import { clubGeometry } from './club-models';
+import { PUTTER } from '../sim/clubs';
+import { clubGeometry, clubMaterial, kindOf } from './club-models';
 import type { ClubKind } from './club-models';
 
 export type Mood = 'great' | 'good' | 'bad';
@@ -40,7 +40,6 @@ const STANCE: Record<ClubKind, Stance> = {
   iron: { hands: [0.33, 0.7], reach: 0.76, off: 0.05, feet: 0.19, tilt: 37, hip: [-0.085, 0.75] },
   putter: { hands: [0.27, 0.72], reach: 0.5, off: 0.04, feet: 0.14, tilt: 40, hip: [-0.1, 0.76] },
 };
-const kindOf = (club: number): ClubKind => (club === PUTTER ? 'putter' : /^\dW$/.test(CLUBS[club].id) ? 'wood' : 'iron');
 
 // Posiciones clave del Golpe. Ángulos en grados dentro del plano del Golpe: + hacia atrás, - hacia la bandera.
 //  t, manos, palo, radio, k (cuánto queda de la postura inicial), fuera del plano (m), palo fuera del plano, pecho, cadera, peso (m), erguido, talón, giro sobre sí mismo
@@ -130,7 +129,7 @@ function build(model: THREE.Group, root: THREE.Group) {
   });
 
   // Un palo por tipo; se muestra el que está en la mano.
-  const metal = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const metal = clubMaterial(0.9);
   const setups = {} as Record<ClubKind, { stance: Stance; mesh: THREE.Mesh; length: number; pivot: THREE.Vector3; D: THREE.Vector3; T: THREE.Vector3; N: THREE.Vector3; r: number; e: number; g: number }>;
   for (const kind of ['wood', 'iron', 'putter'] as const) {
     const st = STANCE[kind];
@@ -144,7 +143,7 @@ function build(model: THREE.Group, root: THREE.Group) {
     hands.copy(pivot).addScaledVector(D, r).addScaledVector(N, e);
     const shaft = spot.clone().sub(hands);
     const length = shaft.length();
-    const mesh = new THREE.Mesh(clubGeometry(kind, length, Math.asin(-shaft.y / length)), metal);
+    const mesh = new THREE.Mesh(clubGeometry({ wood: 0, iron: 6, putter: PUTTER }[kind], length, Math.asin(-shaft.y / length)), metal);
     mesh.castShadow = true;
     mesh.frustumCulled = false;
     mesh.visible = false;

@@ -2,16 +2,14 @@
 // Solo trabaja al cambiar de palo, mientras gira hasta quedar de frente; después es una imagen quieta.
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CLUBS, PUTTER } from '../sim/clubs';
-import { clubGeometry } from './club-models';
-import type { ClubKind } from './club-models';
+import { clubGeometry, clubMaterial, kindOf } from './club-models';
 
 const TURN = 0.34; // s de giro
 const LENGTH = 0.62; // largo de la vara: se ve solo la punta
-const IRON = CLUBS.findIndex((c) => c.id === '4I');
 const INK = 0x2f2340;
-const kindOf = (i: number): ClubKind => (i === PUTTER ? 'putter' : i < IRON ? 'wood' : 'iron');
-const within = (i: number): number => (i === PUTTER ? 0 : i < IRON ? i / (IRON - 1) : (i - IRON) / (PUTTER - 1 - IRON));
+const INKED = 0.0026; // grosor de la tinta
+// Cómo se muestra cada tipo: inclinación, giro y corrimiento al costado (asomando hacia arriba y hacia la derecha).
+const POSE = { wood: [-0.42, 0.3, -0.022, 0.012], iron: [-0.4, 0.12, -0.016, 0.018], putter: [-0.5, 0.3, -0.014, 0.012] } as const;
 
 export function createClubView(renderer: THREE.WebGLRenderer) {
   const canvas = document.createElement('canvas');
@@ -24,10 +22,14 @@ export function createClubView(renderer: THREE.WebGLRenderer) {
   camera.position.set(0, 0, 2);
   // Al dibujar fuera de la pantalla, Three deja los colores sin pasar a sRGB.
   const direct = <M extends THREE.Material>(m: M): M => {
-    m.onBeforeCompile = (s) => (s.fragmentShader = s.fragmentShader.replace('#include <colorspace_fragment>', 'gl_FragColor = sRGBTransferOETF(gl_FragColor);'));
+    const before = m.onBeforeCompile;
+    m.onBeforeCompile = (s, r) => {
+      before.call(m, s, r);
+      s.fragmentShader = s.fragmentShader.replace('#include <colorspace_fragment>', 'gl_FragColor = sRGBTransferOETF(gl_FragColor);');
+    };
     return m;
   };
-  const metal = direct(new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const metal = direct(clubMaterial(1));
   const line = direct(new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide }));
   const roll = new THREE.Group(); // hacia dónde asoma
   const spin = new THREE.Group(); // gira sobre la vara
@@ -36,12 +38,12 @@ export function createClubView(renderer: THREE.WebGLRenderer) {
   const clubOf = (i: number): THREE.Group => {
     let c = made.get(i);
     if (!c) {
-      const geo = clubGeometry(kindOf(i), LENGTH, 0.98, within(i));
+      const geo = clubGeometry(i, LENGTH, 0.98);
       const shell = new THREE.BufferGeometry().setAttribute('position', geo.attributes.position.clone());
       const smooth = mergeVertices(shell, 1e-4);
       smooth.computeVertexNormals();
       const [p, n] = [smooth.attributes.position, smooth.attributes.normal];
-      for (let v = 0; v < p.count; v++) p.setXYZ(v, p.getX(v) + n.getX(v) * 0.0036, p.getY(v) + n.getY(v) * 0.0036, p.getZ(v) + n.getZ(v) * 0.0036);
+      for (let v = 0; v < p.count; v++) p.setXYZ(v, p.getX(v) + n.getX(v) * INKED, p.getY(v) + n.getY(v) * INKED, p.getZ(v) + n.getZ(v) * INKED);
       c = new THREE.Group().add(new THREE.Mesh(geo, metal), new THREE.Mesh(smooth, line));
       c.position.y = -LENGTH;
       made.set(i, c);
@@ -107,11 +109,11 @@ export function createClubView(renderer: THREE.WebGLRenderer) {
       if (!dirty || shown < 0) return;
       const t = Math.min(1, Math.max(0, (now - from) / 1000 / TURN));
       const back = 1 - t;
-      const wood = kindOf(shown) === 'wood';
       roll.rotation.z = side ? -1.12 : -0.2;
-      roll.rotation.x = wood ? -0.5 : kindOf(shown) === 'putter' ? -0.55 : 0.12;
-      roll.position.set(side ? 0.035 : 0.0, side ? 0.0 : 0.035 - 0.05 * back * back, 0);
-      spin.rotation.y = (wood ? 0.5 : 0.35) + Math.PI - back * back * back * 2.6;
+      const [tilt, turn, up, across] = POSE[kindOf(shown)];
+      roll.rotation.x = tilt;
+      roll.position.set(side ? across : up, side ? 0.02 : 0.035 - 0.05 * back * back, 0);
+      spin.rotation.y = turn + Math.PI - back * back * back * 2.6;
       draw();
       dirty = t < 1;
     },
