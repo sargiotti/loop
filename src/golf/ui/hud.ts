@@ -79,7 +79,7 @@ const CSS = `
   .gh-ball{width:66px;height:66px}.gh-ball::after{inset:33px 9px auto}.touch .gh-hit{width:96px;height:96px}
   .gh-pin b{font-size:28px}.gh-wind svg{width:32px;height:32px}.gh-wind b{font-size:21px}.gh-map canvas{height:96px}.gh-hole b{font-size:20px}.gh-box{padding:6px 10px}
 }
-@media(max-width:700px) and (orientation:portrait){.gbar{width:calc(100vw - 24px);left:50%;bottom:calc(140px + var(--sb))}.gh-tip{top:calc(var(--p) + var(--st) + 150px);white-space:normal;width:60vw;text-align:center}}
+@media(max-width:700px) and (orientation:portrait){.gh-club{width:154px}.gh-club .ui-icon{width:34px;height:40px}.gh-act{gap:7px}.touch .gh-hit{width:92px;height:92px}.gbar{width:calc(100vw - 24px);left:50%;bottom:calc(140px + var(--sb))}.gh-tip{top:auto;bottom:calc(224px + var(--sb))}}
 `;
 const ARROW = '<svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M0-17 11 1H4v15h-8V1h-7z" fill="currentColor" stroke="#0e1012" stroke-width="2" stroke-linejoin="round"/></svg>';
 const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="3.4" fill="currentColor"/></svg>';

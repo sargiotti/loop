@@ -177,8 +177,11 @@ export function startGolf(root: HTMLElement): void {
     heading += rad;
     refreshAim();
   };
-  function tap(at: number): void {
+  function tap(when: number): void {
     if (!s) return;
+    // La hora del toque, salvo que el navegador use otro reloj para los eventos.
+    const now = performance.now();
+    const at = Math.abs(now - when) < 500 ? when : now;
     if (phase === 'intro' && clock > 0.4) return nextShot(true);
     if (phase === 'flight') return void (fast = true);
     if (phase === 'aim') {
@@ -397,13 +400,14 @@ export function startGolf(root: HTMLElement): void {
         cam.want([aim.x + ox, aim.y + 44, aim.z + oz], [aim.x + lx, aim.y, aim.z + lz]);
         cam.update(dt, hole, 5, 5, 50);
       } else if (putting()) {
-        const [ox, oz] = f(heading, -3.6, 1.05);
+        const [ox, oz] = f(heading, camera.aspect < 1 ? -4.8 : -3.6, camera.aspect < 1 ? 0.4 : 1.05);
         const [lx, lz] = f(heading, clamp(pinDistance(s) * 0.45, 1.2, 7), 0.1);
         cam.want([b.x + ox, ground + 1.75, b.z + oz], [b.x + lx, hole.height(b.x + lx, b.z + lz) - 0.1, b.z + lz]);
         cam.update(dt, hole, 7, 7, 46);
       } else {
-        const [ox, oz] = f(heading, -5.6, 0.7);
-        const [lx, lz] = f(heading, 14, 0.3);
+        const tall = camera.aspect < 1; // teléfono parado: más lejos y centrado entre quien pega y la pelota
+        const [ox, oz] = f(heading, tall ? -7.2 : -5.6, tall ? -0.1 : 0.7);
+        const [lx, lz] = f(heading, 14, tall ? -0.1 : 0.3);
         cam.want([b.x + ox, ground + 2.5, b.z + oz], [b.x + lx, ground + 0.55, b.z + lz]);
         cam.update(dt, hole, 8, 8, 50);
       }
@@ -528,6 +532,12 @@ export function startGolf(root: HTMLElement): void {
     dummy.root.visible = !(overhead && phase === 'aim');
     dummy.pose({ x: stand.x, y: s.hole.height(stand.x, stand.z) + BALL_R, z: stand.z }, heading, club0, putting(), time);
 
+    // En pantallas chicas la barra ocupa mucho: la imagen se corre para arriba y la pelota queda a la vista.
+    const [vw, vh] = [window.innerWidth, window.innerHeight];
+    const small = vh <= 480 || vw < vh;
+    lift += ((active && small && !overhead ? vh * (vw < vh ? 0.09 : 0.15) : 0) - lift) * (1 - Math.exp(-6 * dt));
+    if (lift > 0.5) camera.setViewOffset(vw, vh, 0, lift, vw, vh);
+    else if (camera.view?.enabled) camera.clearViewOffset();
     frameCamera(dt);
     world.update(time, camera);
     marks.update({ ball: s.ball, ...shown }, s.hole, camera, time, putting());
@@ -541,6 +551,7 @@ export function startGolf(root: HTMLElement): void {
     ink.render();
   }
   let aimHold = 0;
+  let lift = 0; // px
   const barAt = { zone: 1, reach: 1, bend: 0, pin: 0 };
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);

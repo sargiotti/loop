@@ -64,6 +64,18 @@ export function suggest(s: PlayState): { heading: number; club: number; distance
       const left = Math.hypot(wx - hole.pin.x, wz - hole.pin.z) / YARD;
       if (d > 45 && d < reach(s, longest) && left < pin - 25) [tx, tz, distance] = [wx, wz, d];
     }
+    // Quedó cerca de ese punto (un Golpe corto): si más adelante hay dónde picar, conviene avanzar en vez de dar un pasito.
+    if (distance < reach(s, longest) * 0.6) {
+      const next = headingTo(s, hole.pin.x, hole.pin.z);
+      for (let i = longest; i < PUTTER; i++) {
+        const d = reach(s, i) * 0.95;
+        if (d < distance + 20) break;
+        const [x, z] = [ball.x + Math.sin(next) * d * YARD, ball.z - Math.cos(next) * d * YARD];
+        if (hole.surface(x, z) !== 'fairway') continue;
+        [tx, tz, distance] = [x, z, d];
+        break;
+      }
+    }
   }
   const lift = (hole.height(tx, tz) - (ball.y - BALL_R)) / YARD;
   const need = distance + lift * 0.9; // cuesta arriba pide más palo
