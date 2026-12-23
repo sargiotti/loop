@@ -207,6 +207,14 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
   };
   interface Spot { x: number; y: number; z: number; yaw: number; k: number; tilt?: [number, number]; light?: number[] }
   const eyes: THREE.MeshBasicMaterial[] = [];
+  // De cerca, la textura de las tallas no alcanza: se le suma el grano de la roca. Y los carteles se leen aunque estén a contraluz.
+  const STONE = new Set(['guardian', 'portal', 'totem', 'columna']);
+  const SIGNS = new Set(['flecha', 'cartel']);
+  const stoneDetail = { flip: false, pars: 'uniform sampler2D tRoca;\n', uniforms: { tRoca: { value: roca } }, color: /* glsl */ `
+    vec3 dn = pow(abs(normalize(vWN)), vec3(5.0)); dn /= dn.x + dn.y + dn.z; vec3 dq = vWP / 4.2;
+    vec3 dt = texture2D(tRoca, dq.zy).rgb * dn.x + texture2D(tRoca, dq.xz).rgb * dn.y + texture2D(tRoca, dq.xy).rgb * dn.z;
+    diffuseColor.rgb *= mix(1.0, clamp(dot(dt, vec3(0.35, 0.45, 0.2)) / 0.343, 0.35, 1.5), 0.75);` };
+  const signGlow = { flip: false, glow: 'outgoingLight += diffuseColor.rgb * 0.55 * smoothstep(0.16, 0.42, max(diffuseColor.r, diffuseColor.g));' };
   const place = (model: THREE.Group, key: string, spots: Spot[], eye = 0x7ffcff): THREE.InstancedMesh[] => {
     const out: THREE.InstancedMesh[] = [];
     model.updateMatrixWorld(true);
@@ -218,7 +226,7 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
       const map = (src.material as THREE.MeshStandardMaterial).map;
       if (map) map.anisotropy = 8;
       const shine = o.name === 'brillo';
-      const mat = shine ? new THREE.MeshBasicMaterial({ color: eye }) : litMaterial(`talla-${key}`, { map }, { flip: false });
+      const mat = shine ? new THREE.MeshBasicMaterial({ color: eye }) : litMaterial(`talla-${key}`, { map }, STONE.has(key) ? stoneDetail : SIGNS.has(key) ? signGlow : { flip: false });
       if (shine) {
         mat.userData.base = new THREE.Color(eye).multiplyScalar(2.1);
         eyes.push(mat as THREE.MeshBasicMaterial);
@@ -279,7 +287,13 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
   for (const s of [-66, -52, -16, 12, 54, 72]) for (const sg of [1, -1]) if (r() > 0.2) stand(side(s, sg, 6 + 3 * r(), 1, 0.75 + 0.3 * r(), r() * 6, [0.06 * (r() - 0.5), 0.1 * (r() - 0.5)]));
   for (let s = 70; s < 300; s += 34) for (const sg of [1, -1]) if (r() > 0.35) stand(side(s, sg, 9 + 6 * r(), 7, 1.1 + 0.5 * r(), r() * 6, [0.5 * (r() - 0.5), 0.5 * (r() - 0.5)], MAR)); // ruinas hundidas
   place(columna, 'columna', cols);
-  place(galeon, 'galeon', [{ x: -150, y: 0.4, z: -36, yaw: 2.75, k: 0.95, tilt: [-0.07, 0.24], light: [0.95, 0, 0, 0] }], 0xffc45a);
+  // El hundido de la laguna, y otro anclado mar adentro frente a la recta de largada.
+  const bow = at(70);
+  const offshore = [-1, 1].find((sg) => { const p = beside(110, sg * 75, 0, 1); return ground(p.x, p.z, 60) < mundo.water - 1; }) ?? 1;
+  place(galeon, 'galeon', [
+    { x: -150, y: 0.4, z: -36, yaw: 2.75, k: 0.95, tilt: [-0.07, 0.24], light: [0.95, 0, 0, 0] },
+    { x: bow.x + bow.tx * 165 + bow.tz * offshore * 52, y: mundo.water - 0.6, z: bow.z + bow.tz * 165 - bow.tx * offshore * 52, yaw: Math.atan2(bow.tz, -bow.tx) + 0.5, k: 1.3, light: [0.95, 0, 0, 0] },
+  ], 0xffc45a);
   const torches: { x: number; y: number; z: number }[] = [];
   const torch = (s: number, sg: number, branch = 0, out = 2.6): void => {
     const p = side(s, sg, out, 0.2, 1, 0, undefined, branch);

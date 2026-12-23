@@ -25,6 +25,7 @@ const PARS = /* glsl */ `
 varying vec4 vRoad; // s, lateral, clase, posición de borde a borde (-1..1)
 uniform sampler2D tLosa, tRoca;
 uniform vec2 uZones[${ZONES.length}];
+uniform vec4 uEnds; // piso de la principal al empezar y al terminar el camino, y su s de punta a punta
 uniform vec4 uFlow; // s0, s1, vaivén y largo del hilo de la corriente
 vec3 roadGlow = vec3(0.0);
 float line(float d, float w, float f) { return clamp((w - d) / f + 0.5, 0.0, 1.0) * min(1.0, 2.0 * w / f); }
@@ -85,7 +86,8 @@ vec3 floorOf(float kind, vec2 p, vec2 f) {
     c = mix(c, vec3(0.15, 0.125, 0.115), smoothstep(2.2, 0.6, abs(abs(p.y) - 2.6)) * 0.45);
     float crack = smoothstep(0.075 + fw, 0.075 - fw, gap), beat = smoothstep(0.35, 0.75, iNoise(g * 0.16 + vec2(uTime * 0.12, -uTime * 0.08)));
     float fire = crack * mix(smoothstep(0.30, 0.70, beat) * smoothstep(0.05, 0.60, 0.8 * abs(vRoad.w) + 1.1 * (iNoise(g * 0.09 + 5.0) - 0.35)), 0.35 + 0.65 * beat, hot);
-    roadGlow = vec3(2.6, 0.62, 0.07) * fire + hot * vec3(0.16, 0.035, 0.0) * smoothstep(0.34, 0.06, gap) * beat;
+    float core = smoothstep(0.045 + fw, 0.012, gap);
+    roadGlow = mix(vec3(1.25, 0.15, 0.005), vec3(1.9, 0.74, 0.06), core * (0.35 + 0.65 * beat)) * fire + hot * vec3(0.16, 0.035, 0.0) * smoothstep(0.34, 0.06, gap) * beat;
     return c * (1.0 - 0.75 * crack);
   }
   if (kind < 3.5) return water(p.x, p.y, f);
@@ -140,11 +142,21 @@ const BODY = /* glsl */ `
       edge = min(edge, abs(s - from));
     }
 #else
-    float edge = 1e3;
-    kind = float(ROUTE);
+    // En las puntas, el piso del camino se deshace en el de la principal en vez de cortarse a regla.
+    float tip = min(p.x - uEnds.z, uEnds.w - p.x) - 0.8 - 5.0 * iNoise(vWP.xz * 0.42) - 1.2 * iNoise(vWP.xz * 1.7), next = p.x < 0.5 * (uEnds.z + uEnds.w) ? uEnds.x : uEnds.y;
+    bool wet = next > 2.5 && next < 3.5;
+    float edge = wet ? 1e3 : abs(tip);
+    kind = tip < 0.0 && !wet ? next : float(ROUTE);
 #endif
     vec3 c = floorOf(kind, p, f);
     c *= 1.0 - 0.45 * line(edge, 0.16, f.x);
+#if ROUTE >= 0
+    if (wet) { // sale del río: mojado, con un filo de espuma
+      float damp = smoothstep(0.05, -0.05, tip);
+      c = mix(mix(c, c * vec3(0.34, 0.52, 0.56) + vec3(0.0, 0.03, 0.035), damp), vec3(0.60, 0.76, 0.73), smoothstep(0.42, 0.30, abs(tip + 0.25 * sin(uTime * 1.3 + p.y * 0.6))));
+      roadGlow *= 1.0 - damp;
+    }
+#endif
     float rim = abs(p.y) * (1.0 / max(abs(vRoad.w), 0.02) - 1.0); // m hasta el borde
     c *= 1.0 - 0.30 * smoothstep(1.9, 0.4, rim) * step(kind, 2.9) ;
 #if ROUTE < 0
@@ -174,10 +186,16 @@ export async function createIslaRoad(track: Track): Promise<THREE.Group> {
   const uniforms = { tLosa: { value: losa }, tRoca: { value: roca }, uZones: { value: ZONES.map(([s, k]) => new THREE.Vector2(s, k)) }, uFlow: { value: new THREE.Vector4(flow.s0, flow.s1, flow.sway, flow.len) } };
   const light = createLightField(track);
   const mats = new Map<number, THREE.Material>();
+  const mainKind = (s: number): number => ZONES.reduce((k, [from, kind]) => (s >= from ? kind : k), ZONES[0][1]);
+  const ends = (route: number): THREE.Vector4 => {
+    const br = track.branches.find((b, i) => i > 0 && ROUTE_KIND[b.id] === route);
+    const span = br && (mundo as unknown as Record<string, number[]>)[br.id];
+    return span ? new THREE.Vector4(mainKind(span[0]), mainKind(span[1]), br.from, br.from + br.length) : new THREE.Vector4();
+  };
   const dress = (route: number): THREE.Material => {
     let m = mats.get(route);
     if (m) return m;
-    m = litMaterial(`calle${route}`, { vertexColors: true }, { vert: 'attribute vec4 road;\nvarying vec4 vRoad;\n', vertMain: 'vRoad = road;', pars: PARS, uniforms, color: BODY, glow: 'outgoingLight += roadGlow;', flip: false });
+    m = litMaterial(`calle${route}`, { vertexColors: true }, { vert: 'attribute vec4 road;\nvarying vec4 vRoad;\n', vertMain: 'vRoad = road;', pars: PARS, uniforms: { ...uniforms, uEnds: { value: ends(route) } }, color: BODY, glow: 'outgoingLight += roadGlow;', flip: false });
     m.defines = { ...m.defines, ROUTE: route };
     m.userData.inkNormal = floorInk();
     mats.set(route, m);
