@@ -15,6 +15,7 @@ export interface HudActions {
   view(): void;
   pause(): void;
 }
+export interface Label { x: number; y: number; text: string } // px; `y` es el borde de abajo
 export interface HudView {
   hole: number; par: number; length: number; stroke: number; versus: number;
   wind: number; windAngle: number; // m/s y ángulo relativo a la mira (0 = a favor)
@@ -31,7 +32,7 @@ const CSS = `
 .gh-top{position:absolute;top:var(--t);left:var(--l);display:flex;align-items:center;gap:12px}
 .gh-hole{display:flex;align-items:center;min-height:50px;padding:5px 18px;line-height:1.15}
 .gh-hole b{display:block;font-weight:800;font-size:21px;line-height:1.05}
-.gh-hole span{display:block;color:var(--soft);font-size:16px}
+.gh-hole span{display:block;color:var(--soft);font-size:16px}.gh-hole i{font-style:normal}
 .gh-hole>div+div{margin-left:16px;padding-left:16px;border-left:2px solid var(--edge)}
 .gh-eye{position:absolute;top:var(--t);right:var(--r)}
 .gw{position:absolute;right:calc(var(--r) + 4px);bottom:var(--b);width:112px;height:112px}
@@ -67,9 +68,15 @@ const CSS = `
 .gh-title.on{opacity:1}
 .gh-title b{display:block;font:800 clamp(50px,13vmin,112px)/1 var(--gf);-webkit-text-stroke:.13em var(--plum)}
 .gh-title span{font:800 clamp(21px,4.4vmin,32px)/1.2 var(--gf);-webkit-text-stroke:.24em var(--plum);paint-order:stroke fill}
-/* Con el dedo: botón de pegar abajo a la derecha y el viento arriba, bajo el ojo. */
+/* Con el dedo: los datos del Hoyo en un renglón y casi sin fondo, botón de pegar abajo a la derecha y el viento arriba, bajo el ojo. */
+.touch .gh .gf-rnd{width:44px;height:44px}
+.touch .gh-top{gap:8px}.touch .gh-top>*{background:rgba(255,253,249,.72);box-shadow:none}
+.touch .gh-hole{min-height:30px;padding:0 10px;border-radius:9px;white-space:nowrap}
+.touch .gh-hole>div{display:flex;align-items:baseline;gap:6px}.touch .gh-hole>div+div{margin-left:9px;padding-left:9px;border-color:rgba(84,66,92,.22)}
+.touch .gh-hole b,.touch .gh-hole span{color:var(--plum);font-size:14px;line-height:1.2}
+.touch .gh-hole .more{display:none}
 .touch .gh-hit{display:block;position:absolute;right:var(--r);bottom:calc(var(--b) + 4px)}
-.touch .gw{top:calc(var(--t) + 58px);bottom:auto;right:calc(var(--r) + 2px);width:88px;height:88px}
+.touch .gw{top:calc(var(--t) + 54px);bottom:auto;right:calc(var(--r) + 2px);width:88px;height:88px}
 @media(max-width:1120px),(max-height:480px){
   .gh-hole{min-height:48px;padding:4px 13px}.gh-hole b{font-size:18px}.gh-hole span{font-size:14px}.gh-hole>div+div{margin-left:11px;padding-left:11px}
   .gh-ball{width:80px;height:80px;border-width:7px}
@@ -84,6 +91,12 @@ const CSS = `
   .gbar{width:calc(100vw - 16px);left:8px;bottom:calc(var(--b) + 106px)}
   .gh-tip{top:auto;bottom:calc(var(--b) + 212px)}
   .touch .gh-hit{width:96px;height:96px}
+  .touch .gh-left{right:calc(var(--r) + 104px)}.gh-left>div{flex:1;min-width:0}
+  .gh-club>div{flex:1;min-width:0;overflow:hidden}.gh-club b{overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:380px) and (orientation:portrait){
+  .touch .gh-hit{width:84px;height:84px;font-size:20px}.touch .gh-left{right:calc(var(--r) + 90px);gap:6px}
+  .gh-ball{width:70px;height:70px}.gh-club b{font-size:15px}
 }
 `;
 const ARROW = '<svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M0-17 12 1H5v15H-5V1h-7z" fill="#3f93e4" stroke="#54425c" stroke-width="3" stroke-linejoin="round"/></svg>';
@@ -162,10 +175,23 @@ export function createHud(root: HTMLElement, actions: HudActions) {
   const pop = h('div', 'gh-pop');
   const tag = h('div', 'gh-tag');
   const land = h('div', 'gh-tag land');
-  const place = (e: HTMLElement, p: { x: number; y: number; text: string } | null): void => {
-    e.style.display = p ? '' : 'none';
-    if (!p) return;
-    e.textContent = p.text;
+  // Los cartelitos van adonde apuntan, pero sin salirse ni taparse con lo que está fijo ni entre ellos.
+  let room: { top: number; floor: number; wind: DOMRect } | null = null; // lugar libre; se mide de nuevo si cambia la pantalla
+  window.addEventListener('resize', () => (room = null));
+  const TAG = 30; // alto
+  const GAP = 6;
+  const fit = (e: HTMLElement, p: Label): { x: number; y: number; w: number } => {
+    e.style.display = '';
+    if (e.textContent !== p.text) e.textContent = p.text;
+    room ??= { top: top.getBoundingClientRect().bottom + GAP * 2 + TAG, floor: Math.min(bar.canvas.getBoundingClientRect().top + 8, left.getBoundingClientRect().top - GAP, hit.offsetParent ? hit.getBoundingClientRect().top - GAP : Infinity), wind: wind.el.getBoundingClientRect() };
+    const w = e.offsetWidth;
+    const x = Math.min(window.innerWidth - w / 2 - GAP, Math.max(w / 2 + GAP, p.x));
+    let y = Math.min(room.floor, Math.max(room.top, p.y));
+    const { left: l, top: t0, bottom: b0 } = room.wind;
+    if (x + w / 2 > l - GAP && y > t0 - GAP && y - TAG < b0 + GAP) y = t0 < window.innerHeight / 2 ? b0 + GAP + TAG : t0 - GAP;
+    return { x, y, w };
+  };
+  const put = (e: HTMLElement, p: { x: number; y: number }): void => {
     e.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`;
   };
   const title = h('div', 'gf gh-title');
@@ -176,8 +202,8 @@ export function createHud(root: HTMLElement, actions: HudActions) {
   let last: HudView | null = null;
   const set = (v: HudView): void => {
     last = v;
-    holeText.replaceChildren(h('b', '', `${t('golfHole')} ${v.hole}`), h('span', '', `${t('golfPar')} ${v.par} · ${v.length} y`));
-    strokeText.replaceChildren(h('b', '', `${t('golfStroke')} ${v.stroke}`), h('span', '', `${t('golfTotal')}: ${toPar(v.versus)}`));
+    holeText.replaceChildren(h('b', '', `${t('golfHole')} ${v.hole}`), h('span', '', `${t('golfPar')} ${v.par}`, h('i', 'more', ` · ${v.length} y`)));
+    strokeText.replaceChildren(h('b', '', `${t('golfStroke')} ${v.stroke}`), h('span', v.versus ? '' : 'more', h('i', 'more', `${t('golfTotal')}: `), toPar(v.versus)));
     wind.set(v.wind, v.windAngle);
     clubText.textContent = clubName(v.club);
     clubReach.textContent = `${v.reach < 20 ? v.reach : Math.round(v.reach)} y`;
@@ -229,9 +255,20 @@ export function createHud(root: HTMLElement, actions: HudActions) {
       if (name !== null) title.replaceChildren(h('b', '', name), h('span', '', sub));
       title.classList.toggle('on', name !== null);
     },
-    // Cartelito sobre la bandera, en píxeles; null = no se ve.
-    tag: (p: { x: number; y: number; text: string } | null): void => place(tag, p),
-    land: (p: { x: number; y: number; text: string } | null): void => place(land, p),
+    // Cartelitos de la bandera y de dónde cae el Golpe; null = no se ve. El segundo va del lado contrario a la bandera: arriba o abajo de su marca.
+    labels(flag: Label | null, fall: Label | null): void {
+      const a = flag && fit(tag, flag);
+      const b = fall && fit(land, { ...fall, y: fall.y + (a && a.y > fall.y ? -14 : 48) });
+      if (a && b && Math.abs(a.x - b.x) < (a.w + b.w) / 2 + GAP && Math.abs(a.y - b.y) < TAG + GAP) {
+        const under = Math.max(a.y, b.y - 1) + TAG + GAP;
+        if (under <= room!.floor) b.y = under;
+        else a.y = b.y - TAG - GAP;
+      }
+      if (a) put(tag, a);
+      else tag.style.display = 'none';
+      if (b) put(land, b);
+      else land.style.display = 'none';
+    },
   };
 }
 export type GolfHud = ReturnType<typeof createHud>;

@@ -24,13 +24,14 @@ import { createDummy } from './render/dummy';
 import { createGolfCamera } from './render/camera';
 import { createGolfAudio } from './audio';
 import { createHud } from './ui/hud';
+import type { Label } from './ui/hud';
 import { createHoleLoading } from './ui/loading';
 import { createCard } from './ui/card';
 import type { CardData } from './ui/card';
 import { createClub } from './ui/club';
 import { createOptions } from './ui/options';
 import { COURSES, parOf } from './courses';
-import { saveRound } from './records';
+import { saveRound, saveShots, shotsHit } from './records';
 import { holeName, lieName, termName } from './ui/text';
 
 const MIN_LOADING = 1700; // ms: que se alcance a leer
@@ -39,7 +40,7 @@ const SETTLE = 1.15; // s entre que la pelota se queda quieta y el próximo Golp
 const HOLED = 3.1; // s de festejo antes de la tarjeta
 const DROP = 0.2; // s que tarda la pelota en llegar al fondo del Hoyo
 const HAZE = 0xcdeef5; // aire del horizonte
-const HELP_SHOTS = 3; // Golpes con la ayuda a la vista; después está en la pausa
+const HELP_SHOTS = 3; // la ayuda sale solo en los primeros Golpes de todos; después está en la pausa
 
 type Phase = 'club' | 'loading' | 'intro' | 'aim' | 'swing' | 'flight' | 'settle' | 'holed' | 'card';
 
@@ -116,7 +117,7 @@ export function startGolf(root: HTMLElement): void {
   let s: PlayState | null = null;
   let phase: Phase = 'club';
   let paused = false;
-  let shots = 0; // Golpes dados desde que se abrió el juego
+  let shots = shotsHit(); // hasta HELP_SHOTS
   let clock = 0; // s desde que empezó la fase
   let heading = 0;
   let club = 0;
@@ -277,7 +278,7 @@ export function startGolf(root: HTMLElement): void {
     marks.clearTrail(j.quality === 'perfect');
     Object.assign(prev, { x: s.ball.x, y: s.ball.y, z: s.ball.z });
     struck = acc = 0;
-    shots++;
+    if (shots < HELP_SHOTS) saveShots(++shots);
     lost = holedCut = false;
     go('flight');
     if (world) marks.aim(meant, s.hole, world.ground, putt, true);
@@ -586,13 +587,13 @@ export function startGolf(root: HTMLElement): void {
       aimHold = turn ? aimHold + dt : 0;
       const pace = (putting() ? 0.07 : 0.1) + Math.min(1, aimHold / 0.9) ** 2 * (putting() ? 0.35 : 0.75); // toque corto = ajuste fino
       if (turn) turnAim(turn * pace * dt * (held.has('ShiftLeft') || held.has('ShiftRight') ? 0.35 : 1));
-      hud.tip(overhead ? t(touch ? 'golfHelpViewTouch' : 'golfHelpView') : shots < HELP_SHOTS ? t(touch ? 'golfHelpTouch' : 'golfHelp') : '');
+      hud.tip(shots < HELP_SHOTS && !overhead ? t(touch ? 'golfHelpTouch' : 'golfHelp') : '');
     }
     let x: number | null = null;
     if (phase === 'swing') {
       const c = cursorAt(now - swingAt);
       x = c.x;
-      hud.tip(power === null ? t('golfTapPower') : t('golfTapImpact'));
+      hud.tip(shots < HELP_SHOTS ? t(power === null ? 'golfTapPower' : 'golfTapImpact') : '');
       if (power === null && c.going === 'down' && c.x <= 0.02) {
         // Volvió sin fijar la fuerza: no cuenta.
         go('aim');
@@ -660,7 +661,8 @@ export function startGolf(root: HTMLElement): void {
 
     // La barra ocupa el borde de abajo: la imagen se corre para arriba y la pelota queda a la vista.
     const [vw, vh] = [window.innerWidth, window.innerHeight];
-    lift += ((active && eye < 0.5 ? vh * (vw < vh ? 0.13 : 0.15) : 0) - lift) * (1 - Math.exp(-6 * dt));
+    const raise = !active ? 0 : eye < 0.5 ? (vw < vh ? 0.13 : 0.15) : vw < vh ? 0.18 : vh <= 480 ? 0.1 : 0;
+    lift += (vh * raise - lift) * (1 - Math.exp(-6 * dt));
     if (lift > 0.5) camera.setViewOffset(vw, vh, 0, lift, vw, vh);
     else if (camera.view?.enabled) camera.clearViewOffset();
     frameCamera(dt);
@@ -669,11 +671,13 @@ export function startGolf(root: HTMLElement): void {
     marks.update({ ball: s.ball, ...shown }, s.hole, world.ground, camera, time, putting());
     fx.update(dt, vh * renderer.getPixelRatio());
     // Dónde cae y en qué piso, con el ojo de águila
+    let fall: Label | null = null;
     if (eye > 0.6 && aim && !putting()) {
       pinAt.set(aim.x, aim.y, aim.z).project(camera);
-      hud.land({ x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh + 48, text: `${Math.round(aim.d)} y · ${lieName(s.hole.surface(aim.x, aim.z))}` });
-    } else hud.land(null);
+      fall = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${Math.round(aim.d)} y · ${lieName(s.hole.surface(aim.x, aim.z))}` };
+    }
     // Cartelito de la bandera: cuánto falta y si está más arriba o más abajo. Si la bandera se sale de la pantalla, queda en el borde.
+    let flag: Label | null = null;
     const { pin } = s.hole;
     const far = clamp(camera.position.distanceTo(pinAt.set(pin.x, pin.y, pin.z)) / 42, 1, 3.6);
     pinAt.y += 2.7 * far;
@@ -682,9 +686,9 @@ export function startGolf(root: HTMLElement): void {
       const d = pinDistance(s);
       const rise = pin.y - (s.ball.y - BALL_R);
       const up = active && Math.abs(rise) >= (putting() ? 0.05 : 0.5) ? ` · ${rise > 0 ? '↑' : '↓'} ${Math.abs(rise).toFixed(putting() ? 2 : 1)} m` : '';
-      const top = vw < vh ? 150 : vh <= 480 ? 92 : 118; // debajo de los datos del Hoyo
-      hud.tag({ x: clamp((pinAt.x + 1) * 0.5 * vw, 74, vw - 74), y: clamp((1 - pinAt.y) * 0.5 * vh, top, vh * 0.7), text: `${d < 20 ? d.toFixed(1) : Math.round(d)} y${up}` });
-    } else hud.tag(null);
+      flag = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${d < 20 ? d.toFixed(1) : Math.round(d)} y${up}` };
+    }
+    hud.labels(flag, fall);
     const focus = eye > 0.5 && aim ? (putting() ? s.hole.pin : aim) : phase === 'intro' ? { x: camera.position.x, y: 0, z: camera.position.z } : shown;
     sun.target.position.set(focus.x, focus.y, focus.z);
     sun.position.set(focus.x - 60, focus.y + 95, focus.z + 40);

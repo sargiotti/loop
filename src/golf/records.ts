@@ -26,3 +26,8 @@ export function saveRound(course: string, strokes: readonly number[]): boolean {
   writePref(KEY, JSON.stringify({ ...read(), [`${course}-${strokes.length}`]: strokes }));
   return true;
 }
+
+// Golpes que ya se dieron con la ayuda a la vista.
+const HELP = 'loop.golf.shots';
+export const shotsHit = (): number => Number(readPref(HELP)) || 0;
+export const saveShots = (n: number): void => writePref(HELP, String(n));
