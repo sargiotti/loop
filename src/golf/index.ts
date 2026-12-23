@@ -11,7 +11,7 @@ import type { Hole } from './sim/hole';
 import { ISLA_HOLES } from './sim/holes';
 import { liePower, PUTTER } from './sim/clubs';
 import { cursorAt, judge, swingConfig } from './sim/swing';
-import type { Zone } from './sim/swing';
+import type { Quality, Zone } from './sim/swing';
 import { BALL_R, DT } from './sim/ball';
 import type { BallEvent } from './sim/ball';
 import { advance, lieAngle, lieOf, moving, pinDistance, preview, reach, recover, scoreTerm, slopeAt, startHole, strike, suggest, zoneFor } from './sim/round';
@@ -106,6 +106,7 @@ export function startGolf(root: HTMLElement): void {
   let swingAt = 0; // hora del primer toque
   let power: number | null = null;
   let impact: number | null = null;
+  let verdict: Quality | null = null;
   let club0 = 0; // -1..1, pose del palo
   let struck = 0; // s desde el impacto
   let freeze = 0; // pausa corta del golpe clavado
@@ -155,7 +156,7 @@ export function startGolf(root: HTMLElement): void {
     const a = suggest(s);
     ({ heading, club } = a);
     [top, side] = [0, 0];
-    power = impact = null;
+    power = impact = verdict = null;
     overhead = false;
     club0 = 0;
     fast = false;
@@ -222,6 +223,7 @@ export function startGolf(root: HTMLElement): void {
     if (!s || power === null) return;
     impact = x;
     const j = judge(x, zoneFor(s, club, power));
+    verdict = j.quality;
     const meant = preview(s, heading, club, power);
     const putt = putting();
     strike(s, { heading, club, power, top: putt ? 0 : top, side: putt ? 0 : side, impact: j });
@@ -579,7 +581,7 @@ export function startGolf(root: HTMLElement): void {
     const active = phase === 'aim' || phase === 'swing';
     // Después de pegar, la barra se queda como estaba: ya no depende de dónde anda la pelota.
     if (active) Object.assign(barAt, { zone: zoneFor(s, club, power ?? Math.max(0, x ?? 0)), reach: reach(s, club), bend: lieAngle(s, heading), pin: pinDistance(s) / reach(s, club) });
-    if (active || struck < 1.2) hud.bar({ x, power, impact, ...barAt });
+    if (active || struck < 1.2) hud.bar({ x, power, impact, quality: verdict, ...barAt });
     // El jugador se queda donde pegó mientras la pelota vuela.
     const stand = phase === 'flight' || phase === 'settle' || phase === 'holed' || phase === 'card' ? { x: s.from.x, z: s.from.z } : s.ball;
     eye = active ? clamp(eye + (overhead ? dt / 0.95 : -dt / 0.5), 0, 1) : 0;

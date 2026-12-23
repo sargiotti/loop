@@ -1,11 +1,12 @@
 // La barra de tres toques, en un canvas. Se dobla hacia el lado al que se va a ir la pelota.
 import { swingConfig } from '../sim/swing';
-import type { Zone } from '../sim/swing';
+import type { Quality, Zone } from '../sim/swing';
 
 export interface BarView {
   x: number | null; // cursor; null = todavía no se tocó
   power: number | null; // la que se fijó
   impact: number | null; // dónde cayó el tercer toque
+  quality: Quality | null; // cómo salió
   zone: Zone; // tamaño de las zonas
   pin: number | null; // dónde está la bandera (o el punto al que se apunta) en la barra
   reach: number; // yardas a tope
@@ -72,12 +73,13 @@ export function createBar() {
         g.fillStyle = '#f5f2ec';
         g.fillRect(x - 1, y - 19, 2, 19 + T);
       }
+      const own = Math.max(6, swingConfig.cursor * 2 * (X(1) - X(0))); // la barrita ocupa en pantalla lo mismo que cuenta la regla
       const mark = (x: number, color: string, over: number, width: number): void => strip(X(x) - width / 2, X(x) + width / 2, color, T / 2 + over);
       if (v.power !== null) mark(v.power, '#3fd6c0', 4, 4);
-      if (v.impact !== null) mark(v.impact, Math.abs(v.impact) <= white ? '#ffd45c' : '#0e1012', 8, 5);
+      if (v.impact !== null) mark(v.impact, v.quality === 'perfect' ? '#ffd45c' : '#0e1012', 8, own);
       else if (v.x !== null) {
-        mark(v.x, '#0e1012', 9, 8);
-        mark(v.x, '#ffffff', 7, 4);
+        mark(v.x, '#0e1012', 9, own + 4);
+        mark(v.x, '#ffffff', 7, own);
       }
     },
   };

@@ -5,6 +5,7 @@ export const swingConfig = {
   overrun: 0.16, // lo que sigue de largo después del impacto
   white: 0.03, // medio ancho de la zona blanca: ±35 ms
   pink: 0.105, // medio ancho de la zona tolerada
+  cursor: 0.0085, // medio ancho de la barrita que se mueve: para clavarla tiene que quedar casi entera adentro del blanco
 };
 
 // Dónde está el cursor a los `ms` del primer toque. `power`: la que se fijó (la barra sigue hasta arriba igual y vuelve).
@@ -22,7 +23,7 @@ export interface Impact { quality: Quality; offset: number; angle: number; curve
 // `x`: dónde quedó el cursor (+ = temprano, a la derecha de la zona). La pelota sale para el lado de la barra en que se tocó: temprano llega con
 // la cara abierta y se va a la derecha; tarde, a la izquierda. Sin azar.
 export function judge(x: number, zone: Zone): Impact {
-  const white = swingConfig.white * zone.white;
+  const white = swingConfig.white * zone.white - swingConfig.cursor * 0.5;
   const pink = swingConfig.pink * zone.pink;
   const a = Math.abs(x);
   const side = x > 0 ? 1 : -1;
