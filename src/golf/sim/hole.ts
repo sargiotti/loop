@@ -2,7 +2,7 @@
 // y hacia la bandera), y de ahí salen una grilla de distancias a cada zona y otra de alturas. La simulación y el dibujo leen lo mismo.
 // Mundo: metros, x a la derecha, z = -y (hacia adelante es -z).
 export const YARD = 0.9144;
-export type Surface = 'tee' | 'green' | 'fringe' | 'fairway' | 'rough' | 'bunker' | 'sand' | 'stream' | 'water';
+export type Surface = 'tee' | 'green' | 'fringe' | 'fairway' | 'semi' | 'rough' | 'bunker' | 'sand' | 'stream' | 'water';
 
 export type Shape = { tube: readonly (readonly [x: number, y: number, r: number])[] } | { oval: readonly [x: number, y: number, a: number, b: number, rot: number] };
 export interface HoleDef {
@@ -45,6 +45,7 @@ export interface Hole {
 const MARGIN = 45; // m de mar alrededor
 export const BEACH = 17; // m de arena desde la orilla
 export const TEE_R = 4.2;
+export const SEMI = 2.2; // m de pasto a media altura entre la calle y el pasto alto
 const FAR = 60;
 export const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 export const smooth = (a: number, b: number, v: number): number => {
@@ -249,7 +250,7 @@ export function buildHole(def: HoleDef): Hole {
       if (green < 2.6) return 'fringe';
       if (Math.hypot(x - tx, z - tz) < TEE_R) return 'tee';
       if (field('fairway', x, z) < 0) return 'fairway';
-      return land > -BEACH ? 'sand' : 'rough';
+      return land > -BEACH ? 'sand' : field('fairway', x, z) < SEMI ? 'semi' : 'rough';
     },
   };
   const r = random(def.seed + 99);

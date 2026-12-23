@@ -26,6 +26,7 @@ export const LIES: Record<Surface, { power: number; zone: number }> = {
   fairway: { power: 1, zone: 1 },
   fringe: { power: 1, zone: 1 },
   green: { power: 1, zone: 1 },
+  semi: { power: 0.95, zone: 0.92 },
   rough: { power: 0.86, zone: 0.82 },
   sand: { power: 0.76, zone: 0.78 },
   bunker: { power: 0.62, zone: 0.68 },

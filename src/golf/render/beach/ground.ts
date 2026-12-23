@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { quality } from '../../../render/quality';
 import { CUP_R } from '../../sim/ball';
-import { BEACH, clamp, smooth, TEE_R } from '../../sim/hole';
+import { BEACH, clamp, smooth, SEMI, TEE_R } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import { air, SUN } from './kit';
 import type { Kit } from './kit';
@@ -11,7 +11,7 @@ import type { Kit } from './kit';
 const TILE = 32;
 const BLOCK = 2; // piezas de terreno por lado que se dibujan juntas
 export const PALETTE = {
-  rough: 0x5cb068, fairway: 0x98d98c, green: 0xb6e8a8, fringe: 0x82ca80, sand: 0xf5f3f1, bunker: 0xfcfaf7, bed: 0x9fe0cf, tee: 0xa8de9b,
+  rough: 0x5cb068, semi: 0x74c173, fairway: 0x98d98c, green: 0xb6e8a8, fringe: 0x82ca80, sand: 0xf5f3f1, bunker: 0xfcfaf7, bed: 0x9fe0cf, tee: 0xa8de9b,
 };
 
 export interface Fields { a: THREE.DataTexture; b: THREE.DataTexture; box: THREE.Vector4 }
@@ -125,11 +125,12 @@ uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
   c = mix(c, sand, smoothstep(-aa, aa, e));
   float band = smoothstep(-0.10, 0.10, sin(vW.x * 0.42));
   vec3 mown = mix(vec3(1.0), blade, 0.30);
-  // Contra el pasto, la calle lleva un cordón más alto; contra la arena, un borde de matas con flecos y su sombra.
+  // Entre la calle y el pasto alto va una franja a media altura, con la sombra del alto encima; contra la arena, un borde de matas con flecos y su sombra.
   float shore = smoothstep(-0.4, 0.4, e);
   float ragged = F.y + shore * ((n - 0.5) * 1.1 + (blade.g - 1.0) * 1.7);
   c *= 1.0 - 0.24 * shore * IN(ragged - 1.0);
-  c = mix(c, c_rough * mix(1.12, 0.96, shore) * mix(mown, blade, shore), IN(mix(F.y - 1.3, ragged - 0.45, shore)) * mix(0.55, 1.0, shore));
+  c *= 1.0 - 0.22 * (1.0 - shore) * (1.0 - smoothstep(${SEMI.toFixed(1)}, ${(SEMI + 0.9).toFixed(1)}, F.y));
+  c = mix(c, mix(c_semi * mix(0.96, 1.05, n) * mix(vec3(1.0), blade, 0.55), c_rough * 0.96 * blade, shore), IN(mix(F.y - ${SEMI.toFixed(1)}, ragged - 0.45, shore)));
   c = mix(c, c_fairway * mix(0.93, 1.06, band) * mix(0.96, 1.05, n) * mown, IN(mix(F.y, ragged + 0.35, shore)));
   c = mix(c, c_tee * (0.95 + 0.09 * step(0.5, fract(vW.x * 0.5))) * mown, IN(length(vW.xz - uTee) - ${TEE_R.toFixed(1)}));
   c = mix(c, c_fringe * mix(vec3(1.0), blade, 0.22), IN(F.z - 2.6));

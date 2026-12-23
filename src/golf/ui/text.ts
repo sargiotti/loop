@@ -5,7 +5,7 @@ import type { Surface } from '../sim/hole';
 import type { ScoreTerm } from '../sim/round';
 
 const LIE: Record<Surface, StringKey> = {
-  tee: 'golfTee', green: 'golfGreen', fringe: 'golfFringe', fairway: 'golfFairway', rough: 'golfRough', bunker: 'golfBunker', sand: 'golfSand', stream: 'golfStream', water: 'golfWater',
+  tee: 'golfTee', green: 'golfGreen', fringe: 'golfFringe', fairway: 'golfFairway', semi: 'golfSemi', rough: 'golfRough', bunker: 'golfBunker', sand: 'golfSand', stream: 'golfStream', water: 'golfWater',
 };
 const TERM: Record<ScoreTerm, StringKey> = {
   ace: 'golfAce', albatross: 'golfAlbatross', eagle: 'golfEagle', birdie: 'golfBirdie', par: 'golfParTerm', bogey: 'golfBogey', double: 'golfDouble', over: 'golfOver',

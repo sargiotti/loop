@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { quality } from '../../../render/quality';
-import { BEACH, random, YARD } from '../../sim/hole';
+import { BEACH, random, SEMI, YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import type { Fields } from './ground';
 import { PALETTE } from './ground';
@@ -176,18 +176,12 @@ function bushShape(): THREE.BufferGeometry {
   }));
 }
 
-interface Shapes { trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry; bush: THREE.BufferGeometry; agave: THREE.BufferGeometry; vine: THREE.BufferGeometry; wood: THREE.MeshLambertMaterial; palm: THREE.MeshLambertMaterial; leaf: THREE.MeshLambertMaterial; plain: THREE.MeshLambertMaterial }
+interface Shapes { trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry; bush: THREE.BufferGeometry; agave: THREE.BufferGeometry; wood: THREE.MeshLambertMaterial; palm: THREE.MeshLambertMaterial; leaf: THREE.MeshLambertMaterial; plain: THREE.MeshLambertMaterial }
 let shapes: Shapes | null = null;
 function getShapes(kit: Kit): Shapes {
   if (shapes) return shapes;
   const count = low ? 8 : 13;
   const agave = mergeGeometries(Array.from({ length: count }, (_, i) => frond('penca', 0.95 + 0.12 * (i % 3), 0.3, 1.25 - 0.32 * (i % 3), 0.7, i * 2.4, { fold: -0.5, rows: 3, tone: 0.88 + 0.12 * (i % 3), across: true })));
-  const vine = new THREE.PlaneGeometry(1.7, 1, 4, 3).rotateX(-Math.PI / 2).translate(0, 0.05, 0);
-  const [u, v, w, h] = cell('guia');
-  const uv = vine.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, u + uv.getX(i) * w, v + uv.getY(i) * h);
-  fill(vine, 'sway', 1, () => 0);
-  fill(vine, 'color', 3, () => 1);
   const wood = new THREE.MeshLambertMaterial({ color: 0xc2a078 });
   wood.customProgramCacheKey = () => 'golf-trunk';
   wood.onBeforeCompile = (sh) => {
@@ -197,7 +191,7 @@ function getShapes(kit: Kit): Shapes {
   diffuseColor.rgb *= mix(0.60, 1.08, smoothstep(0.02, 0.20, ring)) * mix(1.12, 0.88, ring) * mix(0.72, 1.0, smoothstep(0.0, 0.10, vT.z)) * mix(1.0, 0.62, smoothstep(0.90, 1.0, vT.z));`);
   };
   shapes = {
-    trunk: shared(trunkShape()), crown: shared(crownShape()), bush: shared(bushShape()), agave: shared(agave), vine: shared(vine),
+    trunk: shared(trunkShape()), crown: shared(crownShape()), bush: shared(bushShape()), agave: shared(agave),
     wood: shared(wood), palm: leafMaterial(kit, { near: [5, 9] }), leaf: leafMaterial(kit, { cells: true, near: [1.2, 2.6] }), plain: leafMaterial(kit, { near: [1.2, 2.6] }),
   };
   return shapes;
@@ -248,7 +242,7 @@ function grove(kit: Kit, trees: readonly Palm[], seed: number): THREE.InstancedM
 }
 
 // ---- Matas -----------------------------------------------------------------------------------------------------
-export interface Spot { x: number; z: number; r: number; kind: 'bush' | 'grass' | 'agave' | 'vine'; cell: Cell; size: number; turn: number; tint: number }
+export interface Spot { x: number; z: number; r: number; kind: 'bush' | 'grass' | 'agave'; cell: Cell; size: number; turn: number; tint: number }
 // Metros hasta la línea de juego (salida, piques, bandera).
 export function toLine(hole: Hole, x: number, z: number): number {
   const line = [hole.def.tee, ...hole.def.route, hole.def.pin];
@@ -261,14 +255,16 @@ export function toLine(hole: Hole, x: number, z: number): number {
   }
   return best;
 }
-// Dónde crece cada cosa: matas al pie de las palmeras, pasto de duna en el borde de la arena, guías sobre la arena. `keep`: lugares ocupados.
+// Dónde crece cada cosa: solo sobre el pasto. En la playa no hay más plantas que las palmeras. `keep`: lugares ocupados.
 export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; z: number; r: number }[]): Spot[] {
   const r = random(seed + 7);
   const out: Spot[] = [];
   const k = low ? 0.45 : 1;
+  const inland = (x: number, z: number): number => -hole.field('land', x, z) - BEACH; // m desde donde termina la arena
+  const GRASS = 1.7; // el borde dibujado ondula: desde acá es pasto seguro
   // `room`: m libres hasta la calle; el green y la salida piden más.
   const free = (x: number, z: number, room: number): boolean =>
-    hole.field('fairway', x, z) > room && hole.field('green', x, z) > room + 4.5 && hole.field('bunker', x, z) > 1.6 && hole.field('stream', x, z) > 1.8 &&
+    inland(x, z) > GRASS && hole.field('fairway', x, z) > room && hole.field('green', x, z) > room + 4.5 && hole.field('bunker', x, z) > 1.6 && hole.field('stream', x, z) > 1.8 &&
     Math.hypot(x - hole.tee.x, z - hole.tee.z) > 8 + room && !keep.some((q) => Math.hypot(x - q.x, z - q.z) < q.r);
   const put = (x: number, z: number, kind: Spot['kind'], name: Cell, size: number): void => void out.push({ x, z, r: size * 0.5, kind, cell: name, size, turn: r() * 6.283, tint: 0.9 + 0.2 * r() });
   for (const t of hole.trees) {
@@ -276,7 +272,7 @@ export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; 
     for (let i = 0; i < n; i++) {
       const [a, d] = [r() * 6.283, 0.9 + r() * 2.6];
       const [x, z] = [t.x + Math.cos(a) * d, t.z + Math.sin(a) * d];
-      if (!free(x, z, 4) || hole.field('land', x, z) > -4 || toLine(hole, x, z) < 9) continue;
+      if (!free(x, z, 4) || toLine(hole, x, z) < 9) continue;
       const pick = r();
       if (pick < 0.13) put(x, z, 'agave', 'penca', 0.9 + 0.5 * r());
       else if (pick < 0.42) put(x, z, 'bush', 'hibisco', 1.35 + 0.7 * r());
@@ -285,37 +281,23 @@ export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; 
     }
   }
   const area = hole.nx * hole.nz;
-  // Borde pasto-arena y dunas: en grupos, a lo largo de toda la costa.
+  // Donde el pasto llega a la arena: en grupos, a lo largo de toda la costa.
   for (let i = 0, n = area * 0.16 * k; i < n; i++) {
     const [x, z] = [hole.x0 + r() * hole.nx, hole.z0 + r() * hole.nz];
-    const inland = -hole.field('land', x, z) - BEACH; // >0 en el pasto
-    if (inland < -9 || inland > 2.5) continue;
+    if (inland(x, z) > GRASS + 2.8 || !free(x, z, SEMI + 0.7)) continue;
     const clump = Math.sin(x * 0.21 + Math.sin(z * 0.13) * 2) * Math.sin(z * 0.19 + 1.7) + 0.35 * Math.sin(x * 0.9 + z * 0.7);
-    if (inland > -2.2) {
-      if (clump < -0.15 || !free(x, z, 2.5)) continue;
-      const pick = r();
-      if (pick < 0.66) put(x, z, 'grass', 'duna', 0.75 + 0.55 * r());
-      else if (pick < 0.86) put(x, z, 'grass', 'espigas', 0.95 + 0.6 * r());
-      else if (pick < 0.93 && toLine(hole, x, z) > 16 && free(x, z, 6)) put(x, z, 'bush', r() < 0.5 ? 'redonda' : 'hibisco', 1.1 + 0.8 * r());
-      else put(x, z, 'grass', 'flores', 0.8 + 0.4 * r());
-    } else if (clump > 0.42 && r() < 0.32 && free(x, z, 3)) {
-      if (r() < 0.45) put(x, z, 'vine', 'guia', 1.2 + 0.9 * r());
-      else put(x, z, 'grass', r() < 0.4 ? 'espigas' : 'duna', 0.6 + 0.5 * r());
-    }
-  }
-  // Donde la calle termina en arena o en el agua, un cordón de matas bajas en vez de un corte.
-  for (let i = 0, n = area * 0.5 * k; i < n; i++) {
-    const [x, z] = [hole.x0 + r() * hole.nx, hole.z0 + r() * hole.nz];
-    const [land, edge] = [hole.field('land', x, z), hole.field('fairway', x, z)];
-    if (land > -BEACH && land < -4 && hole.field('bunker', x, z) > 0.5 && hole.field('bunker', x, z) < 1.2 && hole.field('green', x, z) > 4) put(x, z, 'grass', r() < 0.5 ? 'duna' : 'pasto', 0.4 + 0.25 * r()); // y marca el búnker que está en plena playa
-    if (land < 1 - BEACH || land > -1.2 || hole.field('green', x, z) < 4 || hole.field('stream', x, z) < 2) continue;
-    if ((edge > 0.1 && edge < 0.9) || (edge < 0.1 && land > -2.4)) put(x, z, 'grass', r() < 0.75 ? 'pasto' : 'duna', 0.36 + 0.26 * r());
+    if (clump < -0.15) continue;
+    const pick = r();
+    if (pick < 0.66) put(x, z, 'grass', 'duna', 0.75 + 0.55 * r());
+    else if (pick < 0.86) put(x, z, 'grass', 'espigas', 0.95 + 0.6 * r());
+    else if (pick < 0.93 && toLine(hole, x, z) > 16 && free(x, z, 6)) put(x, z, 'bush', r() < 0.5 ? 'redonda' : 'hibisco', 1.1 + 0.8 * r());
+    else put(x, z, 'grass', 'flores', 0.8 + 0.4 * r());
   }
   // Juncos y flores en la orilla del arroyo, de a grupos: la barranca deja de ser una línea.
   for (let i = 0, n = hole.streamPath.length > 1 ? area * 0.6 * k : 0; i < n; i++) {
     const [x, z] = [hole.x0 + r() * hole.nx, hole.z0 + r() * hole.nz];
     const bank = hole.field('stream', x, z);
-    if (bank < 1.1 || bank > 3.4 || hole.field('land', x, z) > -3 || hole.field('fairway', x, z) < 0.8) continue;
+    if (bank < 1.1 || bank > 3.4 || inland(x, z) < GRASS || hole.field('fairway', x, z) < SEMI + 0.5) continue;
     const clump = Math.sin(x * 0.33 + 1.2) + Math.sin(z * 0.41 + x * 0.12);
     if (clump < 0.1 - (bank < 2 ? 0.5 : 0)) continue;
     const pick = r();
@@ -324,7 +306,7 @@ export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; 
   // Manchones de flores y pasto alto en el rough.
   for (let i = 0, n = area * 0.08 * k; i < n; i++) {
     const [x, z] = [hole.x0 + r() * hole.nx, hole.z0 + r() * hole.nz];
-    if (-hole.field('land', x, z) - BEACH < 2 || !free(x, z, 2.2)) continue;
+    if (!free(x, z, SEMI + 0.7)) continue;
     if (Math.sin(x * 0.17 + 0.6) * Math.sin(z * 0.15 + 2.1) + 0.3 * Math.sin(x * 0.6 - z * 0.5) < 0.28) continue;
     put(x, z, 'grass', r() < 0.55 ? 'flores' : 'pasto', 0.55 + 0.45 * r());
   }
@@ -340,7 +322,7 @@ export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; 
       const [a, d] = [r() * 6.283, 1.9 * Math.sqrt(r())];
       const [u, w] = [f + Math.cos(a) * d * 1.5, wide + Math.sin(a) * d];
       const [x, z] = [hole.tee.x + fx * u - fz * w, hole.tee.z + fz * u + fx * w];
-      if (-hole.field('land', x, z) - BEACH < 1 || hole.field('fairway', x, z) < 2 || hole.field('bunker', x, z) < 2 || hole.field('stream', x, z) < 2 || hole.field('green', x, z) < 7 || keep.some((q) => Math.hypot(x - q.x, z - q.z) < q.r + 0.6)) continue;
+      if (inland(x, z) < GRASS || hole.field('fairway', x, z) < SEMI + 0.7 || hole.field('bunker', x, z) < 2 || hole.field('stream', x, z) < 2 || hole.field('green', x, z) < 7 || keep.some((q) => Math.hypot(x - q.x, z - q.z) < q.r + 0.6)) continue;
       if (n === 0 && Math.abs(w) > 9) put(x, z, 'bush', flowers ? 'hibisco' : 'redonda', 0.8 + 0.35 * r());
       else put(x, z, 'grass', flowers && n % 3 ? 'flores' : 'pasto', 0.55 + 0.4 * r());
     }
@@ -349,7 +331,7 @@ export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; 
 }
 
 export function plants(hole: Hole, kit: Kit, spots: readonly Spot[]): THREE.InstancedMesh[] {
-  const { bush, agave, vine, leaf, plain } = getShapes(kit);
+  const { bush, agave, leaf, plain } = getShapes(kit);
   const o = new THREE.Object3D();
   const up = new THREE.Vector3(0, 1, 0);
   const n = { x: 0, y: 1, z: 0 };
@@ -384,7 +366,6 @@ export function plants(hole: Hole, kit: Kit, spots: readonly Spot[]): THREE.Inst
   return [
     ...lay('matas', bush, leaf, spots.filter((s) => s.kind === 'bush' || s.kind === 'grass'), 0.4, !low),
     ...lay('agaves', agave, plain, spots.filter((s) => s.kind === 'agave'), 0.6, !low),
-    ...lay('guias', vine, plain, spots.filter((s) => s.kind === 'vine'), 1, false),
   ];
 }
 
@@ -422,7 +403,7 @@ export function meadow(hole: Hole, tex: Fields, kit: Kit): { mesh: THREE.Mesh; u
   float n = texture2D(uFoam, q * 0.019).b, n2 = texture2D(uFoam, q.yx * 0.0061 + 0.3).b;
   vTone = mix(vec3(0.80, 0.93, 0.80), vec3(1.16, 1.06, 0.74), smoothstep(0.28, 0.72, n * 0.6 + n2 * 0.4));
   float eye = length(w - cameraPosition.xz);
-  float k = smoothstep(-17.0, -18.4, F.x) * smoothstep(0.1, 1.4, F.y) * smoothstep(2.9, 4.4, F.z) * smoothstep(0.5, 1.2, F.w) * smoothstep(0.6, 1.8, S.r) * smoothstep(4.4, 5.4, length(w - uTeeAt));
+  float k = smoothstep(-18.0, -19.4, F.x) * smoothstep(${SEMI.toFixed(1)}, ${(SEMI + 1).toFixed(1)}, F.y) * smoothstep(2.9, 4.4, F.z) * smoothstep(0.5, 1.2, F.w) * smoothstep(0.6, 1.8, S.r) * smoothstep(4.4, 5.4, length(w - uTeeAt));
   k *= (1.0 - smoothstep(${(R * 0.7).toFixed(1)}, ${R.toFixed(1)}, length(w - uMid))) * smoothstep(0.8, 1.8, eye) * mix(0.12, 1.0, smoothstep(0.35, 2.2, length(w - uBall)));
   float tall = (0.13 + 0.13 * spot.z * spot.z) * (flower ? 1.35 : 1.0) * k;
   float a = spot.z * 40.0;

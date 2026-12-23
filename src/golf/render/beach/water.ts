@@ -64,9 +64,9 @@ export function flowMaterial(kit: Kit, speed: number, fall = false): THREE.MeshL
   mat.customProgramCacheKey = () => `golf-flow-${speed}-${fall}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uTime: air.time, uFoam: { value: kit.foam } });
-    sh.vertexShader = 'attribute float half_; varying vec3 vF;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvF = vec3(uv, half_);');
+    sh.vertexShader = 'attribute float half_, sea; varying vec3 vF; varying float vSea;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvF = vec3(uv, half_); vSea = sea;');
     sh.fragmentShader =
-      `varying vec3 vF; uniform float uTime; uniform sampler2D uFoam;\n` +
+      `varying vec3 vF; varying float vSea; uniform float uTime; uniform sampler2D uFoam;\n` +
       sh.fragmentShader.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -78,7 +78,7 @@ export function flowMaterial(kit: Kit, speed: number, fall = false): THREE.MeshL
   foam = max(foam, (1.0 - smoothstep(0.0, ${fall ? '0.8' : '1.5'} + a, side)) * smoothstep(0.10, 0.45, lace + 0.25));
   vec3 c = mix(vec3(0.10, 0.66, 0.70), vec3(0.38, 0.90, 0.84), a) * (0.9 + 0.3 * b);
   diffuseColor.rgb = mix(c, vec3(0.97, 1.0, 1.0), clamp(foam, 0.0, 1.0) * 0.92);
-  diffuseColor.a = max(${fall ? '0.86' : 'mix(0.42, 0.86, smoothstep(0.0, 3.0, side))'}, foam) * smoothstep(0.0, 0.25, side);`,
+  diffuseColor.a = max(${fall ? '0.86' : 'mix(0.42, 0.86, smoothstep(0.0, 3.0, side))'}, foam) * smoothstep(0.0, 0.25, side) * (1.0 - smoothstep(-1.0, 12.0, vSea + (a + lace - 0.8) * 7.0)); // en el mar se deshace`,
       );
   };
   return mat;
@@ -110,8 +110,11 @@ export function ribbon(p: readonly { x: number; y: number; z: number; r: number 
 
 export function stream(hole: Hole, kit: Kit): THREE.Mesh | null {
   if (hole.streamPath.length < 2) return null;
-  const m = new THREE.Mesh(ribbon(hole.streamPath.map((p) => ({ ...p, r: p.r + 1.4 }))), flowMaterial(kit, 4.5));
+  const g = ribbon(hole.streamPath.map((p) => ({ ...p, r: p.r + 1.4 })));
+  g.setAttribute('sea', new THREE.Float32BufferAttribute(hole.streamPath.flatMap((p) => Array<number>(2).fill(hole.field('land', p.x, p.z))), 1)); // m mar adentro
+  const m = new THREE.Mesh(g, flowMaterial(kit, 4.5));
   m.userData.inkSolid = true;
+  m.renderOrder = 2; // después del mar: si no, lo tapaba donde ya es transparente
   m.name = 'corriente';
   return m;
 }

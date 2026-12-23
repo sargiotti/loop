@@ -18,6 +18,7 @@ export const GROUND: Record<Surface, { bounce: number; keep: number; roll: numbe
   green: { bounce: 0.3, keep: 0.5, roll: 0.075 },
   fringe: { bounce: 0.3, keep: 0.5, roll: 0.13 },
   fairway: { bounce: 0.36, keep: 0.55, roll: 0.2 },
+  semi: { bounce: 0.29, keep: 0.47, roll: 0.42 },
   rough: { bounce: 0.2, keep: 0.38, roll: 0.75 },
   sand: { bounce: 0.12, keep: 0.28, roll: 1.1 },
   bunker: { bounce: 0, keep: 0.08, roll: 2.6 },

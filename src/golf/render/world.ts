@@ -149,7 +149,7 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
   step(0.25);
   const lay = layProps(hole, scene, hole.def.seed);
   const spots = layPlants(hole, hole.def.seed, lay.keep);
-  const tex = fieldTextures(hole, [...spots.filter((s) => s.kind !== 'vine'), ...lay.keep]);
+  const tex = fieldTextures(hole, [...spots, ...lay.keep]);
   step(0.45);
   await nextPaint();
   const land = terrain(hole, tex, kit);
