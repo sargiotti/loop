@@ -47,10 +47,10 @@ export async function runNetTest(params: URLSearchParams): Promise<void> {
       const msg = decodeStart(data);
       if (!msg) return;
       log('start received from', from, msg.slots.length, 'slots');
-      const session = createClientSession(transport, { hostId: from, slots: msg.slots });
+      const session = createClientSession(transport, { hostId: from, slots: msg.slots, start: msg, track: () => track });
       setInterval(() => {
         session.loaded();
-        session.sendInput(GO);
+        session.advance(16, () => GO);
       }, 16);
       setInterval(() => {
         const v = session.view();

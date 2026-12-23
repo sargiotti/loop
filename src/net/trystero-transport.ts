@@ -32,6 +32,15 @@ export async function createTrysteroTransport(code: string): Promise<Transport> 
   const room = joinRoom({ appId: APP_ID, password: code, identity: 'none', turnConfig }, code);
   const self = await room.getSelf();
 
+  // Depuración: `?lag=125,60` demora lo que llega (ms fijos, ms de más al azar), en orden como el canal real.
+  const [delay, jitter] = import.meta.env.DEV ? (new URLSearchParams(location.search).get('lag') ?? '').split(',').map(Number) : [];
+  let lastAt = 0;
+  const later = (fn: () => void): void => {
+    if (!delay) return fn();
+    lastAt = Math.max(lastAt, performance.now() + delay + (jitter || 0) * Math.random() ** 3);
+    setTimeout(fn, lastAt - performance.now());
+  };
+
   type Action = MessageAction<JsonValue>;
   const actions = new Map<string, Action>();
   const action = (kind: string): Action => {
@@ -51,7 +60,7 @@ export async function createTrysteroTransport(code: string): Promise<Transport> 
         .catch(() => {});
     },
     on(kind, cb) {
-      action(kind).onMessage((data, ctx) => cb(data, ctx.peerId));
+      action(kind).onMessage((data, ctx) => later(() => cb(data, ctx.peerId)));
     },
     onPeerJoin(cb) {
       room.onPeerJoin((c) => cb(c.peerId as PeerId), { replay: true });

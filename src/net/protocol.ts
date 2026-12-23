@@ -5,7 +5,7 @@ import type { Race, RacePhase } from '../sim/race';
 import type { SimState } from '../sim/loop';
 import { ITEM_KINDS, itemConfig, MAX_BOXES, MAX_OBJECTS } from '../sim/items';
 import { DEFAULT_TRACK, isTrackId } from '../tracks';
-import type { ItemKind, ItemObject } from '../sim/items';
+import type { ItemKind, ItemObject, KartItem } from '../sim/items';
 import type { RaceMode } from '../sim/tournament';
 import { isCharacter } from '../characters';
 import type { CharacterId } from '../characters';
@@ -37,7 +37,14 @@ export interface InputMsg {
   steer: number;
   drift: boolean;
   item: boolean;
+  epoch?: number; // Carrera a la que pertenece `log`
+  log?: number[][]; // últimos cambios de control: [paso del Anfitrión en que rige, bits, steer]. Se repiten: un mensaje perdido no importa
 }
+export interface TimedInput {
+  at: number;
+  input: KartInput;
+}
+export const LOG_STEPS = 30; // medio segundo de cambios en cada mensaje
 
 export interface SlotInfo {
   id: string; // PeerId (los Bots usan `bot:N`)
@@ -141,6 +148,7 @@ export interface KartSnap {
   airborne: boolean;
   respawnTime: number; // s de penalización restantes
   trick: number; // pirueta en curso: s que faltan, con signo
+  input?: KartInput; // control que tenía en ese paso
 }
 export interface RacerSnap {
   lap: number;
@@ -158,6 +166,7 @@ export interface Snap {
   karts: KartSnap[];
   racers: RacerSnap[];
   boxes: number; // máscara de bits: bit i = caja i activa
+  me?: { kart: KartState; item: KartItem }; // solo para el dueño del kart: el estado completo, para predecir
   objects: ItemObject[]; // Tuercas y manchas, máx. MAX_OBJECTS: [kind, x, z, heading, owner, life, speed, id, y]
 }
 
@@ -167,6 +176,49 @@ const PHASES: RacePhase[] = ['countdown', 'racing', 'finished'];
 
 export function encodeInput(seq: number, i: KartInput): InputMsg {
   return { seq, throttle: i.throttle, brake: i.brake, steer: r3(i.steer), drift: i.drift, item: i.item };
+}
+
+const bitsOf = (i: KartInput): number => i.throttle | (i.brake << 1) | (b(i.drift) << 2) | (b(i.item) << 3);
+const inputOf = (bits: number, steer: number): KartInput => ({
+  throttle: bits & 1 ? 1 : 0, brake: bits & 2 ? 1 : 0, drift: (bits & 4) !== 0, item: (bits & 8) !== 0, steer: Math.max(-1, Math.min(1, steer)),
+});
+export const encodeLog = (log: TimedInput[]): number[][] => log.map((e) => [e.at, bitsOf(e.input), r3(e.input.steer)]);
+export function decodeLog(data: unknown): { epoch: number; log: TimedInput[] } | null {
+  const d = data as { epoch?: unknown; log?: unknown } | null;
+  if (!d || typeof d.epoch !== 'number' || !Array.isArray(d.log) || d.log.length > LOG_STEPS + 2) return null;
+  const log: TimedInput[] = [];
+  for (const e of d.log) {
+    if (!isNums(e, 3) || !Number.isSafeInteger(e[0]) || !Number.isSafeInteger(e[1])) return null;
+    log.push({ at: e[0], input: inputOf(e[1], e[2]) });
+  }
+  return { epoch: d.epoch, log };
+}
+
+// Estado completo de un kart, en orden fijo.
+const FLAGS = ['drifting', 'driftLocked', 'offTrack', 'airborne', 'trickDone', 'rampJump', 'driftHeld'] as const;
+const NUMBERS = [
+  'x', 'z', 'heading', 'vx', 'vz', 'trackHint', 'driftDir', 'driftCharge', 'driftLevel', 'driftSlide', 'boostTimeLeft', 'boostExtra', 'yawRate', 'steerSmooth',
+  'impact', 'accelLong', 'spinTime', 'spinImmune', 'y', 'vy', 'airTime', 'branch', 'groundY', 'safeBranch', 'safeIndex', 'respawnTime', 'respawnSpeed',
+  'trick', 'trickPress', 'wallTurn', 'wallHeading', 'wallSpeed', 'wallTouch', 'wrongTime', 'autoTurn', 'stuckTime', 'held',
+] as const;
+// Si KartState crece y el campo no está arriba, esto no compila.
+type Missing = Exclude<keyof KartState, (typeof FLAGS)[number] | (typeof NUMBERS)[number]>;
+const complete: [Missing] extends [never] ? true : Missing = true;
+void complete;
+const r5 = (n: number): number => Math.round(n * 1e5) / 1e5;
+export const encodeMe = (k: KartState, i: KartItem): unknown => ({
+  k: [...NUMBERS.map((f) => r5(k[f])), ...FLAGS.map((f) => b(k[f]))],
+  i: [itemCode(i.item), r3(i.roll), b(i.held)],
+});
+const INDEXES = new Set<string>(['trackHint', 'safeIndex', 'branch', 'safeBranch']);
+function decodeMe(data: unknown): Snap['me'] {
+  const d = data as { k?: unknown; i?: unknown } | null | undefined;
+  if (!d || !isNums(d.k, NUMBERS.length + FLAGS.length) || !isNums(d.i, 3)) return undefined;
+  const a = d.k;
+  const out: Record<string, number | boolean> = {};
+  NUMBERS.forEach((f, j) => (out[f] = INDEXES.has(f) ? Math.max(0, Math.min(f.endsWith('ranch') ? MAX_BRANCH : MAX_HINT, Math.round(a[j]))) : a[j]));
+  FLAGS.forEach((f, j) => (out[f] = !!a[NUMBERS.length + j]));
+  return { kart: out as unknown as KartState, item: { item: ITEM_KINDS[d.i[0] - 1] ?? null, roll: d.i[1], pending: null, held: !!d.i[2] } };
 }
 
 // Valida lo que llega por red: nunca confiar en el formato.
@@ -208,6 +260,7 @@ export function encodeSnap(sim: SimState, t: number, epoch = 0): unknown {
       const a = kartToArr(k);
       a[14] = itemCode(sim.kartItems[i].item);
       a[15] = r3(sim.kartItems[i].roll);
+      a.push(bitsOf(sim.inputs[i]), r3(sim.inputs[i].steer));
       return a;
     }),
     racers: race.racers.map((r) => [r.lap, r3(r.progress), b(r.finished), r3(r.finishTime), r.lapTimes.map(r3)]),
@@ -254,6 +307,7 @@ export function decodeSnap(data: unknown): Snap | null {
       drifting: !!k[7], driftLevel: k[8], boosting: !!k[9], yawRate: k[10], impact: k[11], offTrack: !!k[12],
       nitro: !!k[13], item: k[14] ? ITEM_KINDS[k[14] - 1] : null, itemRoll: k[15], spinTime: Math.max(0, Math.min(itemConfig.spinTime * 2, k[16])),
       ...decodeVertical(k),
+      ...(k.length > 25 ? { input: inputOf(k[24], k[25]) } : {}),
     });
   }
   const outRacers: RacerSnap[] = [];
@@ -269,7 +323,7 @@ export function decodeSnap(data: unknown): Snap | null {
     if (kind === 'oil' && speed !== 0) continue; // las manchas no se mueven
     outObjects.push({ kind, x: o[1], z: o[2], heading: o[3], owner: o[4], life: o[5], speed, bounces: 0, id: o[7], y: o.length > 8 ? clampNum(o[8], -200, 200) : 0 });
   }
-  return { epoch, t, phase: PHASES[phase], countdownLeft, raceTime, karts: outKarts, racers: outRacers, boxes, objects: outObjects };
+  return { epoch, t, phase: PHASES[phase], countdownLeft, raceTime, karts: outKarts, racers: outRacers, boxes, objects: outObjects, me: decodeMe(d.me) };
 }
 
 // `slotBot { slot }`: el kart `slot` pasó a manos de un Bot de reemplazo. Devuelve el slot o null.

@@ -375,7 +375,8 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
   }
   // Invitado o Espectador
   const hostId = room.state?.hostId ?? '';
-  const session = createClientSession(transport, { hostId, slots: start?.slots ?? [], start: start ?? undefined });
+  const session = createClientSession(transport, { hostId, slots: start?.slots ?? [], start: start ?? undefined, track: getTrack });
+  if (import.meta.env.DEV) (window as unknown as { __net: unknown }).__net = session; // depuración
   const names: string[] = [];
   const refreshNames = (): void => {
     session.slots.forEach((s, i) => (names[i] = s.bot ? botLabel(s.name) : s.name));
@@ -386,7 +387,6 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
     e.hud.notify(t('botTakesOver').replace('{name}', session.slots[i].name));
   });
   e.hud.configure({ onExit: leave, exitKey: 'leaveRoom' });
-  const inputLoop = createFixedStepLoop(() => session.sendInput(e.readInput()));
   const leader = (): number => {
     const v = session.view();
     if (!v) return 0;
@@ -396,8 +396,11 @@ const onStartRace: LobbyHandlers['onStartRace'] = ({ room, transport, start, bot
   e.run({
     characters: assignCharacters(session.slots.map((s) => s.character)),
     sync: { loaded: () => session.loaded(), waiting: () => waitView(session.waiting(), names, session.selfIndex) },
-    advance: (ms) => inputLoop.advance(ms),
+    advance: (ms) => session.advance(ms, () => e.readInput()),
     frames: () => {
+      const p = session.frames();
+      const items = p && session.view()?.karts;
+      if (p && items) return p.karts.map((k, i) => buildKartFrame(k, p.prev[i], p.alpha, 0, getTrack(session.trackId), items[i].itemRoll > 0 ? null : items[i].item));
       const v = session.view();
       if (!v) return null;
       return v.karts.map((k, i) => {

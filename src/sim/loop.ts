@@ -136,6 +136,20 @@ export function collideKarts(karts: KartState[], cfg: Pick<KartConfig, 'kartBoun
   }
 }
 
+// Un paso de los karts solos: manejo, choques entre ellos y Peligros. Lo comparten la Carrera y la predicción del Invitado.
+// `frees[i]` = false (terminó o la Carrera cerró): el input se ignora y el kart frena solo.
+export function stepKarts(karts: KartState[], inputs: KartInput[], frees: boolean[], track: Track, raceTime: number, dt: number): void {
+  karts.forEach((kart, i) => {
+    stepKart(kart, frees[i] ? inputs[i] : NO_INPUT, track, kartConfig, dt);
+    if (!frees[i] && Math.hypot(kart.vx, kart.vz) < STOP_SPEED) {
+      kart.vx = 0;
+      kart.vz = 0;
+    }
+  });
+  collideKarts(karts, kartConfig);
+  stepHazards(karts, track, raceTime, dt);
+}
+
 export function stepSim(state: SimState, dt: number): void {
   const { karts, track, race } = state;
   karts.forEach((k, i) => Object.assign(state.prevKarts[i], k));
@@ -150,17 +164,7 @@ export function stepSim(state: SimState, dt: number): void {
   } else {
     if (race.phase === 'racing') state.raceTime += dt;
     const frees = karts.map((_, i) => race.phase === 'racing' && !race.racers[i].finished);
-    karts.forEach((kart, i) => {
-      // Terminados (o Carrera cerrada): el input se ignora y el kart frena solo.
-      const free = frees[i];
-      stepKart(kart, free ? state.inputs[i] : NO_INPUT, track, kartConfig, dt);
-      if (!free && Math.hypot(kart.vx, kart.vz) < STOP_SPEED) {
-        kart.vx = 0;
-        kart.vz = 0;
-      }
-    });
-    collideKarts(karts, kartConfig);
-    stepHazards(karts, track, state.raceTime, dt);
+    stepKarts(karts, state.inputs, frees, track, state.raceTime, dt);
     if (race.phase === 'racing') {
       const order = computePositions(race.racers);
       const positions = race.racers.map((r) => order.indexOf(r));

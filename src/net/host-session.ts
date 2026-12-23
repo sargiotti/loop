@@ -7,12 +7,13 @@ import { NO_INPUT } from '../sim/kart';
 import type { KartInput } from '../sim/kart';
 import type { Track } from '../sim/track';
 import type { PeerId, Transport } from './transport';
-import { decodeInput, decodeLoaded, encodeSnap, KINDS, LOAD_LIMIT_MS, LOAD_RESEND_MS, SNAP_HZ, START_FADE_MS } from './protocol';
-import type { LoadingMsg, SlotInfo, StartMsg, TournamentMsg } from './protocol';
+import { decodeInput, decodeLoaded, decodeLog, encodeMe, encodeSnap, KINDS, LOAD_LIMIT_MS, LOAD_RESEND_MS, SNAP_HZ, START_FADE_MS } from './protocol';
+import type { LoadingMsg, SlotInfo, StartMsg, TimedInput, TournamentMsg } from './protocol';
 import { createTournament, finishOrderOf, finishRace, nextRace } from '../sim/tournament';
 import type { RaceMode, Tournament } from '../sim/tournament';
 import { DEFAULT_TRACK, getTrack, tournamentTrackIds } from '../tracks';
 
+const MAX_AHEAD = 180; // pasos: un control para más adelante que esto se descarta
 const STEPS_PER_SNAP = Math.round(1 / STEP_SECONDS / SNAP_HZ); // 3
 
 export interface HostSession {
@@ -45,6 +46,11 @@ export function createHostSession(
   const indexOf = new Map<PeerId, number>(slots.flatMap((s, i): [PeerId, number][] => (s.bot ? [] : [[s.id, i]])));
   const lastSeq = new Map<PeerId, number>();
   const gone = new Set<PeerId>();
+  const watchers = new Set<PeerId>(); // Espectadores
+  // Controles que ya llegaron, cada uno con el paso en que rige. Los que llegan tarde rigen en el acto.
+  const pending: TimedInput[][] = slots.map(() => []);
+  const lastAt = slots.map(() => -1);
+  const clearPending = (): void => slots.forEach((_, i) => ((pending[i] = []), (lastAt[i] = -1)));
   let tournament: Tournament | null = opts.mode === 'tournament' ? createTournament(slots, tournamentTrackIds) : null;
   // Pista de la Carrera en curso: la del Torneo, o la elegida en la Sala.
   const trackIdNow = (): string => (tournament ? tournament.tracks[tournament.raceIndex] : opts.trackId ?? DEFAULT_TRACK);
@@ -114,6 +120,16 @@ export function createHostSession(
     if (i === undefined || i === selfIndex || !msg || gone.has(from)) return;
     if (msg.seq <= (lastSeq.get(from) ?? -1)) return; // viejo o repetido
     lastSeq.set(from, msg.seq);
+    const timed = decodeLog(data);
+    if (timed) {
+      if (timed.epoch !== epoch) return; // de antes de un restart
+      for (const e of timed.log) {
+        if (e.at <= lastAt[i] || e.at > steps + MAX_AHEAD) continue;
+        lastAt[i] = e.at;
+        pending[i].push(e);
+      }
+      return;
+    }
     sim.inputs[i] = { throttle: msg.throttle, brake: msg.brake, steer: msg.steer, drift: msg.drift, item: msg.item };
     if (msg.item) itemLatch[i] = true;
   });
@@ -125,12 +141,14 @@ export function createHostSession(
     gone.delete(id);
     lastSeq.delete(id);
     // Solo a Espectadores que llegan con la Carrera en marcha (los Jugadores ya recibieron `start`).
+    if (!indexOf.has(id)) watchers.add(id);
     if (!closed && !indexOf.has(id)) {
       transport.send(KINDS.start, startMsg(), id);
       if (tournament?.gained) transport.send(KINDS.tournament, tournamentMsg(tournament), id);
     }
   });
   transport.onPeerLeave((id) => {
+    watchers.delete(id);
     const i = indexOf.get(id);
     if (closed || i === undefined) return;
     gone.add(id);
@@ -138,6 +156,7 @@ export function createHostSession(
     indexOf.delete(id); // no vuelve a tomar su kart
     markLoaded(i); // la largada no lo espera
     itemLatch[i] = false;
+    pending[i] = [];
     sim.inputs[i] = { ...NO_INPUT };
     // Bot de reemplazo: mismo kart, Ítem, Puntos y nombre; la IA corre acá con la dificultad de la Sala.
     slots[i] = { ...slots[i], id: `bot:left${i}`, bot: true };
@@ -148,6 +167,13 @@ export function createHostSession(
 
   const step = (dt: number): void => {
     if (selfIndex >= 0) sim.inputs[selfIndex] = localInput();
+    pending.forEach((q, i) => {
+      while (q.length && q[0].at <= steps) {
+        const e = q.shift()!;
+        sim.inputs[i] = e.input;
+        if (e.input.item) itemLatch[i] = true;
+      }
+    });
     // El flanco de subida del Ítem no se pierde si el apretar y soltar llegan entre dos pasos.
     const real = sim.inputs.map((inp) => inp.item);
     itemLatch.forEach((l, i) => {
@@ -168,7 +194,10 @@ export function createHostSession(
     if (!holding) step(dt);
     steps++;
     if (steps % STEPS_PER_SNAP === 0) {
-      transport.send(KINDS.snap, encodeSnap(sim, steps * STEP_SECONDS * 1000, epoch));
+      const snap = encodeSnap(sim, steps * STEP_SECONDS * 1000, epoch) as object;
+      // A cada Jugador, además, el estado completo de su kart.
+      for (const [id, i] of indexOf) if (i !== selfIndex) transport.send(KINDS.snap, { ...snap, me: encodeMe(sim.karts[i], sim.kartItems[i]) }, id);
+      for (const id of watchers) transport.send(KINDS.snap, snap, id);
     }
   });
 
@@ -205,6 +234,7 @@ export function createHostSession(
       restartSim(sim, tournament?.grid, tournament ? getTrack(id) : undefined);
       steps = 0;
       epoch++;
+      clearPending();
       startWait();
       transport.send(KINDS.restart, tournament ? { epoch, race: tournament.raceIndex + 1, points: tournament.points, track: id } : { epoch });
     },
