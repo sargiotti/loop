@@ -1,11 +1,12 @@
 // La barra de tres toques, en un canvas. Se dobla hacia el lado al que se va a ir la pelota.
 import { swingConfig } from '../sim/swing';
+import type { Zone } from '../sim/swing';
 
 export interface BarView {
   x: number | null; // cursor; null = todavía no se tocó
   power: number | null; // la que se fijó
   impact: number | null; // dónde cayó el tercer toque
-  zone: number; // tamaño de la zona blanca
+  zone: Zone; // tamaño de las zonas
   pin: number | null; // dónde está la bandera (o el punto al que se apunta) en la barra
   reach: number; // yardas a tope
   bend: number; // grados de desvío por el desnivel (+ = derecha)
@@ -45,8 +46,8 @@ export function createBar() {
       // Fuerza: lo recorrido o lo que se fijó
       const fill = v.power ?? (v.x !== null ? Math.max(0, v.x) : 0);
       if (fill > 0) strip(X(0), X(fill), v.power === null ? 'rgba(245,242,236,.55)' : 'rgba(245,242,236,.4)');
-      const { pink } = swingConfig;
-      const white = swingConfig.white * v.zone;
+      const pink = swingConfig.pink * v.zone.pink;
+      const white = swingConfig.white * v.zone.white;
       strip(X(-pink), X(pink), '#f08ba0');
       strip(X(-white), X(white), '#ffffff');
       g.textAlign = 'center';

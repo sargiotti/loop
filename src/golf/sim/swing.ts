@@ -16,18 +16,21 @@ export function cursorAt(ms: number): { x: number; going: 'up' | 'down' | 'done'
 }
 
 export type Quality = 'perfect' | 'good' | 'bad';
+// Tamaño de cada zona contra lo normal (1). La blanca es la Clavada y la rosa, el error que se perdona.
+export interface Zone { white: number; pink: number }
 export interface Impact { quality: Quality; offset: number; angle: number; curve: number; power: number } // angle: grados (+ = derecha)
-// `x`: dónde quedó el cursor (+ = temprano). Temprano cierra el palo y sale a la izquierda; tarde, a la derecha. Sin azar.
-export function judge(x: number, zone: number): Impact {
-  const white = swingConfig.white * zone;
-  const { pink } = swingConfig;
+// `x`: dónde quedó el cursor (+ = temprano, a la derecha de la zona). La pelota sale para el lado de la barra en que se tocó: temprano llega con
+// la cara abierta y se va a la derecha; tarde, a la izquierda. Sin azar.
+export function judge(x: number, zone: Zone): Impact {
+  const white = swingConfig.white * zone.white;
+  const pink = swingConfig.pink * zone.pink;
   const a = Math.abs(x);
-  const side = x > 0 ? -1 : 1;
+  const side = x > 0 ? 1 : -1;
   if (a <= white) return { quality: 'perfect', offset: x, angle: 0, curve: 0, power: 1 };
   if (a <= pink) {
     const u = (a - white) / (pink - white);
-    return { quality: 'good', offset: x, angle: side * (0.8 + 4.2 * u), curve: side * 0.4 * u, power: 0.98 - 0.09 * u };
+    return { quality: 'good', offset: x, angle: side * (1.4 + 5.1 * u), curve: side * (0.1 + 0.5 * u), power: 0.98 - 0.1 * u };
   }
   const u = Math.min(1, (a - pink) / 0.15);
-  return { quality: 'bad', offset: x, angle: side * (7 + 6 * u), curve: side * 0.7, power: 0.78 - 0.18 * u };
+  return { quality: 'bad', offset: x, angle: side * (9 + 9 * u), curve: side * 0.9, power: 0.78 - 0.18 * u };
 }

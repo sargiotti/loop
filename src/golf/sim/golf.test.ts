@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildHole, YARD } from './hole';
 import { ISLA_HOLES } from './holes';
-import { advance, reach, recover, startHole, strike, suggest } from './round';
+import { advance, reach, recover, startHole, strike, suggest, zoneFor } from './round';
 import { PUTTER } from './clubs';
 import { cursorAt, judge, swingConfig } from './swing';
 import type { PlayState } from './round';
@@ -10,7 +10,8 @@ const holes = ISLA_HOLES.map(buildHole);
 const run = (s: PlayState): void => {
   for (let i = 0; i < 4000 && advance(s, 1 / 60, () => {}); i++);
 };
-const perfect = judge(0, 1);
+const normal = { white: 1, pink: 1 };
+const perfect = judge(0, normal);
 
 describe('barra', () => {
   it('sube, vuelve y sigue de largo si no se toca', () => {
@@ -19,10 +20,10 @@ describe('barra', () => {
     expect(cursorAt(swingConfig.upTime + swingConfig.downTime).x).toBeCloseTo(0);
     expect(cursorAt(99999).going).toBe('done');
   });
-  it('temprano sale a la izquierda, tarde a la derecha, y justo sale recto', () => {
-    expect(judge(0.06, 1).angle).toBeLessThan(0);
-    expect(judge(-0.06, 1).angle).toBeGreaterThan(0);
-    expect(judge(0.01, 1)).toMatchObject({ quality: 'perfect', angle: 0, power: 1 });
+  it('sale para el lado de la barra en que se tocó, y justo sale recto', () => {
+    expect(judge(0.06, normal).angle).toBeGreaterThan(1);
+    expect(judge(-0.06, normal).angle).toBeLessThan(-1);
+    expect(judge(0.01, normal)).toMatchObject({ quality: 'perfect', angle: 0, power: 1 });
   });
 });
 
@@ -49,6 +50,22 @@ describe('hoyos', () => {
     expect(river.ball.mode).toBe('rest');
     expect(Math.hypot(river.ball.x - 220 * YARD, river.ball.z + 221 * YARD)).toBeLessThan(1);
     expect(river.strokes).toBe(1);
+  });
+  it('una pelota rápida no atraviesa el mástil', () => {
+    const s = startHole(holes[0], 1);
+    const { pin } = s.hole;
+    Object.assign(s.ball, { mode: 'air', x: pin.x, z: pin.z + 3, y: pin.y + 1.2, vx: 0, vz: -28, vy: 0, t: 1 });
+    let hit = false;
+    for (let i = 0; i < 30; i++) advance(s, 1 / 120, (e) => (hit ||= e.kind === 'pole'));
+    expect(hit).toBe(true);
+  });
+  it('la zona blanca se achica con piso malo, palo largo y fuerza a tope', () => {
+    const s = startHole(holes[0], 1);
+    const tee = zoneFor(s, 4, 0.8).white;
+    expect(zoneFor(s, 0, 0.8).white).toBeLessThan(tee);
+    expect(zoneFor(s, 4, 1).white).toBeLessThan(tee);
+    Object.assign(s.ball, { x: s.hole.tee.x + 14 }); // pasto alto
+    expect(zoneFor(s, 4, 0.8).white).toBeLessThan(tee);
   });
   // Un Jugador que sigue la sugerencia y clava todo tiene que andar cerca del Par, con cualquier viento.
   it.each(holes.map((h) => [h.def.id, h] as const))('%s: se juega siguiendo la sugerencia', (_, h) => {

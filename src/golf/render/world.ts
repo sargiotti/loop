@@ -7,6 +7,7 @@ import type { Hole } from '../sim/hole';
 import { CUP_R } from '../sim/ball';
 
 const TILE = 32;
+export const CUP_DEPTH = 0.2;
 const PALETTE = {
   rough: 0x8b948a, fairway: 0xb9c2b1, green: 0xd3dfcb, fringe: 0xaeb9a6, sand: 0xe3dccb, bunker: 0xf3eee1, bed: 0x7d9198, tee: 0xc5ccbf,
 };
@@ -14,7 +15,8 @@ const v3 = (hex: number): THREE.Color => new THREE.Color(hex);
 
 export interface World {
   group: THREE.Group;
-  setGrid(on: boolean): void; // caída del green
+  ground(x: number, z: number): number; // altura del suelo que se ve
+  setGrid(ball: { x: number; z: number } | null): void; // caída del green alrededor del putt; null = apagada
   setWind(angle: number, speed: number): void;
   update(time: number, camera: THREE.Camera): void;
   dispose(): void;
@@ -36,31 +38,47 @@ function fieldTextures(hole: Hole): { a: THREE.DataTexture; b: THREE.DataTexture
   return { a: make(['land', 'fairway', 'green', 'bunker']), b: make(['stream']) };
 }
 
-function terrain(hole: Hole, tex: ReturnType<typeof fieldTextures>): THREE.Group {
-  const step = quality.level === 'low' ? 2 : 1;
+function terrain(hole: Hole, tex: ReturnType<typeof fieldTextures>): { group: THREE.Group; ground(x: number, z: number): number } {
   const group = new THREE.Group();
   const u = {
     uA: { value: tex.a }, uB: { value: tex.b },
     uBox: { value: new THREE.Vector4(hole.x0, hole.z0, hole.nx, hole.nz) },
     uTee: { value: new THREE.Vector2(hole.tee.x, hole.tee.z) },
+    uCup: { value: new THREE.Vector2(hole.pin.x, hole.pin.z) },
     ...Object.fromEntries(Object.entries(PALETTE).map(([k, c]) => [`c_${k}`, { value: v3(c) }])),
   };
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  // Alfa 0 en el pase de normales: la tinta no marca las lomas del propio terreno, solo lo que está parado encima.
-  mat.userData.inkNormal = new THREE.MeshNormalMaterial({ transparent: true, opacity: 0, blending: THREE.NoBlending });
-  mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u);
-    sh.vertexShader = 'varying vec3 vW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader =
-      `varying vec3 vW; uniform sampler2D uA, uB; uniform vec4 uBox; uniform vec2 uTee;
+  // La pieza donde está el Hoyo lleva un agujero de verdad; el resto no paga ese recorte.
+  const groundMat = (cup: boolean): THREE.MeshLambertMaterial => {
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    mat.customProgramCacheKey = () => `golf-ground${cup ? '-cup' : ''}`;
+    // Alfa 0 en el pase de normales: la tinta no marca las lomas del propio terreno, solo lo que está parado encima.
+    const inkless = new THREE.MeshNormalMaterial({ transparent: true, opacity: 0, blending: THREE.NoBlending });
+    mat.userData.inkNormal = inkless;
+    const withPlace = (sh: { vertexShader: string }): void => {
+      sh.vertexShader = 'varying vec3 vW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    };
+    const pierce = cup ? `\n  if (distance(vW.xz, uCup) < ${CUP_R.toFixed(3)}) discard;` : '';
+    if (cup) {
+      inkless.customProgramCacheKey = () => 'golf-ink-cup';
+      inkless.onBeforeCompile = (sh) => {
+        sh.uniforms.uCup = u.uCup;
+        withPlace(sh);
+        sh.fragmentShader = 'varying vec3 vW; uniform vec2 uCup;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${pierce}`);
+      };
+    }
+    mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u);
+      withPlace(sh);
+      sh.fragmentShader =
+        `varying vec3 vW; uniform sampler2D uA, uB; uniform vec4 uBox; uniform vec2 uTee, uCup;
 uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5); }
 float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
 ` +
-      sh.fragmentShader.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
+        sh.fragmentShader.replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>${pierce}
   vec2 fuv = (vW.xz - uBox.xy + 0.5) / uBox.zw;
   vec4 F = texture2D(uA, fuv);
   float S = texture2D(uB, fuv).r;
@@ -80,9 +98,13 @@ float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   c = mix(c, c_bed, IN(S) * step(F.x, 0.0));
   c *= mix(1.0, 0.82, smoothstep(-1.5, 1.5, F.x));
   diffuseColor.rgb = c;`,
-      );
+        );
+    };
+    return mat;
   };
+  const [plain, pierced] = [groundMat(false), groundMat(true)];
   const [cx, cz] = [Math.ceil((hole.nx - 1) / TILE), Math.ceil((hole.nz - 1) / TILE)];
+  const steps = new Uint8Array(cx * cz);
   const n = { x: 0, y: 1, z: 0 };
   for (let tj = 0; tj < cz; tj++) {
     for (let ti = 0; ti < cx; ti++) {
@@ -90,37 +112,77 @@ float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       const d = Math.min(TILE, hole.nz - 1 - tj * TILE);
       const [ax, az] = [hole.x0 + ti * TILE, hole.z0 + tj * TILE];
       let wet = true; // mar abierto: no hace falta dibujar el fondo
-      for (let j = 0; j <= d && wet; j += 4) for (let i = 0; i <= w && wet; i += 4) wet = hole.field('land', ax + i, az + j) > 24;
+      let fine = quality.level === 'high'; // en calidad baja, el detalle solo donde se juega de cerca
+      for (let j = 0; j <= d; j += 4) {
+        for (let i = 0; i <= w; i += 4) {
+          const [x, z] = [ax + i, az + j];
+          wet &&= hole.field('land', x, z) > 24;
+          fine ||= hole.field('green', x, z) < 14 || hole.field('bunker', x, z) < 4 || hole.field('stream', x, z) < 12 || Math.hypot(x - hole.tee.x, z - hole.tee.z) < 20;
+        }
+      }
+      const step = (steps[tj * cx + ti] = fine ? 1 : 2);
       if (wet) continue;
       const [ni, nj] = [Math.ceil(w / step), Math.ceil(d / step)];
-      const pos = new Float32Array((ni + 1) * (nj + 1) * 3);
-      const nor = new Float32Array(pos.length);
+      const row = ni + 1;
+      const pos: number[] = [];
+      const nor: number[] = [];
       const index: number[] = [];
-      for (let j = 0, k = 0; j <= nj; j++) {
-        for (let i = 0; i <= ni; i++, k += 3) {
+      for (let j = 0; j <= nj; j++) {
+        for (let i = 0; i <= ni; i++) {
           const x = ax + Math.min(w, i * step);
           const z = az + Math.min(d, j * step);
-          pos[k] = x;
-          pos[k + 1] = hole.height(x, z);
-          pos[k + 2] = z;
           hole.normal(x, z, n);
-          [nor[k], nor[k + 1], nor[k + 2]] = [n.x, n.y, n.z];
+          pos.push(x, hole.height(x, z), z);
+          nor.push(n.x, n.y, n.z);
           if (i < ni && j < nj) {
-            const a = j * (ni + 1) + i;
-            index.push(a, a + ni + 1, a + 1, a + 1, a + ni + 1, a + ni + 2);
+            const a = j * row + i;
+            index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
           }
         }
       }
+      // Faldón: tapa la rendija entre una pieza fina y una gruesa.
+      const rim = [
+        ...Array.from({ length: ni + 1 }, (_, i) => i), ...Array.from({ length: nj }, (_, j) => (j + 1) * row + ni),
+        ...Array.from({ length: ni }, (_, i) => nj * row + ni - 1 - i), ...Array.from({ length: nj }, (_, j) => (nj - 1 - j) * row),
+      ];
+      const first = pos.length / 3;
+      for (const k of rim) {
+        pos.push(pos[k * 3], pos[k * 3 + 1] - 0.4, pos[k * 3 + 2]);
+        nor.push(nor[k * 3], nor[k * 3 + 1], nor[k * 3 + 2]);
+      }
+      for (let k = 0; k < rim.length - 1; k++) index.push(rim[k], rim[k + 1], first + k, rim[k + 1], first + k + 1, first + k);
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
       g.setIndex(index);
-      const m = new THREE.Mesh(g, mat);
+      const over = hole.pin.x > ax - CUP_R && hole.pin.x < ax + w + CUP_R && hole.pin.z > az - CUP_R && hole.pin.z < az + d + CUP_R;
+      const m = new THREE.Mesh(g, over ? pierced : plain);
       m.receiveShadow = true;
       group.add(m);
     }
   }
-  return group;
+  // Altura del suelo que se ve: los triángulos no pasan justo por la curva de la física, y sin esto la pelota se hundía o flotaba.
+  const ground = (x: number, z: number): number => {
+    const ti = clamp(Math.floor((x - hole.x0) / TILE), 0, cx - 1);
+    const tj = clamp(Math.floor((z - hole.z0) / TILE), 0, cz - 1);
+    const step = steps[tj * cx + ti] || 1;
+    const [ax, az] = [hole.x0 + ti * TILE, hole.z0 + tj * TILE];
+    const cell = (v: number, size: number): [number, number, number] => {
+      const lo = clamp(Math.floor(v / step) * step, 0, Math.max(0, size - 1));
+      const hi = Math.min(size, lo + step);
+      return [lo, hi, clamp((v - lo) / (hi - lo || 1), 0, 1)];
+    };
+    const [x0, x1, u] = cell(x - ax, Math.min(TILE, hole.nx - 1 - ti * TILE));
+    const [z0, z1, v] = cell(z - az, Math.min(TILE, hole.nz - 1 - tj * TILE));
+    const [b, c] = [hole.height(ax + x1, az + z0), hole.height(ax + x0, az + z1)];
+    if (u + v <= 1) {
+      const a = hole.height(ax + x0, az + z0);
+      return a + (b - a) * u + (c - a) * v;
+    }
+    const e = hole.height(ax + x1, az + z1);
+    return e + (c - e) * (1 - u) + (b - e) * (1 - v);
+  };
+  return { group, ground };
 }
 
 const WATER_NOISE = `float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5); }
@@ -198,7 +260,14 @@ function stream(hole: Hole, time: { value: number }): THREE.Mesh | null {
 function palms(hole: Hole): THREE.Object3D[] {
   if (!hole.trees.length) return [];
   const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.28, 1, 6).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: 0x8c857a }), hole.trees.length);
-  const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: 0x7c8a7b, flatShading: true }), hole.trees.length);
+  // La copa que se le cruza a la cámara se deshace: no tapa la pelota.
+  const leaves = new THREE.MeshLambertMaterial({ color: 0x7c8a7b, flatShading: true });
+  leaves.userData.lodCut = [7, 1e6];
+  leaves.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  if (smoothstep(5.0, 9.0, length(vViewPosition)) < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) + 0.01) discard;`);
+  };
+  const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), leaves, hole.trees.length);
   const o = new THREE.Object3D();
   hole.trees.forEach((t, i) => {
     o.rotation.set(0, t.turn, 0);
@@ -218,65 +287,74 @@ function palms(hole: Hole): THREE.Object3D[] {
   return [trunk, crown];
 }
 
-// Caída del green: líneas cada metro y cuentas que corren cuesta abajo, más rápido donde hay más pendiente.
-function slopeGrid(hole: Hole, time: { value: number }): THREE.Group {
+// Caída del green: líneas suaves cada metro, tibias donde hay pendiente, y pocas cuentas que bajan despacio. Solo se ve alrededor del
+// recorrido entre la pelota y la bandera: lo que importa para ese putt. En celular, la mitad.
+function slopeGrid(hole: Hole, time: { value: number }): { group: THREE.Group; aim(x: number, z: number): void } {
+  const low = quality.level === 'low';
   const line: number[] = [];
-  const tint: number[] = [];
+  const steepness: number[] = [];
   const from: number[] = [];
   const to: number[] = [];
   const pace: number[] = [];
   const R = 30;
+  const every = low ? 2 : 1;
   const [cx, cz] = [Math.round(hole.pin.x), Math.round(hole.pin.z)];
-  const at = (x: number, z: number): number => hole.height(x, z) + 0.025;
-  const flat = new THREE.Color(0xffffff);
-  const steep = new THREE.Color(0xff6a3c);
-  const c = new THREE.Color();
+  const at = (x: number, z: number): number => hole.height(x, z) + 0.02;
   for (let i = -R; i <= R; i++) {
     for (let j = -R; j <= R; j++) {
       const [x, z] = [cx + i, cz + j];
       if (hole.field('green', x, z) > -0.2) continue;
       for (const [dx, dz] of [[1, 0], [0, 1]]) {
-        if (hole.field('green', x + dx, z + dz) > -0.2) continue;
+        if ((dx ? j : i) % every || hole.field('green', x + dx, z + dz) > -0.2) continue;
         const [ya, yb] = [at(x, z), at(x + dx, z + dz)];
         const drop = ya - yb;
-        c.lerpColors(flat, steep, smooth(0.012, 0.06, Math.abs(drop)));
+        const k = smooth(0.005, 0.034, Math.abs(drop));
         line.push(x, ya, z, x + dx, yb, z + dz);
-        tint.push(c.r, c.g, c.b, c.r, c.g, c.b);
-        if (Math.abs(drop) < 0.004) continue;
+        steepness.push(k, k);
+        if (Math.abs(drop) < 0.008 || (i + j) % (2 * every)) continue;
         const [a, b] = [[x, ya, z], [x + dx, yb, z + dz]];
         from.push(...(drop > 0 ? a : b));
         to.push(...(drop > 0 ? b : a));
-        pace.push(Math.abs(drop) * 22);
+        pace.push(0.12 + Math.abs(drop) * 9);
       }
     }
   }
+  // Se desvanece al alejarse del recorrido.
+  const near = `uniform vec2 uBall, uPin; float nearLine(vec2 p) { vec2 d = uPin - uBall; float t = clamp(dot(p - uBall, d) / max(dot(d, d), 0.01), 0.0, 1.0);
+    return 1.0 - smoothstep(${low ? '1.6, 4.5' : '2.5, 8.0'}, distance(p, uBall + d * t)); }`;
+  const u = { uTime: time, uPx: { value: window.devicePixelRatio }, uBall: { value: new THREE.Vector2() }, uPin: { value: new THREE.Vector2(hole.pin.x, hole.pin.z) } };
   const lines = new THREE.BufferGeometry();
   lines.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
-  lines.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+  lines.setAttribute('aSteep', new THREE.Float32BufferAttribute(steepness, 1));
+  const lineMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: u,
+    vertexShader: `attribute float aSteep; varying float vS, vA; varying vec2 vP; ${near} void main() { vS = aSteep; vP = position.xz; vA = nearLine(position.xz); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec2 uPin; varying vec2 vP; varying float vS, vA; void main() { if (distance(vP, uPin) < 0.2) discard; gl_FragColor = vec4(mix(vec3(0.95, 0.97, 0.9), vec3(0.85, 0.4, 0.2), vS), vA * mix(${low ? '0.28, 0.6' : '0.4, 0.85'}, vS)); }`,
+  });
   const beads = new THREE.BufferGeometry();
   beads.setAttribute('position', new THREE.Float32BufferAttribute(from, 3));
   beads.setAttribute('aTo', new THREE.Float32BufferAttribute(to, 3));
   beads.setAttribute('aPace', new THREE.Float32BufferAttribute(pace, 1));
   const beadMat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, uniforms: { uTime: time, uPx: { value: window.devicePixelRatio } },
-    vertexShader: `attribute vec3 aTo; attribute float aPace; uniform float uTime, uPx; varying float vA;
-      void main() { float u = fract(uTime * aPace); vec4 p = modelViewMatrix * vec4(mix(position, aTo, u) + vec3(0.0, 0.02, 0.0), 1.0);
-      vA = smoothstep(0.0, 0.15, u) * (1.0 - smoothstep(0.85, 1.0, u)) * smoothstep(0.1, 0.3, aPace);
-      gl_Position = projectionMatrix * p; gl_PointSize = clamp(20.0 / -p.z, 1.5, 5.0) * uPx; }`,
-    fragmentShader: 'varying float vA; void main() { float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard; gl_FragColor = vec4(1.0, 0.98, 0.9, vA); }',
+    transparent: true, depthWrite: false, uniforms: u,
+    vertexShader: `attribute vec3 aTo; attribute float aPace; uniform float uTime, uPx; varying float vA; ${near}
+      void main() { float u = fract(uTime * aPace + position.x * 0.37 + position.z * 0.61); vec4 p = modelViewMatrix * vec4(mix(position, aTo, u) + vec3(0.0, 0.02, 0.0), 1.0);
+      vA = smoothstep(0.0, 0.25, u) * (1.0 - smoothstep(0.75, 1.0, u)) * nearLine(position.xz) * ${low ? '0.6' : '0.85'};
+      gl_Position = projectionMatrix * p; gl_PointSize = clamp(${low ? '24.0' : '34.0'} / -p.z, 2.0, ${low ? '5.0' : '6.5'}) * uPx; }`,
+    fragmentShader: 'varying float vA; void main() { float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard; gl_FragColor = vec4(d > 0.33 ? vec3(0.32, 0.2, 0.13) : vec3(1.0, 0.98, 0.9), vA); }',
   });
-  const g = new THREE.Group();
+  const group = new THREE.Group();
   const points = new THREE.Points(beads, beadMat);
   points.frustumCulled = false;
-  g.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.5, depthWrite: false })), points);
-  g.visible = false;
-  return g;
+  group.add(new THREE.LineSegments(lines, lineMat), points);
+  group.visible = false;
+  return { group, aim: (x, z) => void u.uBall.value.set(x, z) };
 }
 
-function flag(hole: Hole, time: { value: number }) {
+function flag(hole: Hole, time: { value: number }, y: number) {
   const root = new THREE.Group();
-  root.position.set(hole.pin.x, hole.pin.y, hole.pin.z);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.4, 8).translate(0, 1.2, 0), new THREE.MeshLambertMaterial({ color: 0xf5f2ec }));
+  root.position.set(hole.pin.x, y, hole.pin.z);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.4 + CUP_DEPTH, 8).translate(0, 1.2 - CUP_DEPTH / 2, 0), new THREE.MeshLambertMaterial({ color: 0xf5f2ec }));
   const breeze = { value: 0.3 };
   const clothMat = new THREE.MeshLambertMaterial({ color: 0xd8413a, side: THREE.DoubleSide });
   clothMat.onBeforeCompile = (sh) => {
@@ -295,10 +373,26 @@ function flag(hole: Hole, time: { value: number }) {
   const n = hole.normal(hole.pin.x, hole.pin.z, { x: 0, y: 1, z: 0 });
   const face = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(n.x, n.y, n.z));
   const cup = new THREE.Group();
-  cup.position.set(hole.pin.x + n.x * 0.012, hole.pin.y + n.y * 0.012, hole.pin.z + n.z * 0.012);
+  cup.position.set(hole.pin.x + n.x * 0.012, y + n.y * 0.012, hole.pin.z + n.z * 0.012);
   cup.quaternion.copy(face);
-  const flatMat = (color: number): THREE.Material => new THREE.MeshBasicMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  cup.add(new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 28), flatMat(0x14171a)), new THREE.Mesh(new THREE.RingGeometry(CUP_R, CUP_R + 0.022, 28), flatMat(0xffffff)));
+  // Hueco: tierra arriba, tubo blanco adentro y fondo oscuro. Un lado recibe el sol y el otro queda en sombra.
+  const wall = new THREE.CylinderGeometry(CUP_R + 0.003, CUP_R + 0.003, CUP_DEPTH, 48, 13, true).translate(0, -CUP_DEPTH / 2, 0).rotateX(Math.PI / 2);
+  const at = wall.attributes.position;
+  const tint = new Float32Array(at.count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < at.count; i++) {
+    const deep = -at.getZ(i) / CUP_DEPTH;
+    const sun = 0.5 + 0.5 * ((at.getX(i) * 0.83 + at.getY(i) * 0.55) / CUP_R); // el sol viene del otro lado: pega en la pared de enfrente
+    c.set(deep < 0.14 ? 0x6b5a45 : 0xf4f1ea).multiplyScalar((0.42 + 0.58 * sun * smooth(0.75, 0.1, deep)) * (1 - 0.72 * deep));
+    c.toArray(tint, i * 3);
+  }
+  wall.setAttribute('color', new THREE.BufferAttribute(tint, 3));
+  const rim = new THREE.MeshBasicMaterial({ color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  cup.add(
+    new THREE.Mesh(wall, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })),
+    new THREE.Mesh(new THREE.CircleGeometry(CUP_R + 0.003, 48).translate(0, 0, -CUP_DEPTH), new THREE.MeshBasicMaterial({ color: 0x1d2021 })),
+    new THREE.Mesh(new THREE.RingGeometry(CUP_R - 0.003, CUP_R + 0.013, 48), rim),
+  );
   cup.children.forEach((m) => (m.userData.noInk = true));
   return { root, cup, cloth, breeze };
 }
@@ -311,7 +405,8 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
   const tex = fieldTextures(hole);
   step(0.35);
   await nextPaint();
-  group.add(terrain(hole, tex));
+  const land = terrain(hole, tex);
+  group.add(land.group);
   step(0.8);
   await nextPaint();
   group.add(sea(hole, tex.a, time));
@@ -322,14 +417,18 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
   const cone = new THREE.Mesh(new THREE.CylinderGeometry(46, 330, 260, 11, 1, true), new THREE.MeshLambertMaterial({ color: 0x8d9596, flatShading: true }));
   cone.position.set(hole.pin.x + 190, 118, hole.pin.z - 760);
   group.add(cone);
-  const f = flag(hole, time);
+  const f = flag(hole, time, land.ground(hole.pin.x, hole.pin.z));
   group.add(f.root, f.cup);
   const grid = slopeGrid(hole, time);
-  group.add(grid);
+  group.add(grid.group);
   step(0.95);
   return {
     group,
-    setGrid: (on) => void (grid.visible = on),
+    ground: land.ground,
+    setGrid(ball) {
+      grid.group.visible = ball !== null;
+      if (ball) grid.aim(ball.x, ball.z);
+    },
     setWind(angle, speed) {
       f.cloth.rotation.y = Math.PI / 2 - angle; // la tela (eje +x) mira hacia donde sopla
       f.breeze.value = clamp(speed / 5, 0.12, 1);

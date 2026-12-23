@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import type { Hole } from '../sim/hole';
 import type { Ball } from '../sim/ball';
-import { BALL_R } from '../sim/ball';
+import { BALL_R, CUP_R } from '../sim/ball';
+import { CUP_DEPTH } from './world';
 import type { Preview } from '../sim/round';
 
 const TRAIL = 220;
@@ -53,13 +54,43 @@ export function createMarks(scene: THREE.Scene) {
   const n = new THREE.Vector3();
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
-  const lay = (o: THREE.Object3D, hole: Hole, x: number, z: number, lift: number): void => {
+  type Ground = (x: number, z: number) => number;
+  const lay = (o: THREE.Object3D, hole: Hole, ground: Ground, x: number, z: number, lift: number): void => {
     hole.normal(x, z, n);
-    const y = Math.max(0, hole.height(x, z));
+    const y = Math.max(0, ground(x, z));
     if (y === 0) n.set(0, 1, 0);
     o.position.set(x + n.x * lift, y + n.y * lift, z + n.z * lift);
     o.quaternion.setFromUnitVectors(up, n);
   };
+
+  // Adentro de la copa la pelota sigue viva: pega en las paredes, pica en el fondo y se queda ahí. Es solo dibujo: el Hoyo ya terminó.
+  const last = new THREE.Vector3();
+  const vel = new THREE.Vector3();
+  let lastTime = 0;
+  let inCup = false;
+  function rattle(dt: number, x: number, y: number, z: number, r: number): void {
+    for (let left = Math.min(dt, 0.05); left > 0; left -= 1 / 240) {
+      const h = Math.min(left, 1 / 240);
+      vel.y -= 9.8 * h;
+      last.addScaledVector(vel, h);
+      const [dx, dz] = [last.x - x, last.z - z];
+      const d = Math.hypot(dx, dz);
+      const free = last.y > y ? CUP_R - 0.005 : CUP_R - r;
+      if (d > free) {
+        const [nx, nz] = [dx / d, dz / d];
+        const out = vel.x * nx + vel.z * nz;
+        if (out > 0) {
+          vel.x -= 1.45 * out * nx;
+          vel.z -= 1.45 * out * nz;
+        }
+        [last.x, last.z] = [x + nx * free, z + nz * free];
+      }
+      if (last.y < y - CUP_DEPTH + r) {
+        last.y = y - CUP_DEPTH + r;
+        vel.set(vel.x * 0.6, vel.y < -0.4 ? -vel.y * 0.38 : 0, vel.z * 0.6);
+      }
+    }
+  }
 
   return {
     group,
@@ -67,10 +98,12 @@ export function createMarks(scene: THREE.Scene) {
       pts.length = 0;
       trailMat.uniforms.uColor.value.set(perfect ? 0xffd45c : 0xffffff);
     },
-    aim(p: Preview | null, hole: Hole, putting: boolean): void {
-      target.visible = dots.visible = p !== null;
+    // Después de pegar queda solo el anillo donde se apuntó: se ve cuánto se abrió la pelota.
+    aim(p: Preview | null, hole: Hole, ground: Ground, putting: boolean, struck = false): void {
+      target.visible = p !== null && !(struck && putting);
+      dots.visible = p !== null && !struck;
       if (!p) return;
-      lay(target, hole, p.x, p.z, 0.04);
+      lay(target, hole, ground, p.x, p.z, 0.04);
       const count = Math.min(DOTS, p.path.length);
       for (let i = 0; i < count; i++) {
         const q = p.path[Math.floor((i * (p.path.length - 1)) / Math.max(1, count - 1))];
@@ -79,14 +112,32 @@ export function createMarks(scene: THREE.Scene) {
       dotPos.needsUpdate = true;
       dotGeo.setDrawRange(1, count - 1);
     },
-    update(s: { ball: Ball; x: number; y: number; z: number }, hole: Hole, camera: THREE.Camera, time: number, putting: boolean): void {
-      const d = camera.position.distanceTo(ball.position.set(s.x, s.y, s.z));
+    update(s: { ball: Ball; x: number; y: number; z: number }, hole: Hole, ground: Ground, camera: THREE.Camera, time: number, putting: boolean): void {
+      // Cerca del piso se apoya en el suelo que se ve, no en el de la física.
+      const real = hole.height(s.x, s.z);
+      const seen = (ground(s.x, s.z) - real) * (1 - Math.min(1, Math.max(0, s.y - real - 0.3) / 1.7));
+      ball.position.set(s.x, s.y + (s.ball.mode === 'float' ? 0 : seen), s.z);
+      const d = camera.position.distanceTo(ball.position);
       const r = Math.max(0.045, d * 0.0042);
-      ball.visible = s.ball.mode !== 'lost' && s.ball.mode !== 'holed';
       ball.scale.setScalar(r);
       ball.position.y += r - BALL_R;
-      shade.visible = ball.visible;
-      lay(shade, hole, s.x, s.z, 0.02);
+      if (s.ball.mode === 'holed') {
+        const small = Math.min(r, 0.06);
+        if (!inCup) vel.clampLength(0, 2.6);
+        inCup = true;
+        rattle(time - lastTime, hole.pin.x, ground(hole.pin.x, hole.pin.z), hole.pin.z, small);
+        ball.scale.setScalar(small);
+        ball.position.copy(last);
+        ball.visible = true;
+      } else {
+        inCup = false;
+        if (time > lastTime) vel.copy(ball.position).sub(last).divideScalar(time - lastTime);
+        last.copy(ball.position);
+        ball.visible = s.ball.mode !== 'lost';
+      }
+      lastTime = time;
+      shade.visible = ball.visible && s.ball.mode !== 'holed';
+      lay(shade, hole, ground, s.x, s.z, 0.02);
       const h = Math.max(0, s.y - shade.position.y);
       shade.scale.setScalar(r * (1.15 + Math.min(2.2, h * 0.08)));
       (shade.material as THREE.MeshBasicMaterial).opacity = 0.55 / (1 + h * 0.02);

@@ -9,7 +9,7 @@ const G = 9.8;
 const DRAG = 0.0042; // 1/m
 const WIND = 1.5; // cuánto más que en la realidad se siente el viento
 const CURVE = 2.4; // m/s² de costado con el efecto a tope
-const POLE_R = 0.05;
+const POLE_R = 0.025;
 const POLE_H = 2.4;
 
 // rebote, lo que conserva de velocidad al picar, y freno al rodar (en g)
@@ -73,23 +73,44 @@ export function launchSpeed(carry: number, loft: number): number {
 // Velocidad para que en un green llano ruede `d` metros.
 export const puttSpeed = (d: number): number => Math.sqrt(2 * GROUND.green.roll * G * d);
 
-function hitTrees(b: Ball, hole: Hole, emit: (e: BallEvent) => void): void {
+// Contra un cilindro parado, mirando todo el tramo recorrido en el paso: a 30 m/s la pelota avanza 25 cm y se lo salteaba.
+// Si toca, la deja en el punto de contacto y la rebota. `energy`: cuánta velocidad conserva.
+function hitPost(b: Ball, from: { x: number; y: number; z: number }, x: number, z: number, r: number, base: number, top: number, energy: number): number {
+  const [dx, dz] = [b.x - from.x, b.z - from.z];
+  const [px, pz] = [from.x - x, from.z - z];
+  const a = dx * dx + dz * dz;
+  const half = px * dx + pz * dz;
+  if (a < 1e-9 || half >= 0) return 0; // quieta o alejándose
+  const c = px * px + pz * pz - r * r;
+  const disc = half * half - a * c;
+  if (disc < 0) return 0;
+  const t = c <= 0 ? 0 : (-half - Math.sqrt(disc)) / a;
+  if (t > 1) return 0;
+  const y = from.y + (b.y - from.y) * t;
+  if (y < base - 0.5 || y > top) return 0;
+  const speed = Math.hypot(b.vx, b.vz);
+  [b.x, b.y, b.z] = [from.x + dx * t, y, from.z + dz * t];
+  const [nx, nz] = [(b.x - x) / r, (b.z - z) / r];
+  const vn = Math.min(0, b.vx * nx + b.vz * nz);
+  b.vx = (b.vx - 1.5 * vn * nx) * energy;
+  b.vz = (b.vz - 1.5 * vn * nz) * energy;
+  b.vy *= 0.6;
+  return speed;
+}
+
+const SEEN_R = 0.045; // la pelota se dibuja un poco más grande que la real: los choques usan la que se ve
+function hitTrees(b: Ball, from: { x: number; y: number; z: number }, hole: Hole, emit: (e: BallEvent) => void): void {
   for (const t of hole.trees) {
-    const dx = b.x - t.x;
-    const dz = b.z - t.z;
-    const d = Math.hypot(dx, dz);
-    if (d > t.r + 0.5) continue;
+    const d = Math.hypot(b.x - t.x, b.z - t.z);
+    if (d > t.r + 0.8) continue;
     const y = b.y - t.y;
-    const speed = Math.hypot(b.vx, b.vy, b.vz);
-    if (d < 0.32 && y < t.h) {
-      const out = (b.vx * dx + b.vz * dz) / (d || 1);
-      if (out < 0) {
-        b.vx = (b.vx - (1.5 * out * dx) / (d || 1)) * 0.45;
-        b.vz = (b.vz - (1.5 * out * dz) / (d || 1)) * 0.45;
-        emit({ kind: 'tree', speed });
-      }
-    } else if (Math.hypot(d, (y - t.h) * 1.6) < t.r) {
+    const trunk = 0.28 - 0.12 * clamp(y / t.h, 0, 1) + SEEN_R; // el tronco se afina hacia arriba
+    const hit = hitPost(b, from, t.x, t.z, trunk, t.y, t.y + t.h, 0.45);
+    if (hit > 0.3) emit({ kind: 'tree', speed: hit });
+    if (hit || b.mode !== 'air') continue;
+    if (Math.hypot(d, (y - t.h) * 1.6) < t.r) {
       // La copa frena: la pelota cae cerca en vez de atravesarla.
+      const speed = Math.hypot(b.vx, b.vy, b.vz);
       const k = Math.exp(-5.5 * DT);
       if (speed > 9 && b.t > 0.15) emit({ kind: 'tree', speed });
       b.vx *= k;
@@ -99,30 +120,28 @@ function hitTrees(b: Ball, hole: Hole, emit: (e: BallEvent) => void): void {
   }
 }
 
-function hitPole(b: Ball, hole: Hole, emit: (e: BallEvent) => void): void {
-  const dx = b.x - hole.pin.x;
-  const dz = b.z - hole.pin.z;
-  const d = Math.hypot(dx, dz);
-  if (d > POLE_R + BALL_R || b.y - hole.pin.y > POLE_H) return;
-  const out = (b.vx * dx + b.vz * dz) / (d || 1);
-  const speed = Math.hypot(b.vx, b.vz);
-  if (out >= 0 || speed < 3) return;
-  b.vx = (b.vx - (1.7 * out * dx) / (d || 1)) * 0.22;
-  b.vz = (b.vz - (1.7 * out * dz) / (d || 1)) * 0.22;
-  b.vy *= 0.5;
-  emit({ kind: 'pole', speed });
+function hitPole(b: Ball, from: { x: number; y: number; z: number }, hole: Hole, emit: (e: BallEvent) => void): void {
+  if (Math.hypot(b.vx, b.vz) < 3) return; // despacio entra a la copa: el mástil no molesta
+  const { x, y, z } = hole.pin;
+  const speed = hitPost(b, from, x, z, POLE_R + SEEN_R, y, y + POLE_H, 0.25);
+  if (speed) emit({ kind: 'pole', speed });
 }
 
+// Hasta qué velocidad entra: tiene que caer media pelota mientras cruza la copa. Por el medio cruza más que por el borde.
+export const cupSpeed = (off: number): number => 2 * Math.sqrt(Math.max(0, CUP_R * CUP_R - off * off)) * Math.sqrt(G / (2 * SEEN_R));
+
+const from = { x: 0, y: 0, z: 0 };
 export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) => void): void {
   if (b.mode === 'rest' || b.mode === 'holed' || b.mode === 'lost') return;
   b.t += DT;
   if (b.mode === 'float') return drift(b, hole, emit);
 
   if (b.mode === 'air') {
+    [from.x, from.y, from.z] = [b.x, b.y, b.z];
     fly(b, wind);
-    hitTrees(b, hole, emit);
+    hitTrees(b, from, hole, emit);
+    hitPole(b, from, hole, emit);
   }
-  hitPole(b, hole, emit);
   const s = hole.surface(b.x, b.z);
   const ground = hole.height(b.x, b.z);
   if (s === 'water' && b.y < BALL_R) {
@@ -175,12 +194,12 @@ export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) =
   hole.normal(b.x, b.z, n);
   const speed = Math.hypot(b.vx, b.vz);
   if (dPin < CUP_R) {
-    if (speed < 2.7) return holeOut(b, hole, emit);
+    const side = (b.vx * (hole.pin.z - b.z) - b.vz * (hole.pin.x - b.x)) / (speed || 1); // a cuánto del centro va a cruzar
+    if (speed < Math.max(0.45, cupSpeed(side))) return holeOut(b, hole, emit);
     if (b.drift === 0) {
       b.drift = 1; // pasó por encima: una sola corbata por golpe
-      const side = (b.vx * (hole.pin.z - b.z) - b.vz * (hole.pin.x - b.x)) / (speed * CUP_R);
-      const a = -side * 0.35;
-      [b.vx, b.vz] = [(b.vx * Math.cos(a) - b.vz * Math.sin(a)) * 0.8, (b.vx * Math.sin(a) + b.vz * Math.cos(a)) * 0.8];
+      const a = (side / CUP_R) * 0.6; // el borde la dobla hacia el centro
+      [b.vx, b.vz] = [(b.vx * Math.cos(a) - b.vz * Math.sin(a)) * 0.85, (b.vx * Math.sin(a) + b.vz * Math.cos(a)) * 0.85];
       emit({ kind: 'lip', speed });
     }
   }
@@ -196,8 +215,11 @@ export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) =
   const f = Math.max(0, 1 - brake / Math.max(speed, 1e-6));
   b.vx = b.vx * f + gx * DT;
   b.vz = b.vz * f + gz * DT;
+  [from.x, from.y, from.z] = [b.x, b.y, b.z];
   b.x += b.vx * DT;
   b.z += b.vz * DT;
+  hitTrees(b, from, hole, emit);
+  hitPole(b, from, hole, emit);
   const next = hole.height(b.x, b.z);
   const fall = b.y - BALL_R - next;
   if (fall > 0.06 + speed * DT * 0.6) {

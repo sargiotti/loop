@@ -21,6 +21,7 @@ export interface HudView {
   wind: number; windAngle: number; // m/s y ángulo relativo a la mira (0 = a favor)
   club: number; reach: number; lie: Surface; power: number;
   top: number; side: number;
+  grade: number; down: number; // inclinación en grados y hacia dónde cae, contra la mira
   overhead: boolean;
 }
 
@@ -52,12 +53,17 @@ const CSS = `
 .gh-club span{display:block;text-align:center;color:var(--mute);font-size:16px;margin-top:3px}
 .gh-club p{margin:8px 0 0;padding-top:7px;border-top:1px solid var(--line);display:flex;justify-content:space-between;font-size:17px}
 .gh-club p.low em{color:#ffb39a}
+.gh-club p.gh-slope{margin-top:4px;padding-top:0;border-top:0}
+.gh-club p.gh-slope span{margin:0;color:inherit;font-size:inherit}
+.gh-club p .gh-incl{display:flex;align-items:center;gap:6px}
+.gh-incl svg{width:17px;height:17px;display:block}
 .gh em{font-style:normal}
 .gbar{position:absolute;left:50%;bottom:calc(var(--p) + var(--sb));transform:translateX(-50%);width:min(620px,calc(100vw - 500px));height:98px}
 .gh-tip{position:absolute;left:50%;top:calc(var(--p) + var(--st));transform:translateX(-50%);margin:0;padding:7px 14px;border-radius:9px;background:var(--glass);white-space:nowrap;font-size:17px}
 .gh-tip:empty{display:none}
 .gh-act{position:absolute;right:calc(var(--p) + var(--sr));bottom:calc(var(--p) + var(--sb));display:flex;align-items:flex-end;gap:10px}
 .gh-ball{position:relative;width:88px;height:88px;padding:0;border:0;border-radius:50%;background:radial-gradient(circle at 38% 32%,#fff,#dfe3e2 55%,#aab1b1);cursor:pointer;touch-action:none;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.gh-ball{transition:transform .12s;transform-origin:70% 100%}.gh-ball.big{transform:scale(1.7);z-index:2}
 .gh-ball i{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px #fff}
 .gh-ball::after{content:"";position:absolute;inset:44px 12px auto;border-top:1px solid rgba(14,16,18,.2)}
 .gh-hit{width:88px;height:88px;border:0;border-radius:50%;background:var(--cream);color:var(--ink);font:italic 800 25px/1 var(--font);cursor:pointer;touch-action:none}
@@ -67,8 +73,11 @@ const CSS = `
 .gh-pop small{display:block;font:600 .34em/1.3 var(--font);letter-spacing:.05em}
 .gh-pop.on{animation:ghpop var(--d,1.4s) cubic-bezier(.2,1.2,.3,1) both}
 .gh-pop.gold{color:#ffd45c}
+.gh-pop.high{top:11%}
 @keyframes ghpop{0%{opacity:0;transform:scale(1.5)}12%{opacity:1;transform:scale(1)}80%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1)}}
 .gh-tag{position:absolute;left:0;top:0;padding:2px 9px;border-radius:7px;background:var(--red);font:italic 800 18px/1.25 var(--font);text-shadow:none;white-space:nowrap}
+.gh-tag.land{background:var(--cream);color:var(--ink)}
+.gh-tools .ui-icon{position:relative}.gh-tools kbd{position:absolute;right:-7px;bottom:-7px;min-width:20px;height:20px;border-radius:6px;background:var(--cream);color:var(--ink);font:italic 800 14px/20px var(--font);text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .gh-title{position:fixed;z-index:5;pointer-events:none;color:var(--cream);text-shadow:0 2px 14px rgba(0,0,0,.45);left:8%;bottom:16%;opacity:0;transition:opacity .5s}
 .gh-title.on{opacity:1}
 .gh-title b{display:block;font:italic 800 clamp(48px,14vh,120px)/.95 var(--font);text-transform:uppercase}
@@ -93,6 +102,7 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
   const sound = iconButton(muted ? 'soundOff' : 'soundOn', t('sound'), actions.mute);
   const view = iconButton('settings', t('golfView'), actions.view);
   view.innerHTML = EYE;
+  if (!document.documentElement.classList.contains('touch')) view.append(h('kbd', '', 'O'));
   const tools = h('div', 'gh-tools', back, sound, view);
   const pin = h('div', 'gh-box gh-pin');
   const wind = h('div', 'gh-box gh-wind');
@@ -110,24 +120,42 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
   const clubText = h('b');
   const clubReach = h('span');
   const lie = h('p');
-  const club = h('div', 'gh-box gh-club', h('div', '', less, h('div', '', clubText, clubReach), more), lie);
+  const slope = h('p', 'gh-slope');
+  const slopeArrow = h('span');
+  slopeArrow.innerHTML = ARROW;
+  const slopeText = h('em');
+  const slopeName = h('span', '', t('golfSlope'));
+  slope.append(slopeName, h('span', 'gh-incl', slopeArrow, slopeText));
+  const club = h('div', 'gh-box gh-club', h('div', '', less, h('div', '', clubText, clubReach), more), lie, slope);
 
   const dot = h('i');
   const ball = h('button', 'gh-ball', dot);
   ball.type = 'button';
-  const pick = (e: PointerEvent): void => {
-    const r = ball.getBoundingClientRect();
-    const k = r.width * 0.36;
-    let [x, y] = [(e.clientX - r.left - r.width / 2) / k, (r.top + r.height / 2 - e.clientY) / k];
+  // Al apretarla crece para que el dedo no la tape. Un toque marca ese punto; arrastrando, el punto se mueve lo mismo que el dedo.
+  let grab: { x: number; y: number; top: number; side: number; k: number; moved: boolean } | null = null;
+  const spin = (x: number, y: number): void => {
     const l = Math.max(1, Math.hypot(x, y));
-    [x, y] = [x / l, y / l];
-    actions.spin(Math.abs(y) < 0.18 ? 0 : y, Math.abs(x) < 0.18 ? 0 : x);
+    actions.spin(Math.abs(y / l) < 0.15 ? 0 : y / l, Math.abs(x / l) < 0.15 ? 0 : x / l);
   };
   ball.addEventListener('pointerdown', (e) => {
     ball.setPointerCapture(e.pointerId);
-    pick(e);
+    const r = ball.getBoundingClientRect();
+    const k = r.width * 0.36;
+    grab = { x: e.clientX, y: e.clientY, top: (r.top + r.height / 2 - e.clientY) / k, side: (e.clientX - r.left - r.width / 2) / k, k: k * 1.7, moved: false };
+    spin(grab.side, grab.top);
+    ball.classList.add('big');
   });
-  ball.addEventListener('pointermove', (e) => ball.hasPointerCapture(e.pointerId) && pick(e));
+  ball.addEventListener('pointermove', (e) => {
+    if (!grab) return;
+    grab.moved ||= Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > 4;
+    if (grab.moved) spin(grab.side + (e.clientX - grab.x) / grab.k, grab.top - (e.clientY - grab.y) / grab.k);
+  });
+  for (const k of ['pointerup', 'pointercancel'] as const) {
+    ball.addEventListener(k, () => {
+      grab = null;
+      ball.classList.remove('big');
+    });
+  }
   const hit = h('button', 'gh-hit', t('golfSwing'));
   hit.type = 'button';
   hit.addEventListener('pointerdown', (e) => {
@@ -139,8 +167,15 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
   const tip = h('p', 'gh-tip');
   const pop = h('div', 'gh-pop');
   const tag = h('div', 'gh-tag');
+  const land = h('div', 'gh-tag land');
+  const place = (e: HTMLElement, p: { x: number; y: number; text: string } | null): void => {
+    e.style.display = p ? '' : 'none';
+    if (!p) return;
+    e.textContent = p.text;
+    e.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`;
+  };
   const title = h('div', 'gh-title');
-  el.append(tools, hole, right, club, bar.canvas, tip, act, pop, tag);
+  el.append(tools, hole, right, club, bar.canvas, tip, act, pop, tag, land);
   root.append(el, title);
   for (const b of el.querySelectorAll('button')) b.tabIndex = -1; // el teclado juega; no roba el Espacio
 
@@ -163,6 +198,11 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
     lie.firstElementChild!.setAttribute('style', 'margin:0;color:inherit;font-size:inherit');
     const k = ball.clientWidth * 0.36 || 30;
     dot.style.transform = `translate(${v.side * k}px,${-v.top * k}px)`;
+    slope.style.visibility = v.grade < 1 ? 'hidden' : '';
+    slopeName.textContent = t('golfSlope');
+    slopeText.textContent = `${Math.round(v.grade)}°`;
+    slopeArrow.style.transform = `rotate(${v.down}rad)`;
+    slope.classList.toggle('low', v.grade >= 4);
     view.style.background = v.overhead ? 'var(--cream)' : '';
     view.style.color = v.overhead ? 'var(--ink)' : '';
   };
@@ -191,24 +231,24 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
     muted(on: boolean): void {
       sound.innerHTML = svgIcon(on ? 'soundOff' : 'soundOn');
     },
-    pop(text: string, small = '', gold = false, seconds = 1.5): void {
+    pop(text: string, small = '', gold = false, seconds = 1.5, high = false): void {
       pop.replaceChildren(text, ...(small ? [h('small', '', small)] : []));
       pop.style.setProperty('--d', `${seconds}s`);
       pop.className = 'gh-pop';
       void pop.offsetWidth; // vuelve a empezar la animación
-      pop.className = `gh-pop on${gold ? ' gold' : ''}`;
+      pop.className = `gh-pop on${gold ? ' gold' : ''}${high ? ' high' : ''}`;
+    },
+    // Al embocar quedan solo el Hoyo y el festejo.
+    party(on: boolean): void {
+      right.style.visibility = on ? 'hidden' : '';
     },
     title(name: string | null, sub = ''): void {
       if (name !== null) title.replaceChildren(h('b', '', name), h('span', '', sub));
       title.classList.toggle('on', name !== null);
     },
     // Cartelito sobre la bandera, en píxeles; null = no se ve.
-    tag(p: { x: number; y: number; text: string } | null): void {
-      tag.style.display = p ? '' : 'none';
-      if (!p) return;
-      tag.textContent = p.text;
-      tag.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`;
-    },
+    tag: (p: { x: number; y: number; text: string } | null): void => place(tag, p),
+    land: (p: { x: number; y: number; text: string } | null): void => place(land, p),
     setMap(m: HoleMap, pinAt: { x: number; z: number }): void {
       map = m;
       pin2 = pinAt;

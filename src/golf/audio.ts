@@ -4,7 +4,7 @@ import { readPref, writePref } from '../prefs';
 
 const TAU = Math.PI * 2;
 const SR = 44100;
-export type GolfSound = 'tick' | 'swing' | 'hit' | 'putt' | 'nailed' | 'thud' | 'puff' | 'splash' | 'leaves' | 'pole' | 'cup' | 'good' | 'club';
+export type GolfSound = 'tick' | 'swing' | 'hit' | 'putt' | 'nailed' | 'thud' | 'puff' | 'splash' | 'leaves' | 'pole' | 'cup' | 'pop' | 'good' | 'club';
 
 function bank(sr: number): Record<GolfSound, () => Float32Array> {
   const bell = (t: number, hz: number, decay: number): number => (Math.sin(TAU * hz * t) + 0.35 * Math.sin(TAU * hz * 2.76 * t) * Math.exp(-t * 9)) * Math.exp(-t / decay);
@@ -48,6 +48,11 @@ function bank(sr: number): Record<GolfSound, () => Float32Array> {
         for (const [at, a] of [[0, 1], [0.09, 0.75], [0.16, 0.55], [0.215, 0.4], [0.26, 0.28], [0.3, 0.18]]) if (t > at) v += a * (wood(t - at, 430) + 0.5 * Math.sin(TAU * 860 * (t - at)) * Math.exp(-(t - at) * 40));
         return v;
       }),
+    pop: () => {
+      const r = rng(12);
+      const f = filter(sr);
+      return shot(sr, 0.8, (t) => f(r(), 900 + 3200 * Math.min(1, t * 9), 0.9).band * Math.exp(-t * 15) * 0.8 + [2093, 2637, 3136, 3951].reduce((s, hz, i) => (t > 0.05 + i * 0.045 ? s + 0.16 * bell(t - 0.05 - i * 0.045, hz, 0.16) : s), 0));
+    },
     good: () => shot(sr, 1.6, (t) => [523.25, 659.25, 783.99, 1046.5].reduce((s, hz, i) => (t > i * 0.11 ? s + 0.5 * bell(t - i * 0.11, hz, 0.55) : s), 0)),
   };
 }

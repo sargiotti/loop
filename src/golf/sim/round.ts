@@ -1,10 +1,10 @@
 // Un Hoyo en juego: dónde está la pelota, cuántos Golpes van, qué palo conviene y qué sale de cada toque. Sin Three ni DOM.
 import { BALL_R, createBall, DT, launchSpeed, puttSpeed, stepBall } from './ball';
 import type { Ball, BallEvent, Wind } from './ball';
-import { CLUBS, liePower, PUTT_SCALES, PUTTER } from './clubs';
-import { clamp, random, YARD } from './hole';
+import { CLUBS, liePower, LIES, PUTT_SCALES, PUTTER } from './clubs';
+import { clamp, random, smooth, YARD } from './hole';
 import type { Hole, Surface } from './hole';
-import type { Impact } from './swing';
+import type { Impact, Zone } from './swing';
 
 export interface Shot {
   heading: number; // rad: 0 = hacia -z (adelante), + = derecha
@@ -92,6 +92,26 @@ export function lieAngle(s: PlayState, heading: number): number {
   const e = 0.9;
   const slope = (hole.height(ball.x + rx * e, ball.z + rz * e) - hole.height(ball.x - rx * e, ball.z - rz * e)) / (2 * e);
   return clamp((-Math.atan(slope) * 180) / Math.PI * 0.45, -8, 8);
+}
+
+// Inclinación bajo la pelota: pendiente (m por m) y hacia dónde cae, contra la mira (0 = adelante, + = derecha).
+export function slopeAt(s: PlayState, heading: number): { grade: number; down: number } {
+  const { hole, ball } = s;
+  const e = 0.9;
+  const gx = (hole.height(ball.x + e, ball.z) - hole.height(ball.x - e, ball.z)) / (2 * e);
+  const gz = (hole.height(ball.x, ball.z + e) - hole.height(ball.x, ball.z - e)) / (2 * e);
+  return { grade: Math.hypot(gx, gz), down: Math.atan2(-gx, gz) - heading };
+}
+
+// Tamaño de la zona de impacto. Depende de dónde está la pelota (piso e inclinación), del palo y de cuánta fuerza se usa:
+// pegarle a tope con un palo largo es más difícil que ir al 80 % con el siguiente. La velocidad de la barra no cambia nunca.
+export function zoneFor(s: PlayState, club: number, power: number): Zone {
+  const lie = LIES[lieOf(s)].zone;
+  if (club === PUTTER) return { white: 1.25 * lie, pink: 1 };
+  const tilt = lieOf(s) === 'tee' ? 1 : 1 - 0.45 * smooth(0.03, 0.22, slopeAt(s, 0).grade);
+  const force = 1.12 - 0.27 * smooth(0.5, 1, power);
+  const white = clamp(CLUBS[club].zone * lie * tilt * force, 0.5, 1.6); // en 0,5 quedan 35 ms
+  return { white, pink: clamp(0.5 + 0.5 * white, 0.75, 1.15) };
 }
 
 export function strike(s: PlayState, shot: Shot): void {
