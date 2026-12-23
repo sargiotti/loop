@@ -28,7 +28,7 @@ export interface HudView {
 }
 
 const CSS = `
-.gh{position:fixed;inset:0;z-index:5;pointer-events:none;transition:opacity .25s;--l:calc(var(--p) + var(--sl));--r:calc(var(--p) + var(--sr));--t:calc(var(--p) + var(--st));--b:calc(var(--p) + var(--sb))}
+.gh{position:fixed;inset:0;z-index:5;pointer-events:none;transition:opacity .25s;--l:calc(var(--p) + var(--sl));--r:calc(var(--p) + var(--sr));--t:calc(var(--p) + var(--st));--b:calc(var(--p) + var(--sb));--c:150px}
 .gh.off{opacity:0}.gh.off *{pointer-events:none!important}
 .gh button,.gh .gbar{pointer-events:auto}
 .gh-top{position:absolute;top:var(--t);left:var(--l);display:flex;align-items:center;gap:12px}
@@ -36,23 +36,26 @@ const CSS = `
 .gh-hole b{display:block;font-weight:800;font-size:21px;line-height:1.05}
 .gh-hole span{display:block;color:var(--soft);font-size:16px}.gh-hole i{font-style:normal}
 .gh-hole>div+div{margin-left:16px;padding-left:16px;border-left:2px solid var(--edge)}
-.gh-eye,.gh-above{position:absolute;top:var(--t);right:var(--r)}.gh-above{right:calc(var(--r) + 60px)}.touch .gh-above{right:calc(var(--r) + 52px)}
-.gw{position:absolute;right:calc(var(--r) + 4px);bottom:var(--b);width:112px;height:112px}
+.gw{position:absolute;top:var(--t);right:var(--r);width:136px;height:136px}
+.gh-eye,.gh-above{position:absolute;top:calc(var(--t) + 150px);right:var(--r)}.gh-above{right:calc(var(--r) + 60px)}
+.touch .gh-eye,.touch .gh-above{top:var(--t)}.touch .gh-above{right:calc(var(--r) + 52px)}
 .gw svg{display:block;width:100%;height:100%;overflow:visible}.gw text{font:800 20px var(--gf)}.gw.long text{font-size:16px}.gw.long tspan+tspan{font-size:11px}
-.gh-left{position:absolute;left:var(--l);bottom:var(--b);display:flex;align-items:flex-end;gap:12px}
-.gh-club{display:flex;align-items:center;height:48px;padding:0 2px}
-.gh-club>div{min-width:138px;text-align:center;white-space:nowrap}
-.gh-club b{font-weight:800;font-size:19px}.gh-club span{color:var(--soft);font-size:16px}
-.gh-club button{display:grid;place-items:center;width:44px;height:48px;padding:0;border:0;border-radius:9px;background:none;color:var(--plum);cursor:pointer;touch-action:manipulation}
-.gh-club button svg{width:24px;height:24px}.gh-club button:active{background:var(--edge)}
-.gh-lies{display:flex;gap:8px;margin-top:8px}
-.gh-lies .gf-chip{line-height:1}.gh-lies .low{background:#ffe3d9}
+/* El palo y la barra son una sola pieza: la pelota en el círculo, la punta del palo asomando por detrás y la barra que sale del costado. */
+.gh-left{position:absolute;left:var(--l);bottom:var(--b);width:var(--c);height:var(--c);isolation:isolate}
+.gh-head{position:absolute;z-index:-1;left:calc(var(--c) * -.08);bottom:calc(var(--c) * .72);width:calc(var(--c) * 1.2);height:calc(var(--c) * 1.2)}
+.gh-left .gh-turn{position:absolute;bottom:calc(var(--c) * .82 - 22px);display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:var(--paper);color:var(--plum);box-shadow:var(--sh);cursor:pointer;touch-action:manipulation}
+.gh-left .gh-turn:active{background:var(--edge)}.gh-turn svg{width:24px;height:24px}
+.gh-turn.less{left:max(calc(4px - var(--l)),calc(var(--c) * .08 - 22px))}.gh-turn.more{left:calc(var(--c) * .92 - 22px)}
+.gh-name{position:absolute;left:calc(var(--c) + 24px);bottom:calc(var(--c) * .5 + 42px);color:var(--paper);-webkit-text-stroke:.24em var(--plum);paint-order:stroke fill;white-space:nowrap;line-height:1.1}
+.gh-name b,.gh-name span{display:block}.gh-name b{font-weight:800;font-size:26px}.gh-name span{font-weight:800;font-size:20px}
+.gh-lies{position:absolute;left:calc(var(--c) + 20px);bottom:calc(var(--c) * .5 + 104px);display:flex;gap:8px}
+.gh-lies .gf-chip{line-height:1;white-space:nowrap}.gh-lies .low{background:#ffe3d9}
 .gh-slope svg{width:16px;height:16px;display:block}.gh-slope.low{background:#ffe3d9}
-.gh-ball{position:relative;flex:none;width:104px;height:104px;padding:0;border:9px solid var(--paper);border-radius:50%;background:radial-gradient(circle at 36% 30%,#fff 0 30%,#eef1f6 62%,#cfd6e2);box-shadow:var(--sh);cursor:pointer;touch-action:none;transition:transform .12s;transform-origin:20% 100%}
-.gh-ball.big{transform:scale(1.7);z-index:2}
+.gh-ball{position:absolute;inset:0;width:100%;height:100%;padding:0;border:calc(var(--c) * .07) solid var(--paper);border-radius:50%;background:radial-gradient(circle,rgba(34,28,48,.55) 0 1.8px,transparent 2.5px) 0 0/15px 15px,radial-gradient(circle,rgba(34,28,48,.55) 0 1.8px,transparent 2.5px) 7.5px 7.5px/15px 15px,radial-gradient(circle at 36% 30%,#fff 0 30%,#eef1f6 62%,#cfd6e2);box-shadow:var(--sh),inset 0 0 0 calc(var(--c) * .03) #3f93e4,inset 0 0 0 calc(var(--c) * .05) rgba(84,66,92,.16);cursor:pointer;touch-action:none;transition:transform .12s;transform-origin:10% 90%}
+.gh-ball.big{transform:scale(1.45);z-index:2}
 .gh-ball::after{content:"";position:absolute;left:12px;right:12px;top:50%;border-top:2px solid rgba(84,66,92,.12)}
 .gh-ball i{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 3px #fff,0 2px 5px rgba(84,66,92,.4)}
-.gbar{position:absolute;left:max(calc(386px + var(--sl)),calc(50vw - 330px));bottom:calc(var(--b) - 8px);width:min(660px,calc(100vw - 540px - var(--sl) - var(--sr)));height:104px;cursor:pointer;touch-action:none}
+.gbar{position:absolute;left:calc(var(--l) + var(--c) - 16px);bottom:calc(var(--b) + var(--c) * .5 - 55px);width:min(720px,calc(100vw - var(--l) - var(--r) - var(--c) + 16px));height:104px;cursor:pointer;touch-action:none}
 .gh-hit{display:none;flex:none;width:104px;height:104px;padding:0;border:0;border-radius:50%;background:var(--sun);box-shadow:0 5px 0 var(--sun2),0 12px 22px rgba(84,66,92,.26);color:var(--plum);font:800 25px/1 var(--gf);cursor:pointer;touch-action:none}
 .gh-hit:active{transform:translateY(3px);box-shadow:0 2px 0 var(--sun2)}
 .gh-tip{position:absolute;left:50%;top:var(--t);transform:translateX(-50%);max-width:calc(100vw - 20px)}
@@ -80,30 +83,33 @@ const CSS = `
 .touch .gh-hit{display:block;position:absolute;right:var(--r);bottom:calc(var(--b) + 4px)}
 .touch .gw{top:calc(var(--t) + 54px);bottom:auto;right:calc(var(--r) + 2px);width:88px;height:88px}
 @media(max-width:1120px),(max-height:480px){
+  .gh{--c:124px}
   .gh-hole{min-height:48px;padding:4px 13px}.gh-hole b{font-size:18px}.gh-hole span{font-size:14px}.gh-hole>div+div{margin-left:11px;padding-left:11px}
-  .gh-ball{width:80px;height:80px;border-width:7px}
-  .gh-left{gap:8px}.gh-club>div{min-width:86px;line-height:1.05}.gh-club b,.gh-club span{display:block}.gh-club b{font-size:16px}.gh-club span{font-size:14px}.gh-club button{width:44px}
-  .gh-lies{gap:5px;margin-top:6px}.gh-lies .gf-chip{min-height:28px;padding:0 9px;font-size:14px}
-  .gw{width:88px;height:88px}
+  .gh-name b{font-size:21px}.gh-name span{font-size:17px}
+  .gh-lies{flex-direction:column-reverse;align-items:flex-start;gap:5px;bottom:calc(var(--c) * .5 + 88px)}.gh-lies .gf-chip{min-height:28px;padding:0 9px;font-size:14px}
+  .gw{width:104px;height:104px}.gh-eye,.gh-above{top:calc(var(--t) + 114px)}
   .touch .gh-hit{width:92px;height:92px;font-size:22px}
-  .gbar{left:calc(292px + var(--sl));width:calc(100vw - 406px - var(--sl) - var(--sr))}
+  .touch .gbar{width:calc(100vw - var(--l) - var(--r) - var(--c) - 90px)}
 }
-@media(max-height:480px){.gh-tip{min-height:30px;font-size:15px;left:calc(50% + 44px)}.touch .gw{width:76px;height:76px}}
+@media(max-height:480px){.gh{--c:112px}.gh-tip{min-height:30px;font-size:15px;left:calc(50% + 44px)}.touch .gw{width:76px;height:76px}}
+/* Parado, el círculo cuelga de la punta de la barra y el palo asoma hacia el costado. */
 @media(max-width:700px) and (orientation:portrait){
-  .gbar{width:calc(100vw - 16px);left:8px;bottom:calc(var(--b) + 106px)}
+  .gh{--c:98px}
+  .gbar,.touch .gbar{width:calc(100vw - 16px);left:8px;bottom:calc(var(--b) + 106px)}
   .gh-tip{top:calc(var(--t) + 54px);left:var(--l);transform:none}
   .touch .gh-hit{width:96px;height:96px}
-  .touch .gh-left{right:calc(var(--r) + 104px)}.gh-left>div{flex:1;min-width:0}
-  .gh-club>div{flex:1;min-width:0;overflow:hidden}.gh-club b{overflow:hidden;text-overflow:ellipsis;font-size:15px}
+  .gh-left{left:8px;bottom:calc(var(--b) + 46px)}
+  .gh-head{left:calc(var(--c) - 46px);bottom:0;width:116px;height:116px}
+  .gh-left .gh-turn{bottom:-50px}.gh-turn.less{left:112px}.gh-turn.more{left:calc(100vw - var(--r) - 156px)}
+  .gh-name{left:154px;width:calc(100vw - var(--r) - 308px);bottom:-44px;text-align:center}.gh-name b{font-size:15px;white-space:normal}.gh-name span{font-size:15px}
+  .gh-lies{left:0;bottom:-46px}.gh-lies .gf-chip{padding:0 7px;font-size:13px}.gh-slope{position:absolute;left:0;bottom:186px}
 }
-@media(max-width:380px) and (orientation:portrait){
-  .touch .gh-hit{width:84px;height:84px;font-size:20px}.touch .gh-left{right:calc(var(--r) + 90px);gap:6px}
-  .gh-ball{width:70px;height:70px}.gh-club b{font-size:14px}
-}
+@media(max-width:380px) and (orientation:portrait){.touch .gh-hit{width:84px;height:84px;font-size:20px}.gh-turn.less{left:100px}.gh-turn.more{left:calc(100vw - var(--r) - 144px)}.gh-name{left:142px;width:calc(100vw - var(--r) - 284px)}.gh-name b{font-size:14px}}
 `;
 const ARROW = '<svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M0-17 12 1H5v15H-5V1h-7z" fill="#3f93e4" stroke="#54425c" stroke-width="3" stroke-linejoin="round"/></svg>';
 
-export function createHud(root: HTMLElement, actions: HudActions) {
+// `head`: canvas con la punta del palo elegido, que dibuja render/club-view.ts.
+export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanvasElement) {
   golfStyle();
   addCss(CSS);
   const el = h('div', 'gf gh off');
@@ -122,7 +128,7 @@ export function createHud(root: HTMLElement, actions: HudActions) {
   const wind = createWind();
 
   const arrowButton = (icon: 'back' | 'next', label: string, d: number): HTMLButtonElement => {
-    const b = h('button');
+    const b = h('button', `gh-turn ${d > 0 ? 'less' : 'more'}`);
     b.type = 'button';
     b.innerHTML = ICON[icon];
     b.setAttribute('aria-label', label);
@@ -139,7 +145,7 @@ export function createHud(root: HTMLElement, actions: HudActions) {
   slopeArrow.innerHTML = ARROW;
   const slopeText = h('span');
   slope.append(slopeArrow, slopeText);
-  const club = h('div', '', h('div', 'gf-panel gh-club', less, h('div', '', clubText, ' ', clubReach), more), h('div', 'gh-lies', lie, slope));
+  head.className = 'gh-head';
 
   const dot = h('i');
   const ball = h('button', 'gh-ball', dot);
@@ -176,7 +182,7 @@ export function createHud(root: HTMLElement, actions: HudActions) {
     e.preventDefault();
     actions.tap(e.timeStamp);
   });
-  const left = h('div', 'gh-left', ball, club);
+  const left = h('div', 'gh-left', head, ball, less, more, h('div', 'gh-name', clubText, clubReach), h('div', 'gh-lies', lie, slope));
   const bar = createBar(actions.tap);
   const tip = h('p', 'gf-chip gh-tip');
   const pop = h('div', 'gh-pop');
@@ -194,7 +200,7 @@ export function createHud(root: HTMLElement, actions: HudActions) {
       e.textContent = p.text;
       wide.set(e, { text: p.text, w: e.offsetWidth });
     }
-    room ??= { top: Math.max(top.getBoundingClientRect().bottom, tip.getBoundingClientRect().bottom) + GAP * 2 + TAG, floor: Math.min(bar.canvas.getBoundingClientRect().top + 8, left.getBoundingClientRect().top - GAP, hit.offsetParent ? hit.getBoundingClientRect().top - GAP : Infinity), wind: wind.el.getBoundingClientRect() };
+    room ??= { top: Math.max(top.getBoundingClientRect().bottom, tip.getBoundingClientRect().bottom) + GAP * 2 + TAG, floor: Math.min(bar.canvas.getBoundingClientRect().top + 8, hit.offsetParent ? hit.getBoundingClientRect().top - GAP : Infinity), wind: wind.el.getBoundingClientRect() };
     const { w } = wide.get(e)!;
     const x = Math.min(window.innerWidth - w / 2 - GAP, Math.max(w / 2 + GAP, p.x));
     let y = Math.min(room.floor, Math.max(room.top, p.y));
@@ -206,7 +212,7 @@ export function createHud(root: HTMLElement, actions: HudActions) {
     e.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`;
   };
   const title = h('div', 'gf gh-title');
-  el.append(top, view, above, wind.el, left, bar.canvas, tip, hit, pop, tag, land);
+  el.append(top, view, above, wind.el, bar.canvas, left, tip, hit, pop, tag, land);
   root.append(el, title);
   for (const b of el.querySelectorAll('button')) b.tabIndex = -1; // el teclado juega; no roba el Espacio
 
@@ -216,7 +222,7 @@ export function createHud(root: HTMLElement, actions: HudActions) {
     holeText.replaceChildren(h('b', '', `${t('golfHole')} ${v.hole}`), h('span', '', `${t('golfPar')} ${v.par}`, h('i', 'more', ` · ${v.length} y`)));
     strokeText.replaceChildren(h('b', '', `${t('golfStroke')} ${v.stroke}`), h('span', v.versus ? '' : 'more', h('i', 'more', `${t('golfTotal')}: `), toPar(v.versus)));
     wind.set(v.wind, v.windAngle);
-    clubText.textContent = clubName(v.club);
+    clubText.textContent = clubName(v.club).replace(/ (?=\d)/, '\u00a0'); // «Sand wedge» puede ir en dos renglones; «Hierro 6», no
     clubReach.textContent = `${v.reach < 20 ? v.reach : Math.round(v.reach)} y`;
     lie.classList.toggle('low', v.power < 1);
     lie.textContent = `${lieName(v.lie)} · ${Math.round(v.power * 100)} %`;
@@ -243,12 +249,12 @@ export function createHud(root: HTMLElement, actions: HudActions) {
     show(on: boolean): void {
       el.classList.toggle('off', !on);
     },
-    // Durante el vuelo quedan solo la distancia y el viento; la barra se queda un momento, para ver dónde cayó el toque.
+    // Durante el vuelo quedan solo la distancia y el viento; la barra y el palo se quedan un momento, para ver dónde cayó el toque.
     playing(on: boolean): void {
-      for (const e of [left, hit, view, above]) e.style.visibility = on ? '' : 'hidden';
+      for (const e of [hit, view, above]) e.style.visibility = on ? '' : 'hidden';
     },
     showBar(on: boolean): void {
-      bar.canvas.style.visibility = on ? '' : 'hidden';
+      bar.canvas.style.visibility = left.style.visibility = on ? '' : 'hidden';
     },
     tip(text: string): void {
       if (tip.textContent === text) return;

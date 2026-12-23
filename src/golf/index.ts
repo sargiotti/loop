@@ -20,6 +20,7 @@ import { BEACH_LOOK, buildWorld, createSky } from './render/world';
 import type { World } from './render/world';
 import { createMarks } from './render/marks';
 import { createHoledFx } from './render/holed-fx';
+import { createClubView } from './render/club-view';
 import { createGolfer } from './render/golfer';
 import type { Mood } from './render/golfer';
 import { createGolfCamera } from './render/camera';
@@ -93,6 +94,8 @@ export function startGolf(root: HTMLElement): void {
     forgetGame();
     location.href = url.href;
   };
+  const clubView = createClubView(renderer);
+  const upright = matchMedia('(max-width:700px) and (orientation:portrait)');
   const hud = createHud(root, {
     tap: (at) => tap(at),
     club: (d) => pickClub(d),
@@ -100,7 +103,7 @@ export function startGolf(root: HTMLElement): void {
     view: () => toggleView(),
     above: () => toggleAbove(),
     pause: () => pause(),
-  });
+  }, clubView.canvas);
   const options = createOptions(root, audio);
   const clubhouse = createClub(root, {
     play: (c, n) => {
@@ -827,6 +830,8 @@ export function startGolf(root: HTMLElement): void {
     const [gx, gz] = eye > 0.5 ? (high > 0.3 ? [plan.x + pan.x, plan.z + pan.z] : [focus.x + pan.x, focus.z + pan.z]) : [focus.x, focus.z];
     sun.target.position.set(gx, focus.y, gz);
     sun.position.set(gx - 60 * wide, focus.y + 95 * wide, gz + 40 * wide);
+    clubView.show(club);
+    clubView.frame(now, upright.matches);
     ink.render();
   }
   let aimHold = 0;

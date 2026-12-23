@@ -7,40 +7,35 @@ import { CUP_DEPTH } from './world';
 import { px } from './resolution';
 import type { Preview } from '../sim/round';
 
-// Pelota blanca con hoyuelos y seis manchas grandes de dos colores: sin eso no se nota para dónde gira.
+// Pelota blanca con puntos negros, como los hoyuelos de una de verdad: pocos y grandes, así de lejos se ve que gira.
+const DIMPLES = 62;
 function ballTexture(): THREE.CanvasTexture {
-  const [w, h] = [512, 256];
+  const [w, h] = [1024, 512];
   const canvas = document.createElement('canvas');
   [canvas.width, canvas.height] = [w, h];
   const g = canvas.getContext('2d')!;
   g.fillStyle = '#ffffff';
   g.fillRect(0, 0, w, h);
-  g.fillStyle = 'rgba(96,112,150,.2)';
-  for (let i = 0; i < 260; i++) {
-    const y = 1 - (2 * (i + 0.5)) / 260;
-    const across = Math.max(0.12, Math.sqrt(1 - y * y)); // hacia los polos la imagen se estira
-    const x = ((i * 0.381966) % 1) * w;
-    for (const wrap of [-w, 0, w]) {
-      g.beginPath();
-      g.ellipse(x + wrap, (Math.acos(y) / Math.PI) * h, 3.6 / across, 3.6, 0, 0, Math.PI * 2);
-      g.fill();
-    }
-  }
+  const size = 0.118; // radio de cada punto, en radianes
   const img = g.getImageData(0, 0, w, h);
-  const spots: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-  const inks = [[255, 122, 104], [47, 132, 222], [47, 132, 222], [255, 122, 104], [255, 122, 104], [47, 132, 222]];
+  const at = Array.from({ length: DIMPLES }, (_, i) => {
+    const y = 1 - (2 * (i + 0.5)) / DIMPLES;
+    const a = i * Math.PI * (3 - Math.sqrt(5)); // espiral: quedan todos a la misma distancia
+    return [Math.sqrt(1 - y * y) * Math.cos(a), y, Math.sqrt(1 - y * y) * Math.sin(a)];
+  });
   for (let j = 0; j < h; j++) {
     const b = ((j + 0.5) / h) * Math.PI;
     for (let i = 0; i < w; i++) {
       const a = ((i + 0.5) / w) * Math.PI * 2;
-      const p = [-Math.cos(a) * Math.sin(b), Math.cos(b), Math.sin(a) * Math.sin(b)];
-      for (let k = 0; k < 6; k++) {
-        const c = spots[k].reduce((v, q, n) => v + q * p[n], 0);
-        if (c < 0.8) continue;
-        const [u, v] = [p[(k >> 1) + 1 > 2 ? 0 : (k >> 1) + 1], p[(k >> 1) + 2 > 2 ? (k >> 1) - 1 : (k >> 1) + 2]];
-        const cover = Math.min(1, Math.max(0, (0.44 + 0.06 * Math.cos(3 * Math.atan2(v, u)) - Math.acos(Math.min(1, c))) / 0.035)); // triángulo redondeado
-        for (let n = 0; n < 3; n++) img.data[(j * w + i) * 4 + n] += (inks[k][n] - img.data[(j * w + i) * 4 + n]) * cover;
-      }
+      const [x, y, z] = [Math.cos(a) * Math.sin(b), Math.cos(b), Math.sin(a) * Math.sin(b)];
+      let near = -1;
+      for (const p of at) near = Math.max(near, p[0] * x + p[1] * y + p[2] * z);
+      const d = Math.acos(Math.min(1, near)) / size;
+      if (d > 1.3) continue;
+      // Negro en el fondo, con el borde apenas gris: parece hundido y no una mancha pintada.
+      const ink = d < 1 ? 1 - 0.18 * d ** 3 : Math.max(0, 1 - (d - 1) / 0.16) * 0.82;
+      const rim = d >= 1 ? 0.08 * (1.3 - d) : 0;
+      for (let n = 0; n < 3; n++) img.data[(j * w + i) * 4 + n] = Math.round(255 - (255 - [22, 24, 34][n]) * ink - 255 * rim);
     }
   }
   g.putImageData(img, 0, 0);
