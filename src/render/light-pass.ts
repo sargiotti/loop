@@ -38,6 +38,12 @@ export const LOOKS = {
     shadows: new THREE.Color(0.46, 0.48, 0.58), lights: new THREE.Color(0.53, 0.5, 0.49),
     haze: new THREE.Color(0.75, 0.16, 0.6).multiplyScalar(0.22), hazeDir: new THREE.Vector3(0.6, 0.05, 0.75).normalize(), hazeReach: 260, vignette: 0.26,
   } as Look,
+  // Mediodía de verano: claro y saturado, sombras celestes.
+  bahia: {
+    ...base(), ao: 0.6, aoTint: new THREE.Color(0.16, 0.2, 0.3), bloom: 0.3, threshold: 1.45, exposure: 1.0, contrast: 0.2, saturation: 1.12,
+    shadows: new THREE.Color(0.48, 0.505, 0.55), lights: new THREE.Color(0.508, 0.503, 0.485),
+    haze: new THREE.Color(1.0, 0.9, 0.65).multiplyScalar(0.1), hazeDir: new THREE.Vector3(0.52, 0.2, -0.42).normalize(), hazeReach: 300, vignette: 0.12,
+  } as Look,
 };
 
 const VERT = /* glsl */ `

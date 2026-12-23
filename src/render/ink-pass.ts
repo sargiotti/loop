@@ -280,7 +280,7 @@ export function createInkPass(
           (o as THREE.Points).isPoints ||
           (o as THREE.Sprite).isSprite ||
           (o as THREE.Line).isLine ||
-          (mat !== undefined && !Array.isArray(mat) && mat.transparent);
+          (mat !== undefined && !Array.isArray(mat) && mat.transparent && !o.userData.inkSolid); // inkSolid: el agua tapa el contorno de lo que hay debajo
         if (skip) {
           if (o.visible) {
             o.visible = false;

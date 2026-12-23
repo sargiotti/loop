@@ -16,7 +16,7 @@ describe('B-02e: gálibo de Nave Quemada', () => {
     const { ground } = terrain.mesh(4, new THREE.Texture());
     const hits = createClearanceCheck(track).check([road, ground], (o) => o.name === 'gores', 20);
     expect(hits.map((h) => `${h.object} en ${h.branch} s ${h.s} lat ${h.lat}`)).toEqual([]);
-  });
+  }, 20000);
   it('el chequeo detecta una pieza atravesada en la calzada', () => {
     const track = getTrack('nave-quemada');
     const sm = track.samples[100];

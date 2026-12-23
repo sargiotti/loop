@@ -7,7 +7,7 @@ import { paintGeometry } from './baked-model';
 // por vértice. El atributo `live` sale del nombre de cada material:
 //   x: brilla ("glow*": brasas, letras del cartel) · y: se mueve ("cloth*", "wing*", "spin*") · z: lleva sillares ("stone*").
 // El movimiento se hace en el shader con un reloj propio, igual en el pase de color y en el de normales de la tinta.
-export type LiveKind = 'still' | 'banner' | 'censer' | 'gear' | 'crow';
+export type LiveKind = 'still' | 'banner' | 'censer' | 'gear' | 'crow' | 'palm' | 'sail' | 'float' | 'gull' | 'crab' | 'crag';
 
 // Cuervo: `position` pasa a tener las alas plegadas sobre el lomo (así se posa, y así lo mide el chequeo de gálibo) y
 // `aOpen` guarda las abiertas del modelo.
@@ -131,6 +131,57 @@ if (live.y > 0.5) {
   float beat = sin(uTime * 15.0 + LIVE_PHASE * 5.0);
   vec3 open = vec3(aOpen.x * (1.0 - 0.12 * abs(beat)), aOpen.y + span * (0.12 + 0.62 * beat), aOpen.z);
   transformed = mix(position, open, aFly);
+}`,
+  },
+  // Bahía Coral (M-00).
+  palm: {
+    // Brisa: la planta se inclina con la altura y las hojas suben y bajan, más en la punta.
+    head: '',
+    normal: '',
+    pos: `
+{
+  float g = 0.6 + 0.4 * sin(uTime * 0.5 + LIVE_PHASE * 0.3);
+  transformed.xz += vec2(0.0035, 0.002) * position.y * position.y * sin(uTime * 1.1 + LIVE_PHASE) * g;
+  if (live.y > 0.5) transformed.y += 0.035 * dot(position.xz, position.xz) / (1.0 + 0.12 * dot(position.xz, position.xz)) * sin(uTime * 2.1 + LIVE_PHASE + atan(position.z, position.x) * 2.0) * g;
+}`,
+  },
+  sail: {
+    head: '',
+    normal: '',
+    pos: 'if (live.y > 0.5) transformed.z += 0.28 * sin(uTime * 1.5 + position.y * 0.55 + position.x * 0.4 + LIVE_PHASE) * step(0.0, 30.0 - position.y);',
+  },
+  float: {
+    // Flota en el origen: sube, baja y cabecea.
+    head: `
+mat3 bob() {
+  float a = 0.07 * sin(uTime * 0.9 + LIVE_PHASE), b = 0.05 * sin(uTime * 0.7 + LIVE_PHASE * 1.3);
+  return mat3(cos(a), sin(a), 0.0, -sin(a), cos(a), 0.0, 0.0, 0.0, 1.0) * mat3(1.0, 0.0, 0.0, 0.0, cos(b), sin(b), 0.0, -sin(b), cos(b));
+}
+`,
+    normal: 'objectNormal = bob() * objectNormal;',
+    pos: 'transformed = bob() * transformed;\ntransformed.y += 0.16 * sin(uTime * 1.1 + LIVE_PHASE * 0.8);',
+  },
+  gull: {
+    head: '',
+    normal: '',
+    pos: 'if (live.y > 0.5) transformed.y += abs(position.x) * 0.42 * sin(uTime * 5.0 + LIVE_PHASE * 0.0) * smoothstep(-0.3, 0.6, sin(uTime * 0.7));',
+  },
+  // Peñón que se escala mucho al ponerlo: las manchas van en metros, no en unidades del modelo.
+  crag: {
+    head: '',
+    normal: '',
+    pos: '#if defined(TOON) && defined(USE_INSTANCING)\nvPart = position * vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)) * 0.45;\n#endif',
+  },
+  crab: {
+    // Patas que caminan: se levantan de a tres, alternadas.
+    head: '',
+    normal: '',
+    pos: `
+if (live.y > 0.5) {
+  float k = smoothstep(1.3, 2.4, abs(position.x));
+  float w = uTime * 17.0 + floor(position.z * 1.7 + 0.5) * 2.1 + sign(position.x) * 1.6;
+  transformed.y += max(0.0, sin(w)) * 0.45 * k;
+  transformed.x += cos(w) * 0.22 * k;
 }`,
   },
 };

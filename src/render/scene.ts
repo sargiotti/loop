@@ -23,6 +23,7 @@ import { createItemsRender } from './items';
 import { createStunts } from './stunts';
 import type { Stunts } from './stunts';
 import { createKuroScenery } from './kuro-scenery';
+import { createBahiaScenery } from './bahia-scenery';
 import { createScenery } from './scenery';
 import { dressRoad } from './road-floor';
 import { cryptLayout } from './crypt-vault';
@@ -131,6 +132,8 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   // Depuración: `?perf` mide cada render (frames lentos y programas de shader nuevos) en window.__perf.
   // Depuración (capturas): `?top=<m>` mira desde arriba, a esa altura sobre el kart (norte arriba).
   const topView = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get('top')) : 0;
+  // `?cam=x,y,z,hx,hy,hz`: cámara fija en ese punto, mirando al otro.
+  const fixedCam = import.meta.env.DEV ? (new URLSearchParams(location.search).get('cam')?.split(',').map(Number) ?? null) : null;
   const probe = import.meta.env.DEV && new URLSearchParams(location.search).has('perf') ? createPerfProbe(renderer) : null;
   if (probe) (window as unknown as { __scene: THREE.Scene }).__scene = scene;
   const ink = createInkPass(renderer, scene, camera);
@@ -161,7 +164,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   let warmed = false;
   const loadTrack = (id: string): void => {
     hitFx.setTheme(id);
-    ink.look = id === 'kuro-city' ? LOOKS.kuro : id === 'nave-quemada' ? LOOKS.nave : LOOKS.base;
+    ink.look = id === 'kuro-city' ? LOOKS.kuro : id === 'bahia-coral' ? LOOKS.bahia : id === 'nave-quemada' ? LOOKS.nave : LOOKS.base;
     const token = ++trackToken;
     warmed = settled = false;
     hasScenery = id !== 'test-loop';
@@ -196,7 +199,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       if (st) scene.add(st.group);
     };
     const loadScenery = async (): Promise<void> => {
-      const sc = await (id === 'kuro-city' ? createKuroScenery : createScenery)(track, { scene, ambient, hemi, sun, rim, renderer }, (k) => {
+      const sc = await (id === 'kuro-city' ? createKuroScenery : id === 'bahia-coral' ? createBahiaScenery : createScenery)(track, { scene, ambient, hemi, sun, rim, renderer }, (k) => {
         if (current()) loaded.scenery = k * 0.9; // el resto: armar la ambientación
       });
       if (!current()) {
@@ -454,6 +457,11 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       if (topView > 0 && fo) {
         camera.position.set(fo.x, fo.y + topView, fo.z + 0.01);
         camera.lookAt(fo.x, fo.y, fo.z);
+      }
+      if (fixedCam) {
+        camera.position.set(fixedCam[0], fixedCam[1], fixedCam[2]);
+        camera.lookAt(fixedCam[3], fixedCam[4], fixedCam[5]);
+        camera.updateMatrixWorld();
       }
       stunts?.update(raceTime, dtSeconds);
       if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z, frames);

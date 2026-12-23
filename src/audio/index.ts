@@ -8,6 +8,7 @@ import { prepareNextSound } from './synth';
 import { createMusic } from './music';
 import type { Music } from './music';
 import { createStage } from './stage';
+import type { Place } from './stage';
 import type { Stage } from './stage';
 import { createRaceEvents } from './race-events';
 import type { RaceInput } from './race-events';
@@ -68,7 +69,7 @@ function audioTrack(id: string) {
     id,
     boxSpots: createBoxes(track),
     hazards: track.hazards,
-    cathedral: data?.world === 'catedral-de-chatarra',
+    place: (data?.world === 'catedral-de-chatarra' ? 'cathedral' : id === 'bahia-coral' ? 'beach' : 'other') as Place,
     inCrypt(f: KartFrame): boolean {
       const s = f.branch === 0 ? track.samples[f.hint]?.s : undefined;
       return !!crypt && s !== undefined && s >= crypt.from * scale && s <= crypt.to * scale;
@@ -197,7 +198,8 @@ function createGameAudio() {
       },
     );
     music.setCue(cue);
-    stage.place(where.cathedral, where.inCrypt(me));
+    stage.place(where.place, where.inCrypt(me));
+    music.setSunny(where.place === 'beach');
   }
   window.setTimeout(prepare, PREPARE_MS);
   for (const g of GESTURES) window.addEventListener(g, unlock, { capture: true, passive: true });

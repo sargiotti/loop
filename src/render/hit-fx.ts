@@ -27,6 +27,7 @@ const THEMES: Record<string, [number, number, number]> = {
   // borde, medio, centro
   'nave-quemada': [0x24100a, 0xff7a14, 0xfff0b8],
   'kuro-city': [0x120a2c, 0xff2f8e, 0xdffbff],
+  'bahia-coral': [0x0b2c44, 0x18c9d6, 0xfffbe0],
 };
 
 // Estrella plana de `n` puntas en XY; `jag` hace desparejas las puntas (0: todas iguales).

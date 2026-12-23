@@ -55,9 +55,9 @@ describe('Pista 3D en red', () => {
     host.sim.race.phase = 'finished';
     host.restart();
     await tick();
-    expect(host.trackId).toBe('kuro-city');
-    expect(host.sim.track).toBe(getTrack('kuro-city'));
-    expect(guest.trackId).toBe('kuro-city');
+    expect(host.trackId).toBe(tournamentTrackIds[1]);
+    expect(host.sim.track).toBe(getTrack(tournamentTrackIds[1]));
+    expect(guest.trackId).toBe(tournamentTrackIds[1]);
   });
 
   it('el Anfitrión de Carrera única arranca en la Pista elegida', () => {

@@ -200,6 +200,22 @@ const recipes = {
   toll: () => bell(midiHz(57), 1.8, 0.55, 125),
   horn: () => shot(RATE, 0.62, (t) => (t < 0.2 || t > 0.29 ? 1 : 0) * Math.tanh(1.6 * (Math.sin(TAU * 415 * t) + Math.sin(TAU * 523 * t) + 0.4 * Math.sin(TAU * 830 * t))) * Math.min(1, (0.62 - t) / 0.05)),
   truckHit: () => metal(0.6, [[74, 1.4, 0.12], [185, 1, 0.1], [410, 0.6, 0.08], [905, 0.4, 0.05]], 3, 126),
+  // Bahía Coral (M-00): tambor de acero para la música, chirrido del ancla, pinzas del cangrejo y gaviota lejana.
+  steel: () => metal(1.1, [[midiHz(74), 1, 0.3], [midiHz(74) * 2, 0.62, 0.2], [midiHz(74) * 3.01, 0.22, 0.11], [midiHz(74) * 4.1, 0.12, 0.06]], 0.25, 127),
+  creak: () => glide(0.8, 210, 128, 0.16, 128),
+  claws: () => shot(RATE, 0.55, (t) => {
+    const u = t % 0.11;
+    return (Math.sin(TAU * 1650 * u) + 0.8 * Math.sin(TAU * 2480 * u) + 0.5 * Math.sin(TAU * 610 * u)) * Math.exp(-u / 0.011) * (Math.floor(t / 0.11) % 3 === 2 ? 0.4 : 1);
+  }),
+  gull: () => {
+    let p = 0;
+    return shot(RATE, 1.5, (t) => {
+      const u = (t % 0.5) / 0.38; // tres graznidos que caen
+      if (u >= 1) return 0;
+      p += (1750 - 700 * u + 260 * Math.sin(u * 3.1)) / RATE;
+      return (Math.sin(TAU * p) + 0.5 * Math.sin(TAU * 2 * p) + 0.25 * Math.sin(TAU * 3 * p)) * Math.sin(Math.PI * Math.min(1, u)) ** 0.7 * (1 - t * 0.45);
+    });
+  },
   farBell: () => bell(midiHz(50), 4.5, 1.3, 124, LOOP_RATE),
   fire,
 };

@@ -44,7 +44,7 @@ function jump(id: string, ramp: number, press: number | null): { air: number; bo
 }
 
 describe('rampas con truco', () => {
-  for (const id of ['nave-quemada', 'kuro-city']) {
+  for (const id of ['nave-quemada', 'kuro-city', 'bahia-coral']) {
     for (const r of [0, 1]) {
       it(`${id} ${r}: el turbo solo sale con Derrape a tiempo`, () => {
         const plain = jump(id, r, null);
@@ -75,7 +75,7 @@ describe('rampas con truco', () => {
 
 describe('Peligros', () => {
   it('la campana y el camión hacen Trompo, y a destiempo no', () => {
-    for (const id of ['nave-quemada', 'kuro-city']) {
+    for (const id of ['nave-quemada', 'kuro-city', 'bahia-coral']) {
       const h = getTrack(id).hazards[0];
       const p = createHazardPose();
       let hits = 0;
@@ -97,7 +97,7 @@ describe('Peligros', () => {
     }
   });
   it('los Bots esquivan casi siempre, y algunos hacen el truco', () => {
-    for (const id of ['nave-quemada', 'kuro-city']) {
+    for (const id of ['nave-quemada', 'kuro-city', 'bahia-coral']) {
       let passes = 0;
       let spins = 0;
       let jumps = 0;

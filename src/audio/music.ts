@@ -67,7 +67,11 @@ export function createMusic(ctx: BaseAudioContext, to: AudioNode, bank: RaceSoun
     let midi = n.midi + transpose;
     let attack = 0;
     let release = 0;
-    if (n.inst === 'organ' || n.inst === 'lead') {
+    if (sunny && (n.inst === 'organ' || n.inst === 'lead')) {
+      s.buffer = bank.steel;
+      while (midi < 60) midi += 12;
+      s.playbackRate.value = midiHz(midi) / midiHz(74);
+    } else if (n.inst === 'organ' || n.inst === 'lead') {
       const high = midi >= 64;
       s.buffer = bank[high ? 'organHigh' : 'organLow'];
       s.playbackRate.value = midiHz(midi) / midiHz(high ? base.organHigh : base.organLow);
@@ -114,6 +118,12 @@ export function createMusic(ctx: BaseAudioContext, to: AudioNode, bank: RaceSoun
     };
   }
 
+  // Playa (M-00): la misma partitura en re mayor, con tambor de acero en vez de órgano y sin coro ni yunque.
+  let sunny = false;
+  const MAJOR: Record<number, number> = { 5: 1, 10: 1, 0: 1 }; // fa, si bemol y do suben medio tono
+  const brighten = (notes: Note[]): Note[] =>
+    notes.filter((n) => n.inst !== 'choir' && n.inst !== 'anvil').map((n) => (n.midi ? { ...n, midi: n.midi + (MAJOR[n.midi % 12] ?? 0) } : n));
+
   let mode: MusicCue['mode'] | 'off' = 'off';
   let lastLap = false;
   let run: Run | null = null;
@@ -150,6 +160,9 @@ export function createMusic(ctx: BaseAudioContext, to: AudioNode, bank: RaceSoun
 
   return {
     setCue,
+    setSunny(on: boolean): void {
+      sunny = on;
+    },
     // Agenda lo que empieza antes de `until`.
     pump(until: number, now = ctx.currentTime): void {
       if (level !== c.music) levelNode.gain.setTargetAtTime((level = c.music), now, 0.05);
@@ -159,7 +172,10 @@ export function createMusic(ctx: BaseAudioContext, to: AudioNode, bank: RaceSoun
       let notes: Note[] = [];
       let bar = -1;
       seq.pump(now, until, (b, step, time, intensity, stepTime) => {
-        if (b !== bar) notes = barNotes(piece, (bar = b), intensity, low);
+        if (b !== bar) {
+          notes = barNotes(piece, (bar = b), intensity, low);
+          if (sunny) notes = brighten(notes);
+        }
         for (const n of notes) if (n.step === step) play(into, n, time, stepTime, intensity > 0 ? 1 : 0); // última vuelta: medio tono arriba
       });
     },

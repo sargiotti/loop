@@ -25,7 +25,7 @@ const go = (st: SimState, steer = 0, item = false): void => {
 
 describe('arreglos de la auditoría', () => {
   it('entrar a una rampa por el costado no catapulta', () => {
-    for (const id of ['nave-quemada', 'kuro-city']) {
+    for (const id of ['nave-quemada', 'kuro-city', 'bahia-coral']) {
       for (const r of getTrack(id).ramps) {
         const side = -Math.sign(r.lateral);
         for (let ds = 0; ds < 4; ds += 0.2) {
@@ -42,7 +42,7 @@ describe('arreglos de la auditoría', () => {
     }
   });
   it('en los empalmes, pegado a los muros, no hay tirones', () => {
-    for (const id of ['nave-quemada', 'kuro-city']) {
+    for (const id of ['nave-quemada', 'kuro-city', 'bahia-coral']) {
       const { branches } = getTrack(id);
       for (let b = 1; b < branches.length; b++) {
         for (const lane of [-9, -6, 6, 9]) {
@@ -106,8 +106,8 @@ describe('arreglos de la auditoría', () => {
     }
     expect(hits).toBeGreaterThan(2);
   });
-  it('el Torneo no usa la Pista de prueba y pasa por las dos temáticas', () => {
+  it('el Torneo no usa la Pista de prueba y pasa por todas las temáticas', () => {
     expect(tournamentTrackIds).not.toContain('test-loop');
-    expect(new Set(tournamentTrackIds)).toEqual(new Set(['nave-quemada', 'kuro-city']));
+    expect(new Set(tournamentTrackIds)).toEqual(new Set(['nave-quemada', 'kuro-city', 'bahia-coral']));
   });
 });

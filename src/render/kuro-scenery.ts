@@ -25,7 +25,7 @@ const low = quality.level === 'low';
 
 // ---- medidas contra la Pista ------------------------------------------------------------------------------
 
-interface Box { x: number; z: number; yaw: number; w: number; d: number } // planta: w a lo ancho del frente, d de fondo
+export interface Box { x: number; z: number; yaw: number; w: number; d: number } // planta: w a lo ancho del frente, d de fondo
 
 // Distancia de un punto a la planta (0 adentro).
 function boxDist(b: Box, x: number, z: number): number {
@@ -44,7 +44,7 @@ const corners = (b: Box): [number, number][] => {
     return [b.x + u * c + v * s, b.z - u * s + v * c];
   });
 };
-function boxesTouch(a: Box, b: Box): boolean {
+export function boxesTouch(a: Box, b: Box): boolean {
   if (Math.hypot(a.x - b.x, a.z - b.z) > (Math.hypot(a.w, a.d) + Math.hypot(b.w, b.d)) / 2) return false;
   const pa = corners(a);
   const pb = corners(b);
@@ -63,7 +63,7 @@ function boxesTouch(a: Box, b: Box): boolean {
 }
 
 const G = 24;
-function createSpace(track: Track) {
+export function createSpace(track: Track) {
   const cells = new Map<string, TrackSample[]>();
   for (const br of track.branches) for (const sm of br.samples) {
     const key = `${Math.floor(sm.x / G)},${Math.floor(sm.z / G)}`;

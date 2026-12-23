@@ -25,6 +25,14 @@ const LOOKS: Record<Exclude<RaceEventKind, 'finish'>, { sound: RaceSoundName; vo
   truckHit: { sound: 'truckHit', vol: 0.85, duck: true },
 };
 
+// En la playa el péndulo es un ancla que chirría y lo que cruza, un cangrejo que hace sonar las pinzas.
+const BEACH: Partial<Record<RaceEventKind, { sound: RaceSoundName; vol: number; duck: boolean }>> = {
+  toll: { sound: 'creak', vol: 0.8, duck: false },
+  horn: { sound: 'claws', vol: 0.9, duck: false },
+  bellHit: { sound: 'truckHit', vol: 0.9, duck: true },
+};
+export type Place = 'cathedral' | 'beach' | 'other';
+
 export interface Listener extends Spot {
   heading: number;
 }
@@ -118,7 +126,18 @@ export function createStage(ctx: BaseAudioContext, sfx: AudioNode, out: AudioNod
   lfo(windBand.frequency, 0.07, 140);
   lfo(windNode.gain, 0.11, 0.35);
 
+  // Olas: el mismo ruido, grave y con un vaivén lento.
+  const seaNode = gain(ambience, 0);
+  const swell = gain(seaNode, 0.6);
+  const sea = ctx.createBufferSource();
+  sea.buffer = bank.fire;
+  sea.loop = true;
+  sea.playbackRate.value = 0.62;
+  sea.connect(filterNode(swell, 'lowpass', 900));
+  sea.start();
+  lfo(swell.gain, 0.13, 0.4);
   let cathedral = false;
+  let beach = false;
   let inCrypt = false;
   let ambient = 0;
   let nextBell = 0;
@@ -128,7 +147,7 @@ export function createStage(ctx: BaseAudioContext, sfx: AudioNode, out: AudioNod
     // Aviso de Carrera. Devuelve si la música tiene que agacharse.
     event(e: RaceEvent, ear: Listener, at = ctx.currentTime): boolean {
       if (e.kind === 'finish') return false; // el remate lo toca la música
-      const look = LOOKS[e.kind];
+      const look = (beach && BEACH[e.kind]) || LOOKS[e.kind];
       let vol = look.vol * c.cues;
       let side = 0;
       if (!e.own) {
@@ -141,11 +160,16 @@ export function createStage(ctx: BaseAudioContext, sfx: AudioNode, out: AudioNod
       sound(look.sound, vol, side, at);
       return look.duck && e.own;
     },
-    // Dónde se corre: `bells` y eco solo en la catedral.
-    place(isCathedral: boolean, crypt: boolean, at = ctx.currentTime): void {
+    // Dónde se corre: campanas y eco solo en la catedral; olas y gaviotas, en la playa.
+    place(where: Place, crypt: boolean, at = ctx.currentTime): void {
       if (c.ambience !== ambient) ambience.gain.setTargetAtTime((ambient = c.ambience), at, 0.4);
-      if (isCathedral !== cathedral) {
-        cathedral = isCathedral;
+      if ((where === 'beach') !== beach) {
+        beach = where === 'beach';
+        seaNode.gain.setTargetAtTime(beach ? 1.1 : 0, at, 0.4);
+        nextBell = at + 3;
+      }
+      if ((where === 'cathedral') !== cathedral) {
+        cathedral = where === 'cathedral';
         fireNode.gain.setTargetAtTime(cathedral ? 0.8 : 0, at, 0.4);
         nextBell = at + 6;
       }
@@ -155,12 +179,12 @@ export function createStage(ctx: BaseAudioContext, sfx: AudioNode, out: AudioNod
         send.gain.setTargetAtTime(echo ? c.echo : 0, at, echo ? 0.25 : 0.4);
       }
     },
-    // Campana lejana cada tanto.
+    // Campana lejana (o gaviota) cada tanto.
     pump(until: number): void {
-      if (!cathedral || !ambient) return;
+      if (!(cathedral || beach) || !ambient) return;
       if (nextBell < ctx.currentTime - 1) nextBell = ctx.currentTime + 4;
       while (nextBell < until) {
-        sound('farBell', c.farBell, bells % 2 ? 0.6 : -0.5, nextBell, ambience);
+        sound(beach ? 'gull' : 'farBell', c.farBell * (beach ? 0.35 : 1), bells % 2 ? 0.6 : -0.5, nextBell, ambience);
         nextBell += 9 + ((++bells * 0.618) % 1) * 9;
       }
     },

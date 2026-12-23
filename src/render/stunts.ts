@@ -8,9 +8,20 @@ import { createRoadPoint, createRoadSurface } from './road-surface';
 // Rampas con truco y Peligros de la recta final (R-01): campana en Nave Quemada, camión de reparto en Kuro City.
 // Piezas de Sculta (art/models/r01), una geometría y un material cada una. Los Peligros se mueven con el reloj de la
 // Carrera, con la misma cuenta que la sim: lo que se ve es lo que choca.
-const THEMES: Record<string, { ramp: string; a: number; b: number }> = {
-  'nave-quemada': { ramp: 'ramp', a: 0xffb01f, b: 0x2a1c14 },
-  'kuro-city': { ramp: 'kuro/ramp', a: 0xffa51a, b: 0x120e24 },
+interface Theme {
+  ramp: string;
+  a: number; // colores de las rayas del cruce
+  b: number;
+  bell: string; // péndulo y de dónde cuelga
+  gibbet: string;
+  truck: string; // lo que cruza y de dónde sale
+  gate: string;
+  crab?: boolean; // cruza de costado, mirando siempre a los karts que llegan
+}
+const THEMES: Record<string, Theme> = {
+  'nave-quemada': { ramp: 'ramp', a: 0xffb01f, b: 0x2a1c14, bell: 'bell_pendulum', gibbet: 'bell_gibbet', truck: 'kuro/truck', gate: 'kuro/truck_gate' },
+  'kuro-city': { ramp: 'kuro/ramp', a: 0xffa51a, b: 0x120e24, bell: 'bell_pendulum', gibbet: 'bell_gibbet', truck: 'kuro/truck', gate: 'kuro/truck_gate' },
+  'bahia-coral': { ramp: 'bahia/ramp', a: 0xff6a4d, b: 0xfff0cf, bell: 'bahia/anchor', gibbet: 'bahia/gibbet', truck: 'bahia/crab', gate: 'bahia/den', crab: true },
 };
 const RAMP_LEN = 10; // m, medidas de los modelos
 const RAMP_W = 6;
@@ -30,12 +41,13 @@ export async function createStunts(id: string, track: Track): Promise<Stunts | n
   const has = (kind: Hazard['kind']): boolean => track.hazards.some((h) => h.kind === kind);
   const load = (name: string, on: boolean): Promise<THREE.BufferGeometry | null> => (on ? loadLive(name) : Promise.resolve(null));
   const [rampGeo, gibbet, bell, truckGeo, gate] = await Promise.all([
-    load(theme.ramp, track.ramps.length > 0), load('bell_gibbet', has('bell')), load('bell_pendulum', has('bell')), load('kuro/truck', has('truck')), load('kuro/truck_gate', has('truck')),
+    load(theme.ramp, track.ramps.length > 0), load(theme.gibbet, has('bell')), load(theme.bell, has('bell')), load(theme.truck, has('truck')), load(theme.gate, has('truck')),
   ]);
   const group = new THREE.Group();
   group.name = 'stunts';
   const clock = { value: 0 };
   const mat = liveMaterial('still', clock);
+  const walk = theme.crab ? liveMaterial('crab', clock) : null;
   const own: THREE.BufferGeometry[] = []; // las de los modelos quedan en caché
   const add = (geo: THREE.BufferGeometry, name: string, parent: THREE.Object3D = group): THREE.Mesh => {
     const m = Object.assign(new THREE.Mesh(geo, mat), { name });
@@ -135,7 +147,7 @@ export async function createStunts(id: string, track: Track): Promise<Stunts | n
       moving.push({ h, body, blob, yaw });
     }
     if (h.kind === 'truck' && truckGeo) {
-      const face = h.half + SHOULDER_W + WALL_T + 0.05;
+      const face = h.half + SHOULDER_W + WALL_T + (theme.crab ? 0.75 : 0.05);
       for (const side of [1, -1]) {
         if (!gate) break;
         const g = new THREE.Group();
@@ -144,12 +156,14 @@ export async function createStunts(id: string, track: Track): Promise<Stunts | n
         add(gate, 'truck-gate', g);
         [-1.75, 1.75].forEach((x, i) => {
           const lamp = Object.assign(new THREE.Mesh(lampGeo, lampMats[i]), { name: 'truck-lamp' });
-          lamp.position.set(x, 4.5, -0.1);
+          lamp.position.set(x, theme.crab ? 4.12 : 4.5, theme.crab ? -0.05 : -0.1);
           g.add(lamp);
         });
         group.add(g);
       }
-      moving.push({ h, body: add(truckGeo, 'truck'), blob: null, yaw });
+      const body = add(truckGeo, 'truck');
+      if (walk) body.material = walk;
+      moving.push({ h, body, blob: null, yaw });
     }
   }
 
@@ -172,7 +186,7 @@ export async function createStunts(id: string, track: Track): Promise<Stunts | n
         }
         const bump = pose.out ? Math.abs(Math.sin(raceTime * 13)) * 0.05 : 0;
         body.position.set(h.x + h.tz * pose.lat, h.y + bump, h.z - h.tx * pose.lat);
-        body.rotation.y = Math.atan2(pose.dir * h.tz, -pose.dir * h.tx) + Math.PI;
+        body.rotation.y = theme.crab ? Math.atan2(h.tx, h.tz) : Math.atan2(pose.dir * h.tz, -pose.dir * h.tx) + Math.PI;
         body.visible = pose.out;
         const beat = Math.floor(raceTime * 7) % 2;
         lampMats.forEach((l, i) => l.color.copy(pose.warn && beat === i ? LAMP_ON : LAMP_OFF));
@@ -181,6 +195,7 @@ export async function createStunts(id: string, track: Track): Promise<Stunts | n
     dispose(): void {
       own.forEach((g) => g.dispose());
       [mat, flat, shade, ...lampMats].forEach((x) => x.dispose());
+      walk?.dispose();
     },
   };
 }

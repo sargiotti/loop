@@ -94,7 +94,7 @@ if (vRoad.z > 4.5) {
 `;
 
 // Normales continuas en la calzada: con caras planas, los peraltes torcidos vistos al ras se llenaban de tinta falsa.
-function smoothFloor(g: THREE.BufferGeometry): void {
+export function smoothFloor(g: THREE.BufferGeometry): void {
   const pos = g.getAttribute('position');
   const nor = g.getAttribute('normal');
   const road = g.getAttribute('road');
@@ -117,7 +117,7 @@ function smoothFloor(g: THREE.BufferGeometry): void {
 
 // Material de normales de la calle: marca la calzada con alfa 0, y la tinta no dibuja los quiebres entre dos puntos de calzada
 // (en los peraltes vistos al ras eran una nube de puntos negros).
-function floorInk(): THREE.Material {
+export function floorInk(): THREE.Material {
   const m = new THREE.MeshNormalMaterial();
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = 'attribute vec4 road;\nvarying float vCls;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCls = road.z;');
