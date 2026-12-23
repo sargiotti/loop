@@ -89,7 +89,7 @@ const CSS = `
 @media(max-height:480px){.gh-tip{min-height:30px;font-size:15px;left:calc(50% + 44px)}.touch .gw{width:76px;height:76px}}
 @media(max-width:700px) and (orientation:portrait){
   .gbar{width:calc(100vw - 16px);left:8px;bottom:calc(var(--b) + 106px)}
-  .gh-tip{top:auto;bottom:calc(var(--b) + 212px)}
+  .gh-tip{top:calc(var(--t) + 54px);left:var(--l);transform:none}
   .touch .gh-hit{width:96px;height:96px}
   .touch .gh-left{right:calc(var(--r) + 104px)}.gh-left>div{flex:1;min-width:0}
   .gh-club>div{flex:1;min-width:0;overflow:hidden}.gh-club b{overflow:hidden;text-overflow:ellipsis}
@@ -183,7 +183,7 @@ export function createHud(root: HTMLElement, actions: HudActions) {
   const fit = (e: HTMLElement, p: Label): { x: number; y: number; w: number } => {
     e.style.display = '';
     if (e.textContent !== p.text) e.textContent = p.text;
-    room ??= { top: top.getBoundingClientRect().bottom + GAP * 2 + TAG, floor: Math.min(bar.canvas.getBoundingClientRect().top + 8, left.getBoundingClientRect().top - GAP, hit.offsetParent ? hit.getBoundingClientRect().top - GAP : Infinity), wind: wind.el.getBoundingClientRect() };
+    room ??= { top: Math.max(top.getBoundingClientRect().bottom, tip.getBoundingClientRect().bottom) + GAP * 2 + TAG, floor: Math.min(bar.canvas.getBoundingClientRect().top + 8, left.getBoundingClientRect().top - GAP, hit.offsetParent ? hit.getBoundingClientRect().top - GAP : Infinity), wind: wind.el.getBoundingClientRect() };
     const w = e.offsetWidth;
     const x = Math.min(window.innerWidth - w / 2 - GAP, Math.max(w / 2 + GAP, p.x));
     let y = Math.min(room.floor, Math.max(room.top, p.y));
@@ -238,7 +238,9 @@ export function createHud(root: HTMLElement, actions: HudActions) {
       bar.canvas.style.visibility = on ? '' : 'hidden';
     },
     tip(text: string): void {
-      if (tip.textContent !== text) tip.textContent = text;
+      if (tip.textContent === text) return;
+      tip.textContent = text;
+      room = null;
     },
     pop(text: string, small = '', gold = false, seconds = 1.5, high = false): void {
       pop.replaceChildren(text, ...(small ? [h('small', '', small)] : []));

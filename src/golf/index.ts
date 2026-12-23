@@ -672,7 +672,7 @@ export function startGolf(root: HTMLElement): void {
     fx.update(dt, vh * renderer.getPixelRatio());
     // Dónde cae y en qué piso, con el ojo de águila
     let fall: Label | null = null;
-    if (eye > 0.6 && aim && !putting()) {
+    if (eye > 0.9 && aim && !putting()) {
       pinAt.set(aim.x, aim.y, aim.z).project(camera);
       fall = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${Math.round(aim.d)} y · ${lieName(s.hole.surface(aim.x, aim.z))}` };
     }
