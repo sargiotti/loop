@@ -2,6 +2,7 @@
 // Se arma entero al entrar al Hoyo y se libera al salir.
 import * as THREE from 'three';
 import { quality } from '../../render/quality';
+import { px } from './resolution';
 import { BEACH, clamp, random, smooth, TEE_R } from '../sim/hole';
 import type { Hole } from '../sim/hole';
 import { CUP_R } from '../sim/ball';
@@ -322,7 +323,7 @@ function slopeGrid(hole: Hole, time: { value: number }): { group: THREE.Group; a
   // Se desvanece al alejarse del recorrido.
   const near = `uniform vec2 uBall, uPin; float nearLine(vec2 p) { vec2 d = uPin - uBall; float t = clamp(dot(p - uBall, d) / max(dot(d, d), 0.01), 0.0, 1.0);
     return 1.0 - smoothstep(${low ? '1.6, 4.5' : '2.5, 8.0'}, distance(p, uBall + d * t)); }`;
-  const u = { uTime: time, uPx: { value: window.devicePixelRatio }, uBall: { value: new THREE.Vector2() }, uPin: { value: new THREE.Vector2(hole.pin.x, hole.pin.z) } };
+  const u = { uTime: time, uPx: px, uBall: { value: new THREE.Vector2() }, uPin: { value: new THREE.Vector2(hole.pin.x, hole.pin.z) } };
   const lines = new THREE.BufferGeometry();
   lines.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
   lines.setAttribute('aSteep', new THREE.Float32BufferAttribute(steepness, 1));

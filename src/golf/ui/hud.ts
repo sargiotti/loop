@@ -180,11 +180,15 @@ export function createHud(root: HTMLElement, actions: HudActions) {
   window.addEventListener('resize', () => (room = null));
   const TAG = 30; // alto
   const GAP = 6;
+  const wide = new Map<HTMLElement, { text: string; w: number }>(); // ancho de cada cartelito: medirlo en cada cuadro frena
   const fit = (e: HTMLElement, p: Label): { x: number; y: number; w: number } => {
     e.style.display = '';
-    if (e.textContent !== p.text) e.textContent = p.text;
+    if (wide.get(e)?.text !== p.text) {
+      e.textContent = p.text;
+      wide.set(e, { text: p.text, w: e.offsetWidth });
+    }
     room ??= { top: Math.max(top.getBoundingClientRect().bottom, tip.getBoundingClientRect().bottom) + GAP * 2 + TAG, floor: Math.min(bar.canvas.getBoundingClientRect().top + 8, left.getBoundingClientRect().top - GAP, hit.offsetParent ? hit.getBoundingClientRect().top - GAP : Infinity), wind: wind.el.getBoundingClientRect() };
-    const w = e.offsetWidth;
+    const { w } = wide.get(e)!;
     const x = Math.min(window.innerWidth - w / 2 - GAP, Math.max(w / 2 + GAP, p.x));
     let y = Math.min(room.floor, Math.max(room.top, p.y));
     const { left: l, top: t0, bottom: b0 } = room.wind;

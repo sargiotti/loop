@@ -4,6 +4,7 @@ import type { Hole } from '../sim/hole';
 import type { Ball } from '../sim/ball';
 import { BALL_R, CUP_R } from '../sim/ball';
 import { CUP_DEPTH } from './world';
+import { px } from './resolution';
 import type { Preview } from '../sim/round';
 
 const TRAIL = 220;
@@ -30,7 +31,11 @@ export function createMarks(scene: THREE.Scene) {
   const dotGeo = new THREE.BufferGeometry();
   const dotPos = new THREE.BufferAttribute(new Float32Array(DOTS * 3), 3);
   dotGeo.setAttribute('position', dotPos);
-  const dots = new THREE.Points(dotGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 3.5 * Math.min(2, window.devicePixelRatio), sizeAttenuation: false, transparent: true, opacity: 0.75, depthWrite: false }));
+  const dotMat = new THREE.PointsMaterial({ color: 0xffffff, sizeAttenuation: false, transparent: true, opacity: 0.8, depthWrite: false });
+  dotMat.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.a *= 1.0 - smoothstep(0.36, 0.5, length(gl_PointCoord - 0.5));'); // redondos
+  };
+  const dots = new THREE.Points(dotGeo, dotMat);
   dots.frustumCulled = false;
 
   // Estela: cinta que mira a la cámara
@@ -113,6 +118,7 @@ export function createMarks(scene: THREE.Scene) {
       dotGeo.setDrawRange(1, count - 1);
     },
     update(s: { ball: Ball; x: number; y: number; z: number }, hole: Hole, ground: Ground, camera: THREE.Camera, time: number, putting: boolean): void {
+      dotMat.size = 4.5 * px.value;
       // Cerca del piso se apoya en el suelo que se ve, no en el de la física.
       const real = hole.height(s.x, s.z);
       const seen = (ground(s.x, s.z) - real) * (1 - Math.min(1, Math.max(0, s.y - real - 0.3) / 1.7));

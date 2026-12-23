@@ -149,6 +149,7 @@ void main() {
 
 export interface InkPass {
   look: Look; // luz de pantalla de la Pista
+  scale: number; // resolución de la escena contra la del canvas
   render(): void;
 }
 
@@ -157,14 +158,16 @@ export function createInkPass(
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
   color = INK_COLOR,
+  scale = quality.inkScale,
 ): InkPass {
+  const pass: InkPass = { look: LOOKS.base, scale, render };
   const size = new THREE.Vector2();
   renderer.getDrawingBufferSize(size);
-  const scaled = (v: number): number => Math.max(1, Math.round(v * quality.inkScale));
+  const scaled = (v: number): number => Math.max(1, Math.round(v * pass.scale));
 
   const colorTarget = new THREE.WebGLRenderTarget(scaled(size.x), scaled(size.y), {
     type: THREE.HalfFloatType,
-    samples: quality.inkScale < 1 ? 2 : 4,
+    samples: scale < 1 ? 2 : 4,
     magFilter: THREE.LinearFilter,
     minFilter: THREE.LinearFilter,
   });
@@ -254,93 +257,91 @@ export function createInkPass(
     normalTarget.setSize(scaled(size.x), scaled(size.y));
   }
 
-  return {
-    look: LOOKS.base,
-    render(): void {
-      if (!inkConfig.enabled) {
-        renderer.render(scene, camera);
-        return;
-      }
-      resize();
-
-      // 1) Color de la escena.
-      renderer.setRenderTarget(colorTarget);
-      renderer.clear();
+  function render(): void {
+    if (!inkConfig.enabled) {
       renderer.render(scene, camera);
+      return;
+    }
+    resize();
 
-      // 2) Normales + profundidad, sin contornos de casco, partículas ni transparentes.
-      hidden.length = 0;
-      swapped.length = 0;
-      original.length = 0;
-      scene.traverse((o) => {
-        const m = o as THREE.Mesh;
-        const mat = m.material as THREE.Material | undefined;
-        const skip =
-          o.userData.isOutline ||
-          o.userData.noInk ||
-          (o as THREE.Points).isPoints ||
-          (o as THREE.Sprite).isSprite ||
-          (o as THREE.Line).isLine ||
-          (mat !== undefined && !Array.isArray(mat) && mat.transparent && !o.userData.inkSolid); // inkSolid: el agua tapa el contorno de lo que hay debajo
-        if (skip) {
-          if (o.visible) {
-            o.visible = false;
-            hidden.push(o);
-          }
-        } else if (m.isMesh) {
-          swapped.push(m);
-          original.push(m.material);
-          m.material = Array.isArray(m.material) ? m.material.map(toNormal) : toNormal(m.material);
+    // 1) Color de la escena.
+    renderer.setRenderTarget(colorTarget);
+    renderer.clear();
+    renderer.render(scene, camera);
+
+    // 2) Normales + profundidad, sin contornos de casco, partículas ni transparentes.
+    hidden.length = 0;
+    swapped.length = 0;
+    original.length = 0;
+    scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      const mat = m.material as THREE.Material | undefined;
+      const skip =
+        o.userData.isOutline ||
+        o.userData.noInk ||
+        (o as THREE.Points).isPoints ||
+        (o as THREE.Sprite).isSprite ||
+        (o as THREE.Line).isLine ||
+        (mat !== undefined && !Array.isArray(mat) && mat.transparent && !o.userData.inkSolid); // inkSolid: el agua tapa el contorno de lo que hay debajo
+      if (skip) {
+        if (o.visible) {
+          o.visible = false;
+          hidden.push(o);
         }
-      });
-      const bg = scene.background;
-      renderer.getClearColor(clear);
-      const clearAlpha = renderer.getClearAlpha();
-      scene.background = null;
-      renderer.setClearColor(0x8080ff, 1);
-      // El mapa de sombras ya se dibujó en el pase de color: sin esto se redibujaba con los materiales de normales
-      // (otro pase de sombras por frame y programas de profundidad nuevos en plena Carrera).
-      const shadowAuto = renderer.shadowMap.autoUpdate;
-      renderer.shadowMap.autoUpdate = false;
-      renderer.setRenderTarget(normalTarget);
-      renderer.clear();
-      renderer.render(scene, camera);
-      renderer.shadowMap.autoUpdate = shadowAuto;
-      swapped.forEach((m, i) => (m.material = original[i]));
-      scene.background = bg;
-      renderer.setClearColor(clear, clearAlpha);
-      for (const o of hidden) o.visible = true;
+      } else if (m.isMesh) {
+        swapped.push(m);
+        original.push(m.material);
+        m.material = Array.isArray(m.material) ? m.material.map(toNormal) : toNormal(m.material);
+      }
+    });
+    const bg = scene.background;
+    renderer.getClearColor(clear);
+    const clearAlpha = renderer.getClearAlpha();
+    scene.background = null;
+    renderer.setClearColor(0x8080ff, 1);
+    // El mapa de sombras ya se dibujó en el pase de color: sin esto se redibujaba con los materiales de normales
+    // (otro pase de sombras por frame y programas de profundidad nuevos en plena Carrera).
+    const shadowAuto = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(normalTarget);
+    renderer.clear();
+    renderer.render(scene, camera);
+    renderer.shadowMap.autoUpdate = shadowAuto;
+    swapped.forEach((m, i) => (m.material = original[i]));
+    scene.background = bg;
+    renderer.setClearColor(clear, clearAlpha);
+    for (const o of hidden) o.visible = true;
 
-      // 3) Oclusión y resplandor.
-      const look = this.look;
-      lightPass.resize(colorTarget.width, colorTarget.height);
-      lightPass.render(look, camera);
+    // 3) Oclusión y resplandor.
+    const look = pass.look;
+    lightPass.resize(colorTarget.width, colorTarget.height);
+    lightPass.render(look, camera);
 
-      // 4) Pantalla completa: bordes, luz de pantalla y revelado.
-      const u = quadMaterial.uniforms;
-      (u.light.value as THREE.Vector4).set(look.ao, look.bloom, look.exposure, look.vignette);
-      (u.aoTint.value as THREE.Color).copy(look.aoTint);
-      (u.curve.value as THREE.Vector2).set(look.contrast, look.saturation);
-      (u.shadowTint.value as THREE.Color).copy(look.shadows);
-      (u.lightTint.value as THREE.Color).copy(look.lights);
-      (u.haze.value as THREE.Color).copy(look.haze);
-      toView.copy(look.hazeDir).transformDirection(camera.matrixWorldInverse);
-      (u.hazeDir.value as THREE.Vector4).set(toView.x, toView.y, toView.z, look.hazeReach);
-      (u.focal.value as THREE.Vector2).set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5]);
-      // Ancho total de la línea en texeles enteros del pase de normales (impar: un lado mide uno más).
-      const total = Math.max(2, Math.floor(2 * inkConfig.thickness * renderer.getPixelRatio() * (normalTarget.width / size.x) + 1e-3));
-      (u.span.value as THREE.Vector2).set(Math.floor(total / 2), Math.ceil(total / 2));
-      (u.inkSize.value as THREE.Vector2).set(normalTarget.width, normalTarget.height);
-      const fog = scene.fog as THREE.Fog | null;
-      (u.fogRange.value as THREE.Vector2).set(fog?.near ?? 1e8, fog?.far ?? 2e8);
-      u.cameraNear.value = camera.near;
-      u.cameraFar.value = camera.far;
-      u.intensity.value = inkConfig.intensity;
-      u.depthThreshold.value = inkConfig.depthThreshold;
-      u.normalThreshold.value = inkConfig.normalThreshold;
-      u.fadeDistance.value = inkConfig.fadeDistance;
-      renderer.setRenderTarget(null);
-      renderer.render(quadScene, quadCamera);
-    },
-  };
+    // 4) Pantalla completa: bordes, luz de pantalla y revelado.
+    const u = quadMaterial.uniforms;
+    (u.light.value as THREE.Vector4).set(look.ao, look.bloom, look.exposure, look.vignette);
+    (u.aoTint.value as THREE.Color).copy(look.aoTint);
+    (u.curve.value as THREE.Vector2).set(look.contrast, look.saturation);
+    (u.shadowTint.value as THREE.Color).copy(look.shadows);
+    (u.lightTint.value as THREE.Color).copy(look.lights);
+    (u.haze.value as THREE.Color).copy(look.haze);
+    toView.copy(look.hazeDir).transformDirection(camera.matrixWorldInverse);
+    (u.hazeDir.value as THREE.Vector4).set(toView.x, toView.y, toView.z, look.hazeReach);
+    (u.focal.value as THREE.Vector2).set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5]);
+    // Ancho total de la línea en texeles enteros del pase de normales (impar: un lado mide uno más).
+    const total = Math.max(2, Math.floor(2 * inkConfig.thickness * renderer.getPixelRatio() * (normalTarget.width / size.x) + 1e-3));
+    (u.span.value as THREE.Vector2).set(Math.floor(total / 2), Math.ceil(total / 2));
+    (u.inkSize.value as THREE.Vector2).set(normalTarget.width, normalTarget.height);
+    const fog = scene.fog as THREE.Fog | null;
+    (u.fogRange.value as THREE.Vector2).set(fog?.near ?? 1e8, fog?.far ?? 2e8);
+    u.cameraNear.value = camera.near;
+    u.cameraFar.value = camera.far;
+    u.intensity.value = inkConfig.intensity;
+    u.depthThreshold.value = inkConfig.depthThreshold;
+    u.normalThreshold.value = inkConfig.normalThreshold;
+    u.fadeDistance.value = inkConfig.fadeDistance;
+    renderer.setRenderTarget(null);
+    renderer.render(quadScene, quadCamera);
+  }
+  return pass;
 }

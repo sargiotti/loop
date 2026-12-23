@@ -22,6 +22,7 @@ import { createMarks } from './render/marks';
 import { createHoledFx } from './render/holed-fx';
 import { createDummy } from './render/dummy';
 import { createGolfCamera } from './render/camera';
+import { createResolution } from './render/resolution';
 import { createGolfAudio } from './audio';
 import { createHud } from './ui/hud';
 import type { Label } from './ui/hud';
@@ -47,7 +48,7 @@ type Phase = 'club' | 'loading' | 'intro' | 'aim' | 'swing' | 'flight' | 'settle
 export function startGolf(root: HTMLElement): void {
   const params = new URLSearchParams(location.search);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.maxPixelRatio));
+  const resolution = createResolution(renderer);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -57,7 +58,7 @@ export function startGolf(root: HTMLElement): void {
   const sky = createSky();
   scene.add(sky);
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.15, 3000);
-  const ink = createInkPass(renderer, scene, camera, 0x5a4338);
+  const ink = createInkPass(renderer, scene, camera, 0x5a4338, 1);
   scene.add(new THREE.HemisphereLight(0xe4f5ff, 0xf3ecd9, 2));
   const sun = new THREE.DirectionalLight(0xfff3dc, 2.1);
   sun.castShadow = true;
@@ -568,13 +569,16 @@ export function startGolf(root: HTMLElement): void {
   let last = performance.now();
   function frame(now: number): void {
     requestAnimationFrame(frame);
-    const dt = clamp((now - last) / 1000, 0, 0.05);
+    const gap = now - last;
+    const dt = clamp(gap / 1000, 0, 0.05);
     last = now;
     time += dt;
     clock += dt;
-    if (!s || !world || paused || phase === 'loading') return;
+    if (phase === 'club') resolution.idle(gap);
+    if (!s || !world || paused || phase === 'loading') return resolution.rest();
     // Con la tarjeta puesta alcanza con el último cuadro.
-    if (phase === 'card' && clock > 0.5) return;
+    if (phase === 'card' && clock > 0.5) return resolution.rest();
+    resolution.drew(gap);
 
     if (phase === 'intro' && clock > INTRO + 0.3) nextShot(true);
     if (phase === 'intro') hud.show(clock > INTRO * 0.8);
@@ -704,7 +708,7 @@ export function startGolf(root: HTMLElement): void {
   });
   if (import.meta.env.DEV) {
     (window as unknown as { __golf: unknown }).__golf = {
-      get s() { return s; }, get phase() { return phase; }, get aim() { return aim; }, scene, camera, renderer, tap,
+      get s() { return s; }, get phase() { return phase; }, get aim() { return aim; }, scene, camera, renderer, ink, tap,
       place(x: number, z: number) { if (s) { Object.assign(s.ball, { x, z, y: s.hole.height(x, z) + BALL_R, mode: 'rest' }); nextShot(true); } },
     };
   }
