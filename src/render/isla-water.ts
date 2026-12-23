@@ -264,9 +264,51 @@ ${lava ? `
   mouths.forEach(([x, z], k) => { for (let i = 0; i < 46 * Math.max(0.5, quality.particleScale); i++) spouts.push([x, mundo.lava - 0.5, z, k + rand() * 0.98, 0.7 + rand() * 1.1]); });
   points(spouts, 'surtidores', 'float g = floor(seed.x), q = fract(seed.x); float on = smoothstep(0.25, 0.7, sin(uTime * 0.55 + g * 1.9)); t = fract(uTime * 0.42 + q * 13.0); float a = q * 80.0, hgt = (12.0 + 9.0 * fract(q * 37.0)) * on; p.y += hgt * 4.0 * t * (1.0 - t); p.xz += vec2(cos(a), sin(a)) * t * (3.0 + 5.0 * fract(q * 91.0)); vA = on * smoothstep(0.0, 0.05, t); k = seed.y * (1.1 - 0.6 * t);',
     'if (d > 0.9) discard; gl_FragColor = vec4(d > 0.62 ? vec3(0.8, 0.10, 0.01) : d > 0.36 ? vec3(2.0, 0.55, 0.05) : vec3(2.8, 1.5, 0.35), step(0.05, vA));');
-  const smoke = Array.from({ length: Math.round(46 * Math.max(0.6, quality.particleScale)) }, (_, i) => [VX + (rand() - 0.5) * 26, 40, VZ + (rand() - 0.5) * 26, (i + rand()) / 46, 20 + rand() * 13]);
-  points(smoke, 'humo', 't = fract(uTime * 0.016 + seed.x); p.y += t * 150.0; p.x -= t * t * 90.0 + sin(seed.x * 50.0) * 9.0 * t; p.z += cos(seed.x * 70.0) * 12.0 * t; vA = smoothstep(0.0, 0.10, t) * smoothstep(1.0, 0.55, t); k = seed.y * (0.8 + 1.5 * t);',
-    'vec3 c = mix(vec3(0.34, 0.20, 0.19), vec3(0.62, 0.62, 0.68), smoothstep(0.0, 0.55, vT)); c *= mix(0.72, 1.12, smoothstep(0.1, -0.35, q.y + q.x * 0.5)); c += vec3(0.8, 0.22, 0.04) * smoothstep(0.16, 0.0, vT); gl_FragColor = vec4(c, smoothstep(1.0, 0.55, d) * vA * 0.62);');
+  // Humo del volcán y fumarolas: bolas de dibujo que miran a la cámara (con puntos, la placa recorta las grandes).
+  const puffs = (spots: { p: number[]; seed: number; size: number; rise: number; drift: number; speed: number }[], hot: number): void => {
+    const g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    g.setAttribute('spot', new THREE.InstancedBufferAttribute(new Float32Array(spots.flatMap((s) => [...s.p, s.seed])), 4));
+    g.setAttribute('move', new THREE.InstancedBufferAttribute(new Float32Array(spots.flatMap((s) => [s.size, s.rise, s.drift, s.speed])), 4));
+    g.instanceCount = spots.length;
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: { uTime: isla.time, uHot: { value: hot } },
+      vertexShader: `attribute vec4 spot, move; uniform float uTime; varying vec2 vQ; varying float vT, vA, vS; void main() {
+        float t = fract(uTime * move.w + spot.w); vT = t; vS = spot.w; vQ = position.xy * 1.25;
+        vec3 p = spot.xyz; p.y += t * move.y; p.x -= t * t * move.z + sin(spot.w * 50.0) * move.x * 0.35 * t; p.z += cos(spot.w * 70.0) * move.x * 0.5 * t;
+        vec4 m = viewMatrix * vec4(p, 1.0); vA = smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.62, t) * smoothstep(3.0, 12.0, -m.z);
+        m.xy += vQ * move.x * (0.35 + 0.95 * sqrt(t)) * 0.5; gl_Position = projectionMatrix * m; }`,
+      fragmentShader: `varying vec2 vQ; varying float vT, vA, vS; uniform float uTime, uHot; ${NOISE} void main() {
+        float a = atan(vQ.y, vQ.x), lobe = 0.10 * abs(sin(a * 2.5 + vS * 40.0)) + 0.22 * (iNoise(vQ * 1.7 + vS * 90.0 + uTime * 0.08) - 0.5);
+        float d = length(vQ) + 0.12 - lobe; if (d > 1.0) discard;
+        float lit = dot(vQ, vec2(-0.45, 0.75)) + 0.35 * (iNoise(vQ * 2.6 + vS * 30.0) - 0.5);
+        vec3 c = mix(mix(vec3(0.30, 0.20, 0.21), vec3(0.50, 0.46, 0.50), smoothstep(0.0, 0.45, vT)), vec3(0.72, 0.68, 0.66), 1.0 - uHot);
+        c *= lit > 0.28 ? 1.22 : lit > -0.22 ? 1.0 : 0.80;
+        c += uHot * vec3(0.9, 0.24, 0.04) * smoothstep(0.20, 0.0, vT);
+        gl_FragColor = vec4(c, vA * smoothstep(1.0, 0.93, d) * mix(0.55, 0.85, uHot));
+        #include <colorspace_fragment>
+      }`,
+    });
+    const m = new THREE.Mesh(g, mat);
+    m.frustumCulled = false;
+    m.name = 'humo';
+    own.push(g, mat);
+    group.add(m);
+  };
+  const some = Math.max(0.6, quality.particleScale);
+  const N = Math.round(34 * some);
+  puffs(Array.from({ length: N }, (_, i) => ({ p: [VX + (rand() - 0.5) * 22, 34, VZ + (rand() - 0.5) * 22], seed: (i + 0.6 * rand()) / N, size: 26 + rand() * 16, rise: 135, drift: 80, speed: 0.014 })), 1);
+  // Fumarolas al borde del camino del cráter: resoplan de a ratos.
+  const main0 = track.branches[0];
+  const vents: { p: number[]; seed: number; size: number; rise: number; drift: number; speed: number }[] = [];
+  for (let s = 528, k = 0; s < 780; s += 27, k++) {
+    const m = main0.samples[Math.round((s / main0.length) * main0.samples.length)];
+    const lat = m.w / 2 + 2.4 + (k % 2) * 1.2; // del lado del cráter, donde no hay pared que las corte
+    const n = Math.round(13 * some);
+    for (let i = 0; i < n; i++) vents.push({ p: [m.x + m.tz * lat, m.y - 0.3, m.z - m.tx * lat], seed: (i + 0.5 * rand()) / n, size: 0.9 + rand() * 1.3, rise: 6.5, drift: 1.8, speed: 0.26 });
+  }
+  puffs(vents, 0);
 
   // Haces de sol: conos huecos que solo suman luz ---------------------------------------------------------------------
   const beamMat = new THREE.ShaderMaterial({

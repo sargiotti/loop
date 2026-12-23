@@ -37,12 +37,12 @@ float puffs(vec2 p, float per) {
 float cumulus(vec2 q) {
   float tower = 0.04 + 0.27 * pow(vnoise(vec2(q.x * 9.0, 1.0), 9.0), 1.6) + 0.08 * vnoise(vec2(q.x * 23.0, 4.0), 23.0);
   float s = (tower - (q.y - 0.045)) * 5.0;
-  float hold = smoothstep(-0.55, 0.0, s); // sin copos sueltos en el aire
+  float hold = smoothstep(-0.12, 0.16, s); // sin copos sueltos en el aire
   s += 0.95 * hold * (puffs(vec2(q.x * 34.0, q.y * 6.5), 34.0) - 0.45);
 #if DETAIL > 0
   s += 0.42 * hold * (puffs(vec2(q.x * 88.0, q.y * 17.0), 88.0) - 0.45);
 #endif
-  return min(s, (q.y - 0.045) * 26.0);
+  return min(s - 0.10 * (1.0 - hold), (q.y - 0.045) * 26.0);
 }
 float isles(float a, float seed, float n, float h) {
   float x = a * n, i = floor(x), f = fract(x);

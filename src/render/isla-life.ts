@@ -130,7 +130,11 @@ export function createIslaLife(track: Track, whale: THREE.Group, field: Field, t
   // Aros del camino del mar: arcos de piedra con una gema; la luz los recorre hacia adelante.
   const sea = track.branches[MAR];
   const at: number[] = [];
-  for (let s = 58; s < 316; s += 22) at.push(s);
+  for (let s = 58; s < 316; s += 22) {
+    // Donde otra vuelta del caracol pasa cerca por arriba o por abajo, el aro la atravesaría: ahí no va.
+    const m = sea.samples[Math.round((s / sea.length) * (sea.samples.length - 1))];
+    if (!sea.samples.some((o) => Math.abs(o.s - s) > 45 && Math.abs(o.y - m.y) < 10 && Math.hypot(o.x - m.x, o.z - m.z) < o.w / 2 + 11)) at.push(s);
+  }
   const arch = (R: number, r: number): THREE.BufferGeometry => flat(new THREE.TorusGeometry(R, r, 6, 26, Math.PI * 1.24).rotateZ(-Math.PI * 0.12));
   const ringGeo = arch(8.6, 0.55);
   const glowGeo = arch(8.02, 0.12);

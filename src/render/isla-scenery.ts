@@ -4,6 +4,7 @@ import mundo from '../tracks/isla-mundo.json';
 import type { Track, TrackSample } from '../sim/track';
 import { createBahiaSky } from './bahia-sky';
 import { createIslaLife } from './isla-life';
+import { createIslaProps, loadIslaProps } from './isla-props';
 import { createIslaPlants } from './isla-plants';
 import { createIslaWater } from './isla-water';
 import { createLightField, isla, islaTexture, litMaterial, nearest, packBake, probeAt, SUN } from './isla-light';
@@ -150,10 +151,10 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
   const { scene, ambient, hemi, sun, rim, renderer } = rig;
   const group = new THREE.Group();
   let done = 0;
-  const step = <T>(p: Promise<T>): Promise<T> => p.then((v) => (onPiece?.(++done / 11), v));
-  const [roca, musgo, hojas, guardian, totem, columna, portal, ballena, galeon, shore] = await Promise.all([
+  const step = <T>(p: Promise<T>): Promise<T> => p.then((v) => (onPiece?.(++done / 12), v));
+  const [roca, musgo, hojas, guardian, totem, columna, portal, ballena, galeon, piezas, shore] = await Promise.all([
     step(islaTexture('roca.webp')), step(islaTexture('musgo.webp')), step(islaTexture('hojas.webp', false)),
-    step(loadModel('isla/guardian.glb')), step(loadModel('isla/totem.glb')), step(loadModel('isla/columna.glb')), step(loadModel('isla/portal.glb')), step(loadModel('isla/ballena.glb')), step(loadModel('isla/galeon.glb')), step(islaTexture('orilla.png', false, false)),
+    step(loadModel('isla/guardian.glb')), step(loadModel('isla/totem.glb')), step(loadModel('isla/columna.glb')), step(loadModel('isla/portal.glb')), step(loadModel('isla/ballena.glb')), step(loadModel('isla/galeon.glb')), step(loadIslaProps()), step(islaTexture('orilla.png', false, false)),
   ]);
 
   // Roca: textura por las tres caras del mundo, musgo donde da el cielo, vetas de color por altura y piedra mojada junto al agua.
@@ -289,6 +290,8 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
   for (const s of [LIP - 100, LIP - 64, LIP - 24]) for (const sg of [1, -1]) torch(s, sg);
   for (const s of [60, 92, 124, 156, 188, 220]) torch(s, s % 64 ? 1 : -1, 1); // Trenza
   for (const s of [30, 58, 86, 114]) torch(s, s % 56 ? 1 : -1, 3); // Grieta
+  const props = createIslaProps(track, piezas, { at, ground, blocks, place });
+  group.add(props.group);
   const life = createIslaLife(track, ballena, light, torches);
   group.add(life.group);
 
@@ -392,6 +395,7 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
       sky.update(t, fx, fz);
       plants.update(fx, fy, fz);
       life.update();
+      props.update(t);
       for (const e of eyes) e.color.copy(e.userData.base as THREE.Color).multiplyScalar(1.0 + 0.18 * Math.sin(t * 1.7));
       aimSun(sun, SUN, fx, fy, fz);
     },
@@ -409,6 +413,7 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
       water.dispose();
       plants.dispose();
       life.dispose();
+      props.dispose();
       rock.children.forEach((o) => (o as THREE.Mesh).geometry.dispose());
       sky.mesh.geometry.dispose();
       (sky.mesh.material as THREE.Material).dispose();

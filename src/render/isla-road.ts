@@ -11,7 +11,7 @@ import type { RoadPalette } from './track-mesh';
 
 const PALETTE: RoadPalette = {
   asphalt: 0xffffff, asphaltAlt: 0xffffff, shoulder: 0xb9a88c, skirt: 0xa8988a, wall: 0xd8c8ae, wallTop: 0xf0e2c4, red: 0xd8432e, bone: 0xf3e6c8,
-  yellow: 0xffffff, black: 0xffffff, land: 0xffffff, landAlt: 0xffffff, pad: 0x28d7ff, pillar: 0xa8988a, floor: 0x000000, iron: 0xc79a55, gore: 0x2aa39a, edgeB: 0xf09a2e,
+  yellow: 0xffffff, black: 0xffffff, land: 0xffffff, landAlt: 0xffffff, pad: 0x28d7ff, pillar: 0xa8988a, floor: 0x000000, iron: 0xc79a55, gore: 0xe2cfae, edgeB: 0xf09a2e,
 };
 const KIND = { tiles: 0, jungle: 1, basalt: 2, river: 3, cave: 4, sand: 5, deck: 6, bamboo: 7, shell: 8, lava: 9 };
 // Desde qué s de la principal va cada piso; y el piso de cada camino.
@@ -84,7 +84,7 @@ vec3 floorOf(float kind, vec2 p, vec2 f) {
     c += vec3(0.05, 0.045, 0.05) * smoothstep(0.24, 0.10, gap) * smoothstep(0.05, 0.09, gap);
     c = mix(c, vec3(0.15, 0.125, 0.115), smoothstep(2.2, 0.6, abs(abs(p.y) - 2.6)) * 0.45);
     float crack = smoothstep(0.075 + fw, 0.075 - fw, gap), beat = smoothstep(0.35, 0.75, iNoise(g * 0.16 + vec2(uTime * 0.12, -uTime * 0.08)));
-    float fire = crack * mix(smoothstep(0.62, 0.85, beat) * smoothstep(0.35, 1.0, abs(vRoad.w)), 0.35 + 0.65 * beat, hot);
+    float fire = crack * mix(smoothstep(0.30, 0.70, beat) * smoothstep(0.05, 0.60, 0.8 * abs(vRoad.w) + 1.1 * (iNoise(g * 0.09 + 5.0) - 0.35)), 0.35 + 0.65 * beat, hot);
     roadGlow = vec3(2.6, 0.62, 0.07) * fire + hot * vec3(0.16, 0.035, 0.0) * smoothstep(0.34, 0.06, gap) * beat;
     return c * (1.0 - 0.75 * crack);
   }
@@ -152,12 +152,12 @@ const BODY = /* glsl */ `
 #endif
     diffuseColor.rgb = c;
   } else if (vRoad.z > 2.5 && vRoad.z < 3.5) {
-    diffuseColor.rgb *= 0.55 + 0.5 * smoothstep(0.24, 0.32, iNoise(vWP.xz * 2.3)); // pintura gastada
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.80, 0.58), 0.75) * (0.62 + 0.42 * smoothstep(0.24, 0.32, iNoise(vWP.xz * 2.3))); // pintura gastada
   } else {
     // Muros, cordones y banquina: la piedra de la roca, en bloques.
     vec3 n = abs(normalize(vWN));
-    vec2 q = n.y > 0.6 ? vWP.xz : vec2(vWP.x + vWP.z, vWP.y);
-    vec3 r = texture2D(tRoca, q / 6.0).rgb;
+    vec3 q = vWP / 6.0, b = pow(n, vec3(6.0)); b /= b.x + b.y + b.z; // por las tres caras, para que no se estire
+    vec3 r = texture2D(tRoca, q.xz).rgb * b.y + texture2D(tRoca, q.zy).rgb * b.x + texture2D(tRoca, q.xy).rgb * b.z;
     diffuseColor.rgb *= r * 1.15 + 0.10;
     float moss = smoothstep(0.52, 0.62, iNoise(vWP.xz * 0.5 + vWP.y * 0.3)) * smoothstep(0.02, 0.12, vBake.a * vBake.a);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.19, 0.045) * (0.7 + 0.7 * iNoise(vWP.xz * 4.0)), moss * 0.7 * smoothstep(0.3, 0.8, n.y));

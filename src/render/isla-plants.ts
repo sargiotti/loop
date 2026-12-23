@@ -110,20 +110,47 @@ export function createIslaPlants(_track: Track, atlas: THREE.Texture, field: (x:
   plant('monstera', fan(6, (i, yaw) => frond(CELL.leaf, 1.5 + 0.3 * (i % 3), 1.35, 1.15 - 0.3 * (i % 2), 1.5, yaw, 0.1, 0.12)), leafMat, leaf.filter((_, i) => i % 2 === 0), () => 0.95 + 0.9 * r(), 0.4);
   plant('banano', fan(6, (i, yaw) => frond(CELL.banana, 2.9 + 0.5 * (i % 3), 1.5, 1.35 - 0.2 * (i % 2), 1.45, yaw, 0.3)), leafMat, leaf.filter((_, i) => i % 2 === 1), () => 0.9 + 0.7 * r(), 0.2);
 
-  // Lianas: dos cintas cruzadas que cuelgan.
-  const strip = (yaw: number): THREE.BufferGeometry => {
-    const g = new THREE.PlaneGeometry(2.7, 6, 1, 4).translate(0, -3, 0);
-    const uv = g.attributes.uv as THREE.BufferAttribute;
-    const p = g.attributes.position as THREE.BufferAttribute;
-    const sway = new Float32Array(p.count);
-    for (let i = 0; i < p.count; i++) {
-      uv.setXY(i, uv.getX(i) * 0.5, uv.getY(i) * 0.5);
-      sway[i] = ((p.getY(i) / 6) ** 2) * 0.3;
+  // Lianas: tallos finos de distinto largo con hojitas alternadas.
+  const strand = (x: number, z: number, len: number, turn: number): THREE.BufferGeometry => {
+    const pos: number[] = [];
+    const sway: number[] = [];
+    const tint: number[] = [];
+    const tri = (c: number, ...v: number[][]): void => v.forEach((p) => {
+      pos.push(x + p[0], p[1], z + p[2]);
+      sway.push(((p[1] / 6) ** 2) * 0.35);
+      tint.push(c, c, c);
+    });
+    for (const [a, w] of [[turn, 0.05], [turn + 1.57, 0.05]]) {
+      const [c, s] = [Math.cos(a) * w, Math.sin(a) * w];
+      tri(0.45, [-c, 0.4, -s], [c, 0.4, s], [0, -len, 0]);
     }
-    g.setAttribute('sway', new THREE.BufferAttribute(sway, 1));
-    return g.rotateY(yaw);
+    const n = Math.round(len * 2.3);
+    for (let i = 0; i < n; i++) {
+      const a = turn + i * 2.4;
+      const y = -0.25 - (i / n) * (len - 0.2);
+      const k = (0.34 + 0.16 * ((i * 7) % 5) / 4) * (1 - 0.35 * (i / n));
+      const [dx, dz] = [Math.cos(a), Math.sin(a)];
+      const tip = [dx * k * 1.7, y - k * 1.25, dz * k * 1.7];
+      const mid = [dx * k * 0.8, y - k * 0.25, dz * k * 0.8];
+      tri(0.82 + 0.25 * ((i * 3) % 4) / 3, [0, y, 0], [mid[0] - dz * k * 0.62, mid[1] - k * 0.2, mid[2] + dx * k * 0.62], tip);
+      tri(1.12 + 0.2 * ((i * 5) % 3) / 2, [0, y, 0], tip, [mid[0] + dz * k * 0.62, mid[1] - k * 0.2, mid[2] - dx * k * 0.62]);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('sway', new THREE.Float32BufferAttribute(sway, 1));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+    g.computeVertexNormals();
+    return g;
   };
-  plant('liana', mergeGeometries([strip(0), strip(Math.PI / 2)]), leafMat, some('vine').map((p) => [p[0], p[1] + 0.6, p[2], 0, 1, 0, p[6]]), () => 0.8 + 0.9 * r(), 0, false);
+  const vineMat = litMaterial('liana', { color: 0x3f8f2c, vertexColors: true, side: THREE.DoubleSide }, {
+    vert: swayVert, vertMain: swayMain,
+    color: 'diffuseColor.rgb *= mix(vec3(0.75, 0.95, 0.9), vec3(1.25, 1.12, 0.7), iNoise(vWP.xz * 0.35 + vWP.y * 0.2));',
+    glow: 'outgoingLight += diffuseColor.rgb * vec3(0.30, 0.36, 0.12) * vBake.a * vBake.a;',
+  });
+  own.push(vineMat);
+  const vines = some('vine').map((p) => [p[0], p[1] + 0.6, p[2], 0, 1, 0, p[6]]);
+  const bunches = [[[0, 0, 5.2, 0], [0.5, 0.2, 3.4, 2], [-0.35, 0.4, 2.3, 4]], [[0, 0, 3.0, 1], [0.45, -0.3, 4.4, 3]], [[0, 0, 6.4, 5], [0.4, 0.4, 2.6, 1], [-0.5, 0.1, 4.0, 2], [0.1, -0.5, 1.8, 3]]];
+  bunches.forEach((b, k) => plant('liana', mergeGeometries(b.map(([x, z, l, a]) => strand(x, z, l, a))), vineMat, vines.filter((_, i) => i % 3 === k), () => 0.75 + 0.6 * r(), 0, false));
 
   // Palmeras en lo alto: tronco curvo con anillos y copa de hojas grandes.
   const H = 8.5;
