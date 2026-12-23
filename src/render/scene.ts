@@ -168,7 +168,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
     ink.look = id === 'kuro-city' ? LOOKS.kuro : id === 'bahia-coral' ? LOOKS.bahia : id === 'isla-muestra' ? LOOKS.isla : id === 'nave-quemada' ? LOOKS.nave : LOOKS.base;
     const token = ++trackToken;
     warmed = settled = false;
-    hasScenery = id !== 'test-loop';
+    hasScenery = id !== 'test-loop' && id !== 'isla-viaje'; // isla-viaje: trazado en gris
     loaded.mesh = 0;
     loaded.scenery = hasScenery ? 0 : 1;
     if (scenery) {

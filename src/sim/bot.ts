@@ -240,6 +240,7 @@ export function botInput(state: SimState, index: number, cfg: BotConfig): KartIn
     for (let b = 1; b < track.branches.length; b++) {
       const r = track.branches[b];
       const toFork = r.from - here.s;
+      if (bot.take > 0 && bot.take !== b && toFork > 0) continue; // ya eligió una salida: no la cambia por la siguiente
       if (toFork > 0 && toFork < FORK_DECIDE) {
         if (bot.decidedFor !== b) {
           bot.decidedFor = b;

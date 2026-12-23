@@ -192,7 +192,7 @@ describe('Siempre hacia adelante', () => {
 });
 
 describe('Bots sin marcha atrás', () => {
-  const LIMIT: Record<string, number> = { 'test-loop': 116, 'nave-quemada': 214, 'kuro-city': 240, 'bahia-coral': 222, 'isla-muestra': 120 }; // s de media
+  const LIMIT: Record<string, number> = { 'test-loop': 116, 'nave-quemada': 214, 'kuro-city': 240, 'bahia-coral': 222, 'isla-muestra': 120, 'isla-viaje': 215 }; // s de media
   it.each(trackIds)('%s: 3 semillas completan la Carrera sin quedar trabados', (id) => {
     botConfig.difficulty = 'normal';
     for (const seed of [1, 2, 3]) {

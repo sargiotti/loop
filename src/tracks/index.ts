@@ -4,6 +4,7 @@ import naveQuemada from './nave-quemada.json';
 import kuroCity from './kuro-city.json';
 import bahiaCoral from './bahia-coral.json';
 import islaMuestra from './isla-muestra.json';
+import islaViaje from './isla-viaje.json';
 import { buildTrack } from '../sim/track';
 import type { Track, TrackData } from '../sim/track';
 
@@ -13,6 +14,7 @@ export const trackRegistry: Record<string, TrackData> = {
   'kuro-city': kuroCity as unknown as TrackData,
   'bahia-coral': bahiaCoral as unknown as TrackData,
   'isla-muestra': islaMuestra as unknown as TrackData,
+  'isla-viaje': islaViaje as unknown as TrackData,
 };
 export const trackIds = Object.keys(trackRegistry);
 export const DEFAULT_TRACK = 'test-loop';
@@ -23,7 +25,7 @@ export const tournamentTrackIds: string[] = ['nave-quemada', 'bahia-coral', 'kur
 export const isTrackId = (id: unknown): id is string => typeof id === 'string' && Object.hasOwn(trackRegistry, id);
 
 // Clave de texto (src/ui/strings.ts) del nombre de una Pista.
-const LABELS = { 'test-loop': 'track_test_loop', 'nave-quemada': 'track_nave_quemada', 'kuro-city': 'track_kuro_city', 'bahia-coral': 'track_bahia_coral', 'isla-muestra': 'track_isla_muestra' } as const;
+const LABELS = { 'test-loop': 'track_test_loop', 'nave-quemada': 'track_nave_quemada', 'kuro-city': 'track_kuro_city', 'bahia-coral': 'track_bahia_coral', 'isla-muestra': 'track_isla_muestra', 'isla-viaje': 'track_isla_viaje' } as const;
 export const trackLabelKey = (id: string): (typeof LABELS)[keyof typeof LABELS] => LABELS[id as keyof typeof LABELS] ?? LABELS['test-loop'];
 
 const built = new Map<string, Track>();
