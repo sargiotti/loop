@@ -48,7 +48,8 @@ type Phase = 'club' | 'loading' | 'intro' | 'aim' | 'swing' | 'flight' | 'settle
 
 export function startGolf(root: HTMLElement): void {
   const params = new URLSearchParams(location.search);
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  // Sin suavizado propio: a la pantalla llega una imagen ya suavizada por el pase de tinta, y pagarlo dos veces frenaba el celular.
+  const renderer = new THREE.WebGLRenderer({ antialias: false });
   const resolution = createResolution(renderer);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;

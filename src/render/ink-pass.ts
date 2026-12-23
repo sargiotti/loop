@@ -70,7 +70,7 @@ uniform vec2 toLight; // hacia dónde está el sol en la pantalla
 
 // 1/z: lineal en lo que guarda la profundidad, sin dividir.
 float nearness(vec2 uv) {
-  float zn = texture2D(tDepth, uv).x * 2.0 - 1.0;
+  float zn = textureLod(tDepth, uv, 0.0).x * 2.0 - 1.0; // se lee adentro de un bucle: sin nivel fijo, la placa avisa
   return (cameraFar + cameraNear - zn * (cameraFar - cameraNear)) / (2.0 * cameraNear * cameraFar);
 }
 
@@ -129,13 +129,13 @@ void main() {
     }
     // Una loma contra otra no lleva línea: solo las cosas (el terreno va marcado con alfa 0).
     // Y la orilla contra el agua, apenas insinuada.
-    if (edge > 0.0 && texture2D(tNormal, uvC + from / inkSize).a < 0.5) edge *= here.a < 0.5 ? 0.0 : 0.35;
-    vec3 own = edge > 0.0 ? texture2D(tColor, uvC + from * 1.35 / inkSize).rgb : col.rgb;
+    if (edge > 0.0 && textureLod(tNormal, uvC + from / inkSize, 0.0).a < 0.5) edge *= here.a < 0.5 ? 0.0 : 0.35;
+    vec3 own = edge > 0.0 ? textureLod(tColor, uvC + from * 1.35 / inkSize, 0.0).rgb : col.rgb;
     // Los pliegues de adentro: finos y solo donde el quiebre es fuerte, para que el trazo termine en punta.
     if (zc < 42.0 && edge < 0.8 && here.a > 0.5) {
       vec3 nc = here.xyz * 2.0 - 1.0;
-      float bent = 1.0 - min(min(dot(nc, texture2D(tNormal, uvL).xyz * 2.0 - 1.0), dot(nc, texture2D(tNormal, uvR).xyz * 2.0 - 1.0)),
-        min(dot(nc, texture2D(tNormal, uvU).xyz * 2.0 - 1.0), dot(nc, texture2D(tNormal, uvD).xyz * 2.0 - 1.0)));
+      float bent = 1.0 - min(min(dot(nc, textureLod(tNormal, uvL, 0.0).xyz * 2.0 - 1.0), dot(nc, textureLod(tNormal, uvR, 0.0).xyz * 2.0 - 1.0)),
+        min(dot(nc, textureLod(tNormal, uvU, 0.0).xyz * 2.0 - 1.0), dot(nc, textureLod(tNormal, uvD, 0.0).xyz * 2.0 - 1.0)));
       float inner = smoothstep(normalThreshold * 1.15, normalThreshold * 2.6, bent) * (1.0 - smoothstep(18.0, 42.0, zc)) * 0.8;
       if (inner > edge) {
         edge = inner;
@@ -238,7 +238,7 @@ export function createInkPass(
 
   const colorTarget = new THREE.WebGLRenderTarget(scaled(size.x), scaled(size.y), {
     type: THREE.HalfFloatType,
-    samples: scale < 1 ? 2 : 4,
+    samples: scale < 1 || quality.level === 'low' ? 2 : 4,
     magFilter: THREE.LinearFilter,
     minFilter: THREE.LinearFilter,
   });

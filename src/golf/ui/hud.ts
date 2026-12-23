@@ -92,11 +92,11 @@ const CSS = `
   .gh-tip{top:calc(var(--t) + 54px);left:var(--l);transform:none}
   .touch .gh-hit{width:96px;height:96px}
   .touch .gh-left{right:calc(var(--r) + 104px)}.gh-left>div{flex:1;min-width:0}
-  .gh-club>div{flex:1;min-width:0;overflow:hidden}.gh-club b{overflow:hidden;text-overflow:ellipsis}
+  .gh-club>div{flex:1;min-width:0;overflow:hidden}.gh-club b{overflow:hidden;text-overflow:ellipsis;font-size:15px}
 }
 @media(max-width:380px) and (orientation:portrait){
   .touch .gh-hit{width:84px;height:84px;font-size:20px}.touch .gh-left{right:calc(var(--r) + 90px);gap:6px}
-  .gh-ball{width:70px;height:70px}.gh-club b{font-size:15px}
+  .gh-ball{width:70px;height:70px}.gh-club b{font-size:14px}
 }
 `;
 const ARROW = '<svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M0-17 12 1H5v15H-5V1h-7z" fill="#3f93e4" stroke="#54425c" stroke-width="3" stroke-linejoin="round"/></svg>';

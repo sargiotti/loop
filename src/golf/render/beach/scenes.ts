@@ -25,7 +25,7 @@ export const SCENES: Record<string, Scene> = {
   },
   galeon: {
     props: [
-      ['cartel', 78.5, 213.5, 14, 1.35], ['sombrilla', 66, 214, 20], ['tablas', 112, 188, -30], ['palapa', 218, 380, -50], ['sombrilla', 206, 372, -30], ['castillo', 196, 368, -20], ['canoa', 246, 384, -60], ['muelle', 160, 340, 0, 1.3], ['sombrilla', 232, 372, -40],
+      ['cartel', 82.8, 210.6, 12, 0.95], ['sombrilla', 66, 214, 20], ['tablas', 112, 188, -30], ['palapa', 218, 380, -50], ['sombrilla', 206, 372, -30], ['castillo', 196, 368, -20], ['canoa', 246, 384, -60], ['muelle', 160, 340, 0, 1.3], ['sombrilla', 232, 372, -40],
     ],
     far: [['islote', 10, 470, 60, 0.9], ['arco', 330, 560, -20, 1.2], ['islote', 40, 700, 10, 1.4], ['islote', -120, 300, 90, 1]],
     boats: [[20, 390], [260, 300], [210, 620]],
@@ -35,7 +35,7 @@ export const SCENES: Record<string, Scene> = {
   },
   arroyo: {
     props: [
-      ['cartel', 66.5, 33.5, 12, 1.35], ['palapa', 176, 190, -55], ['sombrilla', 184, 178, -40], ['tablas', 168, 176, -40], ['castillo', 190, 192, -60], ['canoa', 10, 90, 20], ['sombrilla', 8, 104, 60],
+      ['cartel', 67.8, 34.6, 12, 1.35], ['palapa', 176, 190, -55], ['sombrilla', 184, 178, -40], ['tablas', 168, 176, -40], ['castillo', 190, 192, -60], ['canoa', 10, 90, 20], ['sombrilla', 8, 104, 60],
       ['sombrilla', 312, 400, -60], ['sombrilla', 314, 414, -80], ['castillo', 310, 388, -50], ['muelle', 316, 440, 90, 1.5], ['canoa', 300, 470, -40],
     ],
     far: [['islote', -110, 470, 40, 1.2], ['arco', 60, 610, 16, 1.2], ['islote', 380, 560, 100, 1], ['islote', 420, 300, 10, 0.9], ['islote', 210, 740, 150, 1.4]],
