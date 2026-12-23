@@ -9,7 +9,7 @@ import { touchEnabled } from '../input/touch';
 import { forgetGame } from '../last-game';
 import { buildHole, clamp, smooth, YARD } from './sim/hole';
 import type { Hole } from './sim/hole';
-import { liePower, PUTTER } from './sim/clubs';
+import { CLUBS, liePower, PUTTER } from './sim/clubs';
 import { cursorAt, judge, swingConfig } from './sim/swing';
 import type { Quality, Zone } from './sim/swing';
 import { BALL_R, DT } from './sim/ball';
@@ -57,7 +57,8 @@ export function startGolf(root: HTMLElement): void {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   root.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(HAZE, 200, 1700);
+  const fog = new THREE.Fog(HAZE, 200, 1700);
+  scene.fog = fog;
   const sky = createSky();
   scene.add(sky);
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.15, 3000);
@@ -96,6 +97,7 @@ export function startGolf(root: HTMLElement): void {
     club: (d) => pickClub(d),
     spin: (top, side) => setSpin(top, side),
     view: () => toggleView(),
+    above: () => toggleAbove(),
     pause: () => pause(),
   });
   const options = createOptions(root, audio);
@@ -131,6 +133,11 @@ export function startGolf(root: HTMLElement): void {
   let [top, side] = [0, 0];
   let overhead = false; // ojo de águila: la cámara va hasta donde cae el Golpe
   let eye = 0; // 0 = atrás de quien pega, 1 = donde cae
+  let above = false; // y dentro de esa vista, desde arriba del todo
+  let high = 0; // 0 = ojo de águila, 1 = desde arriba
+  const pan = { x: 0, z: 0, vx: 0, vz: 0 }; // cuánto se corrió la vista de su lugar, en metros
+  const plan = { x: 0, z: 0, h: 60, north: 0 }; // encuadre desde arriba: la pelota abajo y la bandera arriba
+  let whooshed = false; // ya sonó el palo bajando en este Golpe
   let aim: Preview | null = null;
   let swingAt = 0; // hora del primer toque
   let power: number | null = null;
@@ -173,8 +180,8 @@ export function startGolf(root: HTMLElement): void {
     const tilt = slopeAt(s, heading);
     const played = strokes.reduce<number>((a, v, i) => a + (v === null ? 0 : v - defs[i].par), 0);
     hud.set({
-      hole: index + 1, par: s.hole.def.par, length: s.hole.length, stroke: s.strokes + (phase === 'aim' || phase === 'swing' || phase === 'intro' ? 1 : 0), versus: played,
-      wind: s.wind.speed, windAngle: s.wind.angle - heading,
+      hole: index + 1, par: s.hole.def.par, length: s.hole.length, stroke: s.strokes + (phase === 'aim' || phase === 'swing' || phase === 'intro' ? 1 : 0), versus: played, above,
+      wind: s.wind.speed, windAngle: s.wind.angle - (above ? plan.north : heading),
       club, reach: reach(s, club), lie, power: putting() ? 1 : liePower(lie, club), top, side, overhead,
       grade: putting() ? 0 : (Math.atan(tilt.grade) * 180) / Math.PI, down: tilt.down,
     });
@@ -185,7 +192,7 @@ export function startGolf(root: HTMLElement): void {
     ({ heading, club } = a);
     [top, side] = [0, 0];
     power = impact = verdict = null;
-    overhead = false;
+    overhead = above = false;
     club0 = 0;
     fast = false;
     Object.assign(shown, { x: s.ball.x, y: s.ball.y, z: s.ball.z });
@@ -228,20 +235,51 @@ export function startGolf(root: HTMLElement): void {
     if (next === club) return;
     club = next;
     audio.play('club', 0.5);
+    centerView();
     refreshAim();
+    if (above) framePlan();
   };
   const setSpin = (a: number, b: number): void => {
     if (phase !== 'aim' || paused) return;
     [top, side] = [clamp(a, -1, 1), clamp(b, -1, 1)];
     refreshHud();
   };
-  const toggleView = (): void => {
-    if (phase !== 'aim') return;
-    overhead = !overhead;
-    audio.play('swing', 0.22, overhead ? 1.3 : 1);
+  const centerView = (): void => void Object.assign(pan, { x: 0, z: 0, vx: 0, vz: 0 });
+  function look(on: boolean, top: boolean): void {
+    if (phase !== 'aim' || paused) return;
+    audio.play('swing', 0.22, on && (top || !overhead) ? 1.3 : 1);
+    [overhead, above] = [on, top];
+    centerView();
+    if (top) framePlan();
     refreshHud();
     showGrid();
-  };
+  }
+  const toggleView = (): void => look(!overhead, false);
+  const toggleAbove = (): void => look(true, !above);
+  function framePlan(): void {
+    if (!s || !aim) return;
+    const { hole: { pin }, ball } = s;
+    const north = Math.atan2(pin.x - ball.x, -(pin.z - ball.z));
+    const [c, d] = [Math.cos(north), Math.sin(north)];
+    const at = (putting() ? [ball, pin] : [ball, pin, aim]).map((p) => ({ u: p.x * d - p.z * c, v: p.x * c + p.z * d }));
+    const [ua, ub] = [Math.min(...at.map((p) => p.u)), Math.max(...at.map((p) => p.u))];
+    const [va, vb] = [Math.min(...at.map((p) => p.v)), Math.max(...at.map((p) => p.v))];
+    const [u, v] = [(ua + ub) / 2, (va + vb) / 2];
+    const h = Math.max((ub - ua) / (camera.aspect < 1 ? 0.48 : 0.6), (vb - va) / (0.75 * camera.aspect), putting() ? 5 : 40) / 2 / Math.tan((25 * Math.PI) / 180);
+    Object.assign(plan, { x: u * d + v * c, z: -u * c + v * d, h, north });
+  }
+  // Corre la vista `right` y `forward` metros según cómo se la está mirando, sin salirse del Hoyo.
+  function movePan(right: number, forward: number): void {
+    if (!s || !aim) return;
+    const a = above ? plan.north : heading;
+    const base = above ? plan : putting() ? s.hole.pin : aim;
+    const { x0, z0, nx, nz } = s.hole;
+    const x = base.x + pan.x + Math.cos(a) * right + Math.sin(a) * forward;
+    const z = base.z + pan.z + Math.sin(a) * right - Math.cos(a) * forward;
+    pan.x = clamp(x, x0 + 20, x0 + nx - 20) - base.x;
+    pan.z = clamp(z, z0 + 20, z0 + nz - 20) - base.z;
+  }
+  const viewSpan = (): number => (above ? plan.h : putting() ? 5 : 32); // m: de más alto se mueve más rápido
   const turnAim = (rad: number): void => {
     if (phase !== 'aim') return;
     heading += rad;
@@ -255,7 +293,9 @@ export function startGolf(root: HTMLElement): void {
     if (phase === 'intro' && clock > 0.4) return nextShot(true);
     if (phase === 'flight') return void (fast = true);
     if (phase === 'aim') {
-      overhead = false;
+      if (clock < 0.25) return; // el toque que llegó tarde no arranca otra barra
+      overhead = above = whooshed = false;
+      refreshHud();
       showGrid();
       swingAt = at;
       go('swing');
@@ -264,11 +304,17 @@ export function startGolf(root: HTMLElement): void {
     }
     if (phase !== 'swing') return;
     const c = cursorAt(at - swingAt);
+    if (c.going === 'done') return letGo();
     if (power === null) {
       if (c.x < 0.04) return; // doble toque sin querer
       power = c.x;
       audio.play('tick', 0.7, 1.25);
     } else if (impact === null) hitBall(c.x);
+  }
+  // La barra volvió y no se tocó nada: el Golpe no sale ni se cuenta, y se vuelve a apuntar.
+  function letGo(): void {
+    power = null;
+    go('aim');
   }
   function hitBall(x: number): void {
     if (!s || power === null) return;
@@ -277,9 +323,9 @@ export function startGolf(root: HTMLElement): void {
     verdict = j.quality;
     const meant = preview(s, heading, club, power);
     const putt = putting();
+    const from = lieOf(s);
     strike(s, { heading, club, power, top: putt ? 0 : top, side: putt ? 0 : side, impact: j });
-    audio.play(putt ? 'putt' : j.quality === 'perfect' ? 'nailed' : 'hit', j.quality === 'bad' ? 0.6 : 0.95, j.quality === 'bad' ? 0.78 : 1);
-    if (!putt) audio.play('swing', 0.45);
+    audio.strike({ kind: putt ? 'putt' : /W$/.test(CLUBS[club].id) && club < 3 ? 'wood' : 'iron', quality: j.quality, power, sand: from === 'bunker' || from === 'sand', deep: from === 'rough' });
     if (j.quality === 'perfect' && !putt) hud.pop(t('golfNailed'), '', true, 1.2);
     freeze = j.quality === 'perfect' && !putt ? 0.09 : 0;
     marks.clearTrail(j.quality === 'perfect');
@@ -303,9 +349,11 @@ export function startGolf(root: HTMLElement): void {
       held.add(k);
       if (k === 'Space' || k === 'Enter') tap(e.timeStamp);
       else if (k === 'KeyO' || k === 'KeyV' || k === 'Tab') toggleView();
+      else if (k === 'KeyC') toggleAbove();
       else if (k === 'KeyM') audio.toggle();
       else if (k === 'KeyP') pause();
     }
+    if (overhead) return; // acá las flechas y W A S D mueven la vista
     if (k === 'ArrowUp') pickClub(-1);
     else if (k === 'ArrowDown') pickClub(1);
     else if (k === 'KeyW') setSpin(top + 0.25, side);
@@ -319,18 +367,35 @@ export function startGolf(root: HTMLElement): void {
   });
   window.addEventListener('blur', () => held.clear());
   // Arrastrar la pantalla apunta; un toque sin arrastrar no pega (para no gastar un Golpe sin querer).
-  let drag: { id: number; x: number } | null = null;
+  // Con el ojo de águila arrastrar corre la vista, salvo que se agarre el punto donde cae: ahí también apunta.
+  let drag: { id: number; x: number; y: number; view: boolean } | null = null;
+  const probe = new THREE.Vector3();
+  const nearTarget = (e: PointerEvent): boolean => {
+    if (!aim) return false;
+    probe.set(aim.x, aim.y, aim.z).project(camera);
+    return Math.hypot((probe.x + 1) * 0.5 * innerWidth - e.clientX, (1 - probe.y) * 0.5 * innerHeight - e.clientY) < 46;
+  };
   const canvas = renderer.domElement;
   canvas.style.touchAction = 'none';
   canvas.addEventListener('pointerdown', (e) => {
     if (phase === 'intro' || phase === 'flight') return tap(e.timeStamp);
-    drag = { id: e.pointerId, x: e.clientX };
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, view: overhead && !nearTarget(e) };
     canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener('pointermove', (e) => {
     if (drag?.id !== e.pointerId) return;
-    turnAim((e.clientX - drag.x) * (putting() ? 0.0011 : 0.0022) * (overhead ? 0.5 : 1));
-    drag.x = e.clientX;
+    const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
+    if (drag.view && overhead) {
+      const m = ((above ? plan.h : viewSpan() * 1.15) * 0.93) / innerHeight; // metros por píxel
+      movePan(-dx * m, dy * m * (above ? 1 : 1.7));
+    } else if (above && s) {
+      // Desde arriba el punto va con el dedo.
+      probe.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2, 0.5).unproject(camera).sub(camera.position);
+      const k = -(camera.position.y - (aim?.y ?? 0)) / probe.y;
+      heading = Math.atan2(camera.position.x + probe.x * k - s.ball.x, -(camera.position.z + probe.z * k - s.ball.z));
+      refreshAim();
+    } else turnAim(dx * (putting() ? 0.0011 : 0.0022) * (overhead ? 0.5 : 1));
+    [drag.x, drag.y] = [e.clientX, e.clientY];
   });
   for (const k of ['pointerup', 'pointercancel'] as const) {
     canvas.addEventListener(k, () => {
@@ -522,7 +587,17 @@ export function startGolf(root: HTMLElement): void {
         const far = clamp(aim.d / 90, 0.45, 1) * (camera.aspect < 1 ? 1.35 : 1); // golpe corto: más cerca
         const [ox, oz] = f(heading, -(putt ? m(3.6, 2.6) : m(5.6, 33 * far)), m(putt ? 1.05 : 0.7, 0));
         const [lx, lz] = f(heading, putt ? m(3, 0.1) : m(14, 9 * far), 0);
-        cam.want([x + ox, y + (putt ? m(1.75, 4.2) : m(2.5, 17 * far)), z + oz], [x + lx, m(y, floor), z + lz]);
+        // Corrida con las flechas o el dedo: sigue el suelo. Desde arriba, un plano del Hoyo.
+        const [px, pz] = [pan.x * u, pan.z * u];
+        const step = Math.max(0, hole.height(x + px, z + pz)) - floor;
+        const w = smooth(0, 1, high);
+        const n = (a: number, c: number): number => a + (c - a) * w;
+        const [cx, cz] = [plan.x + pan.x, plan.z + pan.z];
+        const back = plan.h * 0.02;
+        cam.want(
+          [n(x + ox + px, cx - Math.sin(plan.north) * back), n(y + step + (putt ? m(1.75, 4.2) : m(2.5, 17 * far)), hole.pin.y + plan.h), n(z + oz + pz, cz + Math.cos(plan.north) * back)],
+          [n(x + lx + px, cx), n(m(y, floor) + step, hole.pin.y), n(z + lz + pz, cz)],
+        );
         cam.update(dt, hole, 13, 13, 50);
       } else if (putting()) {
         const [ox, oz] = f(heading, camera.aspect < 1 ? -4.8 : -3.6, camera.aspect < 1 ? 0.4 : 1.05);
@@ -602,11 +677,20 @@ export function startGolf(root: HTMLElement): void {
       hud.title(null);
     }
     if (phase === 'aim') {
-      const turn = (held.has('ArrowRight') ? 1 : 0) - (held.has('ArrowLeft') ? 1 : 0);
+      const key = (...k: string[]): number => (k.some((c) => held.has(c)) ? 1 : 0);
+      const turn = overhead ? 0 : key('ArrowRight') - key('ArrowLeft');
+      if (overhead) {
+        // La vista arranca y frena suave.
+        const pace = viewSpan() * 1.1;
+        const k = 1 - Math.exp(-9 * dt);
+        pan.vx += ((key('ArrowRight', 'KeyD') - key('ArrowLeft', 'KeyA')) * pace - pan.vx) * k;
+        pan.vz += ((key('ArrowUp', 'KeyW') - key('ArrowDown', 'KeyS')) * pace - pan.vz) * k;
+        if (Math.hypot(pan.vx, pan.vz) > 0.01) movePan(pan.vx * dt, pan.vz * dt);
+      }
       aimHold = turn ? aimHold + dt : 0;
       const pace = (putting() ? 0.07 : 0.1) + Math.min(1, aimHold / 0.9) ** 2 * (putting() ? 0.35 : 0.75); // toque corto = ajuste fino
       if (turn) turnAim(turn * pace * dt * (held.has('ShiftLeft') || held.has('ShiftRight') ? 0.35 : 1));
-      hud.tip(shots < HELP_SHOTS && !overhead ? t(touch ? 'golfHelpTouch' : 'golfHelp') : '');
+      hud.tip(shots >= HELP_SHOTS ? '' : overhead ? t(touch ? 'golfViewHelpTouch' : 'golfViewHelp') : t(touch ? 'golfHelpTouch' : 'golfHelp'));
     }
     let x: number | null = null;
     if (phase === 'swing') {
@@ -617,9 +701,16 @@ export function startGolf(root: HTMLElement): void {
         // Volvió sin fijar la fuerza: no cuenta.
         go('aim');
         x = null;
-      } else if (c.going === 'done') hitBall(c.x);
+      } else if (c.going === 'done') {
+        letGo();
+        x = null;
+      }
       // El palo sube con la barra y baja para llegar justo cuando el cursor cruza la zona blanca.
       const left = c.going === 'up' ? Infinity : (c.x * swingConfig.downTime) / 1000;
+      if (left < 0.26 && power !== null && !whooshed) {
+        whooshed = true;
+        audio.play('swing', (putting() ? 0.08 : 0.3) + 0.3 * (putting() ? 0 : power), 0.85 + 0.3 * power);
+      }
       const rise = Math.max(0.42, power ?? 0.42 + 0.58 * Math.max(0, c.x));
       const goal = left < 0.24 ? smooth(0, 1, Math.max(0, left / 0.24)) * rise : c.going === 'up' && power === null ? smooth(0, 1, c.x) * rise : rise;
       club0 += (goal - club0) * (1 - Math.exp(-(left < 0.24 ? 60 : 9) * dt));
@@ -675,6 +766,8 @@ export function startGolf(root: HTMLElement): void {
     // El jugador se queda donde pegó mientras la pelota vuela.
     const stand = phase === 'flight' || phase === 'settle' || phase === 'holed' || phase === 'card' ? whereFrom() : s.ball;
     eye = active ? clamp(eye + (overhead ? dt / 0.95 : -dt / 0.5), 0, 1) : 0;
+    high = clamp(high + (above ? dt / 0.8 : -dt / 0.5), 0, 1);
+    if (!active) high = 0;
     golfer.root.visible = eye < 0.12;
     const scenePhase = phase as Phase;
     if (scenePhase !== 'card' && scenePhase !== 'club' && scenePhase !== 'loading') {
@@ -687,7 +780,7 @@ export function startGolf(root: HTMLElement): void {
 
     // La barra ocupa el borde de abajo: la imagen se corre para arriba y la pelota queda a la vista.
     const [vw, vh] = [window.innerWidth, window.innerHeight];
-    const raise = !active ? 0 : eye < 0.5 ? (vw < vh ? 0.13 : 0.15) : vw < vh ? 0.18 : vh <= 480 ? 0.1 : 0;
+    const raise = !active ? 0 : eye < 0.5 ? (vw < vh ? 0.13 : 0.15) : above ? 0.07 : vw < vh ? 0.18 : vh <= 480 ? 0.1 : 0;
     lift += (vh * raise - lift) * (1 - Math.exp(-6 * dt));
     if (lift > 0.5) camera.setViewOffset(vw, vh, 0, lift, vw, vh);
     else if (camera.view?.enabled) camera.clearViewOffset();
@@ -700,7 +793,7 @@ export function startGolf(root: HTMLElement): void {
     let fall: Label | null = null;
     if (eye > 0.9 && aim && !putting()) {
       pinAt.set(aim.x, aim.y, aim.z).project(camera);
-      fall = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${Math.round(aim.d)} y · ${lieName(s.hole.surface(aim.x, aim.z))}` };
+      if (Math.abs(pinAt.x) < 1 && Math.abs(pinAt.y) < 1) fall = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${Math.round(aim.d)} y · ${lieName(s.hole.surface(aim.x, aim.z))}` };
     }
     // Cartelito de la bandera: cuánto falta y si está más arriba o más abajo. Si la bandera se sale de la pantalla, queda en el borde.
     let flag: Label | null = null;
@@ -716,12 +809,24 @@ export function startGolf(root: HTMLElement): void {
     }
     hud.labels(flag, fall);
     const focus = eye > 0.5 && aim ? (putting() ? s.hole.pin : aim) : phase === 'intro' ? { x: camera.position.x, y: 0, z: camera.position.z } : shown;
-    sun.target.position.set(focus.x, focus.y, focus.z);
-    sun.position.set(focus.x - 60, focus.y + 95, focus.z + 40);
+    // Desde arriba la bruma se corre: si no, un Hoyo largo se ve lavado.
+    fog.near = 200 + high * plan.h * 1.6;
+    fog.far = 1700 + high * plan.h * 5;
+    // Desde arriba se ve mucho más terreno: la caja de las sombras crece con la altura.
+    const wide = high > 0.3 ? clamp((plan.h * 0.62) / 45, 1, 6) : 1;
+    if (Math.abs(wide - shadeWide) > 0.02) {
+      shadeWide = wide;
+      Object.assign(sun.shadow.camera, { left: -45 * wide, right: 45 * wide, top: 45 * wide, bottom: -45 * wide, far: 260 * wide });
+      sun.shadow.camera.updateProjectionMatrix();
+    }
+    const [gx, gz] = eye > 0.5 ? (high > 0.3 ? [plan.x + pan.x, plan.z + pan.z] : [focus.x + pan.x, focus.z + pan.z]) : [focus.x, focus.z];
+    sun.target.position.set(gx, focus.y, gz);
+    sun.position.set(gx - 60 * wide, focus.y + 95 * wide, gz + 40 * wide);
     ink.render();
   }
   let aimHold = 0;
   let lift = 0; // px
+  let shadeWide = 1;
   const barAt: { zone: Zone; reach: number; bend: number; pin: number } = { zone: { white: 1, pink: 1 }, reach: 1, bend: 0, pin: 0 };
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -730,7 +835,7 @@ export function startGolf(root: HTMLElement): void {
   });
   if (import.meta.env.DEV) {
     (window as unknown as { __golf: unknown }).__golf = {
-      get s() { return s; }, get phase() { return phase; }, get aim() { return aim; }, scene, camera, renderer, ink, tap,
+      get s() { return s; }, get phase() { return phase; }, get aim() { return aim; }, get pan() { return pan; }, get shots() { return s?.strokes; }, ballAt: marks.ball.position, audio, scene, camera, renderer, ink, tap,
       place(x: number, z: number) { if (s) { Object.assign(s.ball, { x, z, y: s.hole.height(x, z) + BALL_R, mode: 'rest' }); nextShot(true); } },
     };
   }

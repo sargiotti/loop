@@ -7,13 +7,58 @@ import { CUP_DEPTH } from './world';
 import { px } from './resolution';
 import type { Preview } from '../sim/round';
 
+// Pelota blanca con hoyuelos y seis manchas grandes de dos colores: sin eso no se nota para dónde gira.
+function ballTexture(): THREE.CanvasTexture {
+  const [w, h] = [512, 256];
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [w, h];
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(96,112,150,.2)';
+  for (let i = 0; i < 260; i++) {
+    const y = 1 - (2 * (i + 0.5)) / 260;
+    const across = Math.max(0.12, Math.sqrt(1 - y * y)); // hacia los polos la imagen se estira
+    const x = ((i * 0.381966) % 1) * w;
+    for (const wrap of [-w, 0, w]) {
+      g.beginPath();
+      g.ellipse(x + wrap, (Math.acos(y) / Math.PI) * h, 3.6 / across, 3.6, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  const img = g.getImageData(0, 0, w, h);
+  const spots: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const inks = [[255, 122, 104], [47, 132, 222], [47, 132, 222], [255, 122, 104], [255, 122, 104], [47, 132, 222]];
+  for (let j = 0; j < h; j++) {
+    const b = ((j + 0.5) / h) * Math.PI;
+    for (let i = 0; i < w; i++) {
+      const a = ((i + 0.5) / w) * Math.PI * 2;
+      const p = [-Math.cos(a) * Math.sin(b), Math.cos(b), Math.sin(a) * Math.sin(b)];
+      for (let k = 0; k < 6; k++) {
+        const c = spots[k].reduce((v, q, n) => v + q * p[n], 0);
+        if (c < 0.8) continue;
+        const [u, v] = [p[(k >> 1) + 1 > 2 ? 0 : (k >> 1) + 1], p[(k >> 1) + 2 > 2 ? (k >> 1) - 1 : (k >> 1) + 2]];
+        const cover = Math.min(1, Math.max(0, (0.44 + 0.06 * Math.cos(3 * Math.atan2(v, u)) - Math.acos(Math.min(1, c))) / 0.035)); // triángulo redondeado
+        for (let n = 0; n < 3; n++) img.data[(j * w + i) * 4 + n] += (inks[k][n] - img.data[(j * w + i) * 4 + n]) * cover;
+      }
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 const TRAIL = 220;
 const DOTS = 26;
 
 export function createMarks(scene: THREE.Scene) {
   const group = new THREE.Group();
   scene.add(group);
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x777777 }));
+  const skin = ballTexture();
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshLambertMaterial({ map: skin, emissive: 0x777777, emissiveMap: skin }));
   ball.castShadow = true;
   ball.userData.noInk = true;
   const flat = (geo: THREE.BufferGeometry, color: number, opacity: number): THREE.Mesh => {
@@ -100,8 +145,33 @@ export function createMarks(scene: THREE.Scene) {
     }
   }
 
+  // Giro de la pelota. Rueda sin patinar; en el aire, el efecto que se le dio. De muy rápido no se vería para dónde va: tiene un tope.
+  const omega = new THREE.Vector3();
+  const want = new THREE.Vector3();
+  const turn = new THREE.Quaternion();
+  let bounced = false;
+  let falling = false;
+  const capped = (w: number): number => 20 * Math.tanh(w / 20);
+  function spin(dt: number, s: Ball, r: number): void {
+    if (dt <= 0) return;
+    const [vx, vz] = s.mode === 'holed' ? [vel.x, vel.z] : [s.vx, s.vz];
+    const v = Math.hypot(vx, vz);
+    if (s.mode === 'air') {
+      bounced ||= falling && s.vy > 0;
+      falling = s.vy < 0;
+    } else [bounced, falling] = [s.mode === 'roll', false];
+    const still = s.mode === 'rest' || s.mode === 'lost' || v < 1e-3;
+    const forward = still ? 0 : s.mode === 'float' ? 1.6 : s.mode !== 'air' || bounced ? capped(v / r) : s.top > 0.1 ? 8 + 12 * s.top : -13 + 7 * s.top;
+    want.set(vz, 0, -vx).multiplyScalar(still ? 0 : forward / v);
+    if (s.mode === 'air' && !bounced) want.y = -12 * s.side;
+    omega.lerp(want, 1 - Math.exp(-(still ? 30 : 14) * dt));
+    const w = omega.length();
+    if (w > 0.01) ball.quaternion.premultiply(turn.setFromAxisAngle(want.copy(omega).divideScalar(w), w * dt)).normalize();
+  }
+
   return {
     group,
+    ball,
     clearTrail(perfect: boolean): void {
       pts.length = 0;
       trailMat.uniforms.uColor.value.set(perfect ? 0xffd45c : 0xffffff);
@@ -145,6 +215,7 @@ export function createMarks(scene: THREE.Scene) {
         last.copy(ball.position);
         ball.visible = s.ball.mode !== 'lost';
       }
+      spin(Math.min(0.05, time - lastTime), s.ball, ball.scale.x);
       lastTime = time;
       shade.visible = ball.visible && s.ball.mode !== 'holed';
       lay(shade, hole, ground, s.x, s.z, 0.02);

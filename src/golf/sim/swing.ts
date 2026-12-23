@@ -3,7 +3,7 @@ export const swingConfig = {
   upTime: 1250, // ms del impacto (0) a la potencia máxima (1)
   downTime: 1150, // ms de vuelta
   overrun: 0.16, // lo que sigue de largo después del impacto
-  white: 0.03, // medio ancho de la zona blanca: ±35 ms
+  white: 0.02, // medio ancho de la zona blanca: ±18 ms para clavarla con la zona normal
   pink: 0.105, // medio ancho de la zona tolerada
   cursor: 0.0085, // medio ancho de la barrita que se mueve: para clavarla tiene que quedar casi entera adentro del blanco
 };

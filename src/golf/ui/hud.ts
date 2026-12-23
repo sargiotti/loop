@@ -13,6 +13,7 @@ export interface HudActions {
   club(d: number): void;
   spin(top: number, side: number): void;
   view(): void;
+  above(): void;
   pause(): void;
 }
 export interface Label { x: number; y: number; text: string } // px; `y` es el borde de abajo
@@ -23,6 +24,7 @@ export interface HudView {
   top: number; side: number;
   grade: number; down: number; // inclinación en grados y hacia dónde cae, contra la mira
   overhead: boolean;
+  above: boolean;
 }
 
 const CSS = `
@@ -34,7 +36,7 @@ const CSS = `
 .gh-hole b{display:block;font-weight:800;font-size:21px;line-height:1.05}
 .gh-hole span{display:block;color:var(--soft);font-size:16px}.gh-hole i{font-style:normal}
 .gh-hole>div+div{margin-left:16px;padding-left:16px;border-left:2px solid var(--edge)}
-.gh-eye{position:absolute;top:var(--t);right:var(--r)}
+.gh-eye,.gh-above{position:absolute;top:var(--t);right:var(--r)}.gh-above{right:calc(var(--r) + 60px)}.touch .gh-above{right:calc(var(--r) + 52px)}
 .gw{position:absolute;right:calc(var(--r) + 4px);bottom:var(--b);width:112px;height:112px}
 .gw svg{display:block;width:100%;height:100%;overflow:visible}.gw text{font:800 20px var(--gf)}.gw.long text{font-size:16px}.gw.long tspan+tspan{font-size:11px}
 .gh-left{position:absolute;left:var(--l);bottom:var(--b);display:flex;align-items:flex-end;gap:12px}
@@ -111,7 +113,12 @@ export function createHud(root: HTMLElement, actions: HudActions) {
   const top = h('div', 'gh-top', pauseBtn, h('div', 'gf-panel gh-hole', holeText, strokeText));
   const view = gfRound('eye', t('golfView'), actions.view);
   view.classList.add('gh-eye');
-  if (!document.documentElement.classList.contains('touch')) view.append(h('kbd', '', 'O'));
+  const above = gfRound('top', t('golfTop'), actions.above); // solo con el ojo de águila abierto
+  above.classList.add('gh-above');
+  if (!document.documentElement.classList.contains('touch')) {
+    view.append(h('kbd', '', 'O'));
+    above.append(h('kbd', '', 'C'));
+  }
   const wind = createWind();
 
   const arrowButton = (icon: 'back' | 'next', label: string, d: number): HTMLButtonElement => {
@@ -199,7 +206,7 @@ export function createHud(root: HTMLElement, actions: HudActions) {
     e.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`;
   };
   const title = h('div', 'gf gh-title');
-  el.append(top, view, wind.el, left, bar.canvas, tip, hit, pop, tag, land);
+  el.append(top, view, above, wind.el, left, bar.canvas, tip, hit, pop, tag, land);
   root.append(el, title);
   for (const b of el.querySelectorAll('button')) b.tabIndex = -1; // el teclado juega; no roba el Espacio
 
@@ -221,6 +228,8 @@ export function createHud(root: HTMLElement, actions: HudActions) {
     slopeArrow.style.transform = `rotate(${v.down}rad)`;
     slope.classList.toggle('low', v.grade >= 4);
     view.setAttribute('aria-pressed', String(v.overhead));
+    above.setAttribute('aria-pressed', String(v.above));
+    above.style.display = v.overhead ? '' : 'none';
   };
   onLangChange(() => {
     hit.textContent = t('golfSwing');
@@ -236,7 +245,7 @@ export function createHud(root: HTMLElement, actions: HudActions) {
     },
     // Durante el vuelo quedan solo la distancia y el viento; la barra se queda un momento, para ver dónde cayó el toque.
     playing(on: boolean): void {
-      for (const e of [left, hit, view]) e.style.visibility = on ? '' : 'hidden';
+      for (const e of [left, hit, view, above]) e.style.visibility = on ? '' : 'hidden';
     },
     showBar(on: boolean): void {
       bar.canvas.style.visibility = on ? '' : 'hidden';

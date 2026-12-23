@@ -52,6 +52,7 @@ export const ICON = {
   back: I('<path d="M14.5 5.5 8 12l6.5 6.5"/>'),
   next: I('<path d="M9.5 5.5 16 12l-6.5 6.5"/>'),
   eye: I('<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" fill="#fff"/><circle cx="12" cy="12" r="3" fill="#3f93e4"/>'),
+  top: I('<path d="M12 2.8v10.4M8.2 9.6l3.8 3.8 3.8-3.8"/><ellipse cx="12" cy="18.2" rx="8.5" ry="3" fill="#bfe9c9"/>'),
   again: I('<path d="M5 12a7 7 0 1 0 2.3-5.2M5 4v4h4"/>'),
   gear: I('<path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.6" fill="#cfe9fb"/><circle cx="8.5" cy="17" r="2.6" fill="#cfe9fb"/>'),
   home: I('<path d="M4 11.5 12 4.5l8 7M6.5 10v9.5h11V10" fill="#ffe2cf"/>'),

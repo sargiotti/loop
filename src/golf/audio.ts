@@ -1,10 +1,33 @@
-// Sonidos mínimos del golf (G-01), hechos por código. La música y el resto llegan en G-04. Respeta el volumen y el silencio de Loop.
+// Sonidos del golf, hechos por código. La música y el resto llegan en G-04. Respeta el volumen y el silencio de Loop.
 import { filter, loopLevel, rng, seamless, shot } from '../audio/synth';
 import { readPref, writePref } from '../prefs';
 
 const TAU = Math.PI * 2;
 const SR = 44100;
-export type GolfSound = 'tick' | 'swing' | 'hit' | 'putt' | 'nailed' | 'thud' | 'puff' | 'splash' | 'leaves' | 'pole' | 'cup' | 'pop' | 'good' | 'club';
+export type GolfSound = 'tick' | 'swing' | 'wood' | 'iron' | 'putt' | 'duff' | 'turf' | 'chime' | 'fly' | 'thud' | 'puff' | 'splash' | 'leaves' | 'pole' | 'cup' | 'pop' | 'good' | 'club';
+
+export interface Strike { kind: 'wood' | 'iron' | 'putt'; quality: 'perfect' | 'good' | 'bad'; power: number; sand: boolean; deep: boolean }
+
+// Un golpe tiene tres capas: el chasquido del contacto, el cuerpo del palo que vibra (`modes`) y un empujón grave que baja de tono.
+interface Hit { seed: number; seconds: number; crack: [hz: number, amp: number, decay: number]; modes: [hz: number, amp: number, decay: number][]; push: [from: number, to: number, amp: number, decay: number]; drive: number; echo: number }
+function hitSound(sr: number, o: Hit): Float32Array {
+  const r = rng(o.seed);
+  const f = filter(sr);
+  const [hz, amp, decay] = o.crack;
+  const [from, to, weight, fall] = o.push;
+  let phase = 0;
+  const raw = shot(sr, o.seconds, (t) => {
+    phase += (TAU * (to + (from - to) * Math.exp(-t * 55))) / sr;
+    let v = f(r(), hz, 0.9).band * amp * Math.exp(-t / decay) * 3;
+    v += Math.sin(phase) * weight * Math.exp(-t / fall);
+    for (const [m, a, d] of o.modes) v += Math.sin(TAU * m * t) * a * Math.exp(-t / d);
+    return Math.tanh(v * o.drive); // más lleno sin subir el pico
+  });
+  // Aire: dos rebotes cortos y apagados, como al borde de unos árboles.
+  let low = 0;
+  const wet = raw.map((v) => (low += (v - low) * 0.2));
+  return raw.map((v, i) => v * 0.92 + o.echo * ((wet[i - Math.round(sr * 0.047)] ?? 0) * 0.5 + (wet[i - Math.round(sr * 0.113)] ?? 0) * 0.3));
+}
 
 function bank(sr: number): Record<GolfSound, () => Float32Array> {
   const bell = (t: number, hz: number, decay: number): number => (Math.sin(TAU * hz * t) + 0.35 * Math.sin(TAU * hz * 2.76 * t) * Math.exp(-t * 9)) * Math.exp(-t / decay);
@@ -17,26 +40,20 @@ function bank(sr: number): Record<GolfSound, () => Float32Array> {
     });
   };
   const wood = (t: number, hz: number): number => Math.sin(TAU * hz * t * (1 - t * 1.5)) * Math.exp(-t * 48) + 0.5 * Math.sin(TAU * hz * 2.4 * t) * Math.exp(-t * 90);
-  const click = (seed: number): ((t: number) => number) => {
-    const r = rng(seed);
-    return (t) => r() * Math.exp(-t * 700);
-  };
   return {
     tick: () => shot(sr, 0.07, (t) => Math.sin(TAU * 1250 * t) * Math.exp(-t * 90)),
     club: () => shot(sr, 0.06, (t) => Math.sin(TAU * 620 * t) * Math.exp(-t * 80)),
     swing: noisy(3, 0.3, (t) => 500 + 2600 * Math.sin(Math.min(1, t / 0.22) * Math.PI * 0.5), 1.6, (t) => Math.sin(Math.min(1, t / 0.28) * Math.PI) ** 2),
-    hit: () => {
-      const c = click(5);
-      return shot(sr, 0.22, (t) => wood(t, 720) + c(t) * 0.9 + 0.5 * Math.sin(TAU * 150 * t) * Math.exp(-t * 34));
-    },
-    putt: () => {
-      const c = click(6);
-      return shot(sr, 0.12, (t) => wood(t, 980) * 0.8 + c(t) * 0.35);
-    },
-    nailed: () => {
-      const c = click(7);
-      return shot(sr, 1.5, (t) => (wood(t, 760) + c(t)) * 1.1 + 0.42 * (bell(t, 1318.5, 0.5) + (t > 0.07 ? bell(t - 0.07, 1975.5, 0.6) : 0) + (t > 0.14 ? 0.7 * bell(t - 0.14, 2637, 0.5) : 0)));
-    },
+    // Madera: "¡toc!" lleno y grave. Hierro: más seco y brillante. Putter: suave, de madera.
+    wood: () => hitSound(sr, { seed: 5, seconds: 0.55, crack: [3000, 0.85, 0.0045], modes: [[815, 0.62, 0.026], [1430, 0.4, 0.019], [2480, 0.22, 0.012]], push: [230, 72, 1, 0.085], drive: 1.7, echo: 0.55 }),
+    iron: () => hitSound(sr, { seed: 6, seconds: 0.45, crack: [4300, 0.95, 0.0035], modes: [[1210, 0.42, 0.024], [2260, 0.34, 0.02], [3740, 0.16, 0.013]], push: [260, 95, 0.8, 0.055], drive: 1.6, echo: 0.45 }),
+    putt: () => hitSound(sr, { seed: 7, seconds: 0.3, crack: [2600, 0.22, 0.002], modes: [[690, 0.7, 0.03], [1385, 0.26, 0.017], [2900, 0.07, 0.007]], push: [210, 135, 0.6, 0.04], drive: 1.05, echo: 0.16 }),
+    duff: () => hitSound(sr, { seed: 8, seconds: 0.35, crack: [900, 0.6, 0.014], modes: [[390, 0.5, 0.02], [640, 0.25, 0.014]], push: [150, 80, 0.7, 0.05], drive: 1.1, echo: 0.2 }),
+    turf: noisy(14, 0.24, (t) => 1500 - 2800 * t, 0.7, (t) => Math.min(1, t * 160) * Math.exp(-t * 21)), // el pasto que se corta
+    // La Clavada: dos campanitas suaves que entran después del golpe, para no taparlo.
+    chime: () => shot(sr, 1.7, (t) => [1318.5, 1975.5, 2637].reduce((v, hz, i) => (t > i * 0.075 ? v + (1 - i * 0.22) * Math.min(1, (t - i * 0.075) * 120) * bell(t - i * 0.075, hz, 0.5) : v), 0)),
+    // La pelota que se va: un silbido finito que baja.
+    fly: noisy(15, 1.15, (t) => 850 + 2300 * Math.exp(-t * 2.4), 7, (t) => Math.min(1, t * 14) * Math.exp(-t * 3.2)),
     thud: noisy(8, 0.16, () => 260, 0.8, (t) => Math.exp(-t * 34), false),
     puff: noisy(9, 0.32, (t) => 2400 - 3500 * t, 0.7, (t) => Math.exp(-t * 13)),
     leaves: noisy(10, 0.4, (t) => 3600 - 1500 * t, 0.8, (t) => Math.exp(-t * 9) * (0.6 + 0.4 * Math.sin(t * 90))),
@@ -55,6 +72,20 @@ function bank(sr: number): Record<GolfSound, () => Float32Array> {
     },
     good: () => shot(sr, 1.6, (t) => [523.25, 659.25, 783.99, 1046.5].reduce((s, hz, i) => (t > i * 0.11 ? s + 0.5 * bell(t - i * 0.11, hz, 0.55) : s), 0)),
   };
+}
+
+// Las capas de un Golpe según el palo, la fuerza, el piso y cómo salió. Nunca suena dos veces igual.
+export function strikeLayers(o: Strike): [name: GolfSound, gain: number, rate: number][] {
+  const vary = 0.98 + Math.random() * 0.04;
+  const force = 0.55 + 0.45 * Math.min(1, o.power);
+  const bad = o.quality === 'bad';
+  if (o.kind === 'putt') return [bad ? ['duff', 0.45, vary] : ['putt', 0.6 + 0.35 * o.power, vary * (o.quality === 'perfect' ? 1.06 : 1)]];
+  const out: [GolfSound, number, number][] = [[bad ? 'duff' : o.kind, (bad ? 0.85 : 1.25) * force, vary]];
+  if (o.sand) out.push(['puff', 0.9 * force, 0.85]);
+  else if (o.kind === 'iron' || o.deep) out.push(['turf', (o.deep ? 0.75 : 0.4) * force, vary]);
+  if (!bad) out.push(['fly', 0.26 * force, vary]);
+  if (o.quality === 'perfect') out.push(['chime', 0.34, 1]);
+  return out;
 }
 
 export function createGolfAudio() {
@@ -131,9 +162,12 @@ export function createGolfAudio() {
       s.buffer = b;
       s.playbackRate.value = rate;
       const g = ctx.createGain();
-      g.gain.value = Math.min(1, gain) * 0.8;
+      g.gain.value = Math.min(1.25, gain) * 0.8;
       s.connect(g).connect(master);
       s.start();
+    },
+    strike(o: Strike): void {
+      for (const l of strikeLayers(o)) this.play(...l);
     },
     get muted() {
       return muted;

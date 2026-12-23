@@ -110,7 +110,7 @@ export function zoneFor(s: PlayState, club: number, power: number): Zone {
   if (club === PUTTER) return { white: 1.25 * lie, pink: 1 };
   const tilt = lieOf(s) === 'tee' ? 1 : 1 - 0.45 * smooth(0.03, 0.22, slopeAt(s, 0).grade);
   const force = 1.12 - 0.27 * smooth(0.5, 1, power);
-  const white = clamp(CLUBS[club].zone * lie * tilt * force, 0.6, 1.6); // en 0,6 quedan 32 ms para clavarla
+  const white = clamp(CLUBS[club].zone * lie * tilt * force, 0.7, 1.6); // en 0,7 quedan 22 ms para clavarla
   return { white, pink: clamp(0.5 + 0.5 * white, 0.75, 1.15) };
 }
 
