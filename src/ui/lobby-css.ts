@@ -11,6 +11,7 @@ export const LOBBY_CSS = `
   padding:calc(14px + var(--st)) calc(clamp(14px,4vw,64px) + var(--sr)) calc(20px + var(--sb)) calc(clamp(14px,4vw,64px) + var(--sl))}
 .bar{display:flex;align-items:center;gap:16px;flex:none;min-height:44px;margin-right:calc(122px - clamp(14px,4vw,64px))}
 .bar .ui-title{min-width:0;overflow-wrap:anywhere}
+.menu-games{position:absolute;top:calc(12px + var(--st));left:calc(clamp(14px,4vw,64px) + var(--sl))}
 .menu-gear{position:absolute;top:calc(12px + var(--st));right:calc(68px + var(--sr))}
 .cols{flex:1 0 auto;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:clamp(14px,3vw,48px);align-items:center;width:100%;max-width:1240px;margin:0 auto;padding-top:12px}
 .col{display:flex;flex-direction:column;gap:clamp(9px,2.6vh,22px);min-width:0}
@@ -35,9 +36,6 @@ export const LOBBY_CSS = `
 
 .home-box{flex:1 0 auto;display:flex;flex-direction:column;justify-content:center;gap:clamp(8px,2.4vh,18px);width:max(28vw,280px);max-width:100%}
 .home-box .ui-btn{min-height:clamp(46px,8.6vh,64px);font-size:clamp(22px,4vh,30px);text-align:left;padding-left:22px}
-.ui .logo{display:flex;align-items:center;font:italic 800 clamp(70px,20vh,170px)/.8 var(--font);color:var(--cream);text-transform:uppercase;margin:0 0 .12em}
-.logo b{font-weight:800}
-.logo svg{height:.8em;margin:0 .02em 0 .03em;overflow:visible}
 
 .mid{flex:1 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(12px,3.4vh,26px);width:100%;max-width:600px;margin:0 auto;text-align:center}
 .mid .ui-field{width:100%;max-width:360px;text-align:left}
@@ -94,6 +92,7 @@ export const LOBBY_CSS = `
 .places .change:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
 
 @media(max-height:480px){
+  .menu-games{left:auto;right:calc(124px + var(--sr))}
   .char-btn{width:66px;height:66px}
   .char-btn.wide{height:48px}
   .char-btn.wide .who{font-size:20px}

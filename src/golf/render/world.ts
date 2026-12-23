@@ -1,15 +1,15 @@
-// Lo que se ve de un Hoyo (G-01, en gris): terreno con los pisos marcados, mar, corriente, palmeras simples, bandera y grilla del green.
+// Lo que se ve de un Hoyo (colores de prueba hasta el arte de G-03: arena blanca y mar turquesa): terreno con los pisos marcados, mar, corriente, palmeras simples, bandera y grilla del green.
 // Se arma entero al entrar al Hoyo y se libera al salir.
 import * as THREE from 'three';
 import { quality } from '../../render/quality';
-import { BEACH, clamp, smooth, TEE_R } from '../sim/hole';
+import { BEACH, clamp, random, smooth, TEE_R } from '../sim/hole';
 import type { Hole } from '../sim/hole';
 import { CUP_R } from '../sim/ball';
 
 const TILE = 32;
 export const CUP_DEPTH = 0.2;
 const PALETTE = {
-  rough: 0x8b948a, fairway: 0xb9c2b1, green: 0xd3dfcb, fringe: 0xaeb9a6, sand: 0xe3dccb, bunker: 0xf3eee1, bed: 0x7d9198, tee: 0xc5ccbf,
+  rough: 0x7fc572, fairway: 0xaadd8a, green: 0xbfe99c, fringe: 0x93d480, sand: 0xfdf5e4, bunker: 0xfffbf0, bed: 0x86dcd8, tee: 0xb9e496,
 };
 const v3 = (hex: number): THREE.Color => new THREE.Color(hex);
 
@@ -201,12 +201,12 @@ function sea(hole: Hole, tex: THREE.DataTexture, time: { value: number }): THREE
         `#include <color_fragment>
   float d = texture2D(uA, clamp((vW.xz - uBox.xy + 0.5) / uBox.zw, 0.002, 0.998)).r;
   float n = vnoise(vW.xz * 0.22 + uTime * 0.12) + vnoise(vW.xz * 0.5 - uTime * 0.17);
-  vec3 c = mix(vec3(0.5, 0.62, 0.66), vec3(0.24, 0.36, 0.43), smoothstep(0.0, 34.0, d));
+  vec3 c = mix(vec3(0.46, 0.92, 0.86), vec3(0.0, 0.42, 0.64), smoothstep(0.0, 46.0, d));
   c += 0.035 * step(1.36, n) * (1.0 - smoothstep(60.0, 220.0, length(vW - cameraPosition)));
   float wave = d - 2.6 - 1.6 * sin(uTime * 0.7 + n * 1.4);
   float foam = 1.0 - smoothstep(0.25, 0.7, abs(wave));
   foam = max(foam, (1.0 - smoothstep(0.0, 1.1, d)) * 0.8);
-  diffuseColor.rgb = mix(c, vec3(0.92), foam * 0.85);
+  diffuseColor.rgb = mix(c, vec3(1.0), foam * 0.95);
   diffuseColor.a = mix(0.62, 0.96, smoothstep(0.0, 20.0, d));`,
       );
   };
@@ -249,7 +249,7 @@ function stream(hole: Hole, time: { value: number }): THREE.Mesh | null {
         '#include <color_fragment>',
         `#include <color_fragment>
   float n = vnoise(vec2(vF.x * 0.9, (vF.y - uTime * 4.5) * 0.16));
-  diffuseColor.rgb = mix(vec3(0.42, 0.55, 0.6), vec3(0.88), smoothstep(0.66, 0.74, n));`,
+  diffuseColor.rgb = mix(vec3(0.3, 0.8, 0.82), vec3(0.97), smoothstep(0.66, 0.74, n));`,
       );
   };
   const m = new THREE.Mesh(g, mat);
@@ -259,9 +259,9 @@ function stream(hole: Hole, time: { value: number }): THREE.Mesh | null {
 
 function palms(hole: Hole): THREE.Object3D[] {
   if (!hole.trees.length) return [];
-  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.28, 1, 6).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: 0x8c857a }), hole.trees.length);
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.28, 1, 6).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: 0xb98c62 }), hole.trees.length);
   // La copa que se le cruza a la cámara se deshace: no tapa la pelota.
-  const leaves = new THREE.MeshLambertMaterial({ color: 0x7c8a7b, flatShading: true });
+  const leaves = new THREE.MeshLambertMaterial({ color: 0x86c483, flatShading: true });
   leaves.userData.lodCut = [7, 1e6];
   leaves.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
@@ -356,7 +356,7 @@ function flag(hole: Hole, time: { value: number }, y: number) {
   root.position.set(hole.pin.x, y, hole.pin.z);
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.4 + CUP_DEPTH, 8).translate(0, 1.2 - CUP_DEPTH / 2, 0), new THREE.MeshLambertMaterial({ color: 0xf5f2ec }));
   const breeze = { value: 0.3 };
-  const clothMat = new THREE.MeshLambertMaterial({ color: 0xd8413a, side: THREE.DoubleSide });
+  const clothMat = new THREE.MeshLambertMaterial({ color: 0xf07a62, side: THREE.DoubleSide });
   clothMat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uTime: time, uBreeze: breeze });
     sh.vertexShader = 'uniform float uTime, uBreeze;\n' + sh.vertexShader.replace(
@@ -413,8 +413,8 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
   const river = stream(hole, time);
   if (river) group.add(river);
   group.add(...palms(hole));
-  // Silueta del volcán: hacia dónde va la Cancha.
-  const cone = new THREE.Mesh(new THREE.CylinderGeometry(46, 330, 260, 11, 1, true), new THREE.MeshLambertMaterial({ color: 0x8d9596, flatShading: true }));
+  // El volcán, lejos y solo de fondo: esta Pista es toda de playa.
+  const cone = new THREE.Mesh(new THREE.CylinderGeometry(46, 330, 260, 11, 1, true), new THREE.MeshLambertMaterial({ color: 0x8fb4cf, flatShading: true }));
   cone.position.set(hole.pin.x + 190, 118, hole.pin.z - 760);
   group.add(cone);
   const f = flag(hole, time, land.ground(hole.pin.x, hole.pin.z));
@@ -449,4 +449,37 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
       tex.b.dispose();
     },
   };
+}
+
+// Cielo azul de verano, claro en el horizonte, con nubes altas y blancas. Uno solo para toda la Ronda: sigue a la cámara.
+export function createSky(): THREE.Mesh {
+  const c = document.createElement('canvas');
+  [c.width, c.height] = [1024, 512];
+  const g = c.getContext('2d')!;
+  const air = g.createLinearGradient(0, 0, 0, 270);
+  for (const [at, color] of [[0, '#2b86d6'], [0.5, '#55b1ec'], [0.82, '#a6def5'], [1, '#e2f8f7']] as const) air.addColorStop(at, color);
+  g.fillStyle = air;
+  g.fillRect(0, 0, 1024, 512);
+  const rnd = random(5);
+  for (let i = 0; i < 24; i++) {
+    const [x, y, w] = [rnd() * 1024, 176 + rnd() * 58, 17 + rnd() * 26];
+    const puffs = Array.from({ length: 9 }, (_, j) => ({ u: j / 8 - 0.5, k: 0.8 + rnd() * 0.4 }));
+    for (const [color, dy] of [['rgba(176,214,238,.9)', 4], ['rgba(255,255,255,.97)', 0]] as const) {
+      g.fillStyle = color;
+      for (const wrap of [0, x > 512 ? -1024 : 1024]) {
+        for (const { u, k } of puffs) {
+          const r = Math.max(2.5, w * (0.34 - 0.75 * u * u) * k);
+          g.beginPath();
+          g.arc(x + wrap + u * w * 1.9, y + dy - r * 0.35, r, 0, 7);
+          g.fill();
+        }
+      }
+    }
+  }
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(2400, 40, 24), new THREE.MeshBasicMaterial({ map, side: THREE.BackSide, fog: false, depthWrite: false }));
+  sky.renderOrder = -1;
+  sky.userData.noInk = true;
+  return sky;
 }

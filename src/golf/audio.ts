@@ -79,7 +79,7 @@ export function createGolfAudio() {
   };
   setTimeout(prepare, 200);
   const stored = parseFloat(readPref('loop.volume') ?? '');
-  const volume = Number.isFinite(stored) ? Math.max(0, Math.min(1, stored)) : 0.8;
+  let volume = Number.isFinite(stored) ? Math.max(0, Math.min(1, stored)) : 0.8;
   let muted = readPref('loop.muted') === '1';
   const level = (): number => (muted || document.hidden ? 0 : volume * volume);
   const apply = (): void => void (ctx && master?.gain.setTargetAtTime(level(), ctx.currentTime, 0.03));
@@ -137,6 +137,15 @@ export function createGolfAudio() {
     },
     get muted() {
       return muted;
+    },
+    get volume() {
+      return volume;
+    },
+    setVolume(v: number): void {
+      const on = v > 0; // en cero queda silenciado, y al volver suena como antes
+      if (on) writePref('loop.volume', String((volume = Math.min(1, v))));
+      if (muted === on) this.toggle();
+      else apply();
     },
     toggle(): void {
       muted = !muted;

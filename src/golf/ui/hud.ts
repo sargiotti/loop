@@ -1,10 +1,11 @@
-// Pantalla de juego del golf: datos del Hoyo, viento, palo, efecto, mapa y barra. Solo muestra; las decisiones van por `actions`.
+// Pantalla de juego del golf (G-05): datos del Hoyo, viento, palo, efecto y barra. Sin mapa: para mirar el Hoyo está el ojo de águila. Solo muestra; las decisiones van por `actions`.
 import { onLangChange, t } from '../../ui/strings';
-import { addCss, h, iconButton, installTheme, svgIcon } from '../../ui/theme';
+import { addCss, h } from '../../ui/theme';
+import { gfRound, golfStyle, ICON } from './style';
 import { clubName, lieName, toPar } from './text';
 import { createBar } from './bar';
 import type { BarView } from './bar';
-import type { HoleMap } from './map';
+import { createWind } from './wind';
 import type { Surface } from '../sim/hole';
 
 export interface HudActions {
@@ -12,12 +13,10 @@ export interface HudActions {
   club(d: number): void;
   spin(top: number, side: number): void;
   view(): void;
-  exit(): void;
-  mute(): void;
+  pause(): void;
 }
 export interface HudView {
   hole: number; par: number; length: number; stroke: number; versus: number;
-  pin: number; rise: number; // yardas a la bandera y metros de desnivel
   wind: number; windAngle: number; // m/s y ángulo relativo a la mira (0 = a favor)
   club: number; reach: number; lie: Surface; power: number;
   top: number; side: number;
@@ -26,111 +25,106 @@ export interface HudView {
 }
 
 const CSS = `
-.gh{position:fixed;inset:0;z-index:5;pointer-events:none;color:var(--cream);font:600 18px/1.1 var(--font);text-shadow:0 1px 3px rgba(0,0,0,.55);transition:opacity .25s;--p:clamp(8px,2.2vh,18px)}
+.gh{position:fixed;inset:0;z-index:5;pointer-events:none;transition:opacity .25s;--l:calc(var(--p) + var(--sl));--r:calc(var(--p) + var(--sr));--t:calc(var(--p) + var(--st));--b:calc(var(--p) + var(--sb))}
 .gh.off{opacity:0}.gh.off *{pointer-events:none!important}
-.gh button{pointer-events:auto}
-.gh-box{position:absolute;background:var(--glass);border-radius:12px;box-shadow:inset 0 0 0 1px var(--line);padding:9px 14px}
-.gh-hole{top:calc(var(--p) + var(--st));left:calc(var(--p) + var(--sl) + 52px)}
-.gh-hole b{font:italic 800 25px/1 var(--font);text-transform:uppercase}
-.gh-hole p{margin:4px 0 0;color:var(--mute);font-size:17px}
-.gh-hole p span{color:var(--cream)}
-.gh-tools{position:absolute;top:calc(var(--p) + var(--st));left:calc(var(--p) + var(--sl));display:grid;gap:8px}
-.gh-right{position:absolute;top:calc(var(--p) + var(--st));right:calc(var(--p) + var(--sr));display:flex;flex-direction:column;align-items:flex-end;gap:8px}
-.gh-right .gh-box{position:static}
-.gh-pin{text-align:right}
-.gh-pin b{font:italic 800 38px/.95 var(--font)}
-.gh-pin small{font-size:.55em}
-.gh-pin p{margin:3px 0 0;color:var(--mute);font-size:16px}
-.gh-wind{display:flex;align-items:center;gap:10px}
-.gh-wind svg{width:42px;height:42px}
-.gh-wind b{font:italic 800 26px/1 var(--font)}
-.gh-map{padding:7px;line-height:0}
-.gh-map canvas{height:clamp(110px,27vh,250px);display:block}
-.gh-club{left:calc(var(--p) + var(--sl));bottom:calc(var(--p) + var(--sb));width:226px}
-.gh-club>div{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.gh-club .ui-icon{width:40px;height:40px;background:var(--fill)}
-.gh-club b{display:block;text-align:center;font:italic 800 23px/1 var(--font);text-transform:uppercase}
-.gh-club span{display:block;text-align:center;color:var(--mute);font-size:16px;margin-top:3px}
-.gh-club p{margin:8px 0 0;padding-top:7px;border-top:1px solid var(--line);display:flex;justify-content:space-between;font-size:17px}
-.gh-club p.low em{color:#ffb39a}
-.gh-club p.gh-slope{margin-top:4px;padding-top:0;border-top:0}
-.gh-club p.gh-slope span{margin:0;color:inherit;font-size:inherit}
-.gh-club p .gh-incl{display:flex;align-items:center;gap:6px}
-.gh-incl svg{width:17px;height:17px;display:block}
-.gh em{font-style:normal}
-.gbar{position:absolute;left:50%;bottom:calc(var(--p) + var(--sb));transform:translateX(-50%);width:min(620px,calc(100vw - 500px));height:98px}
-.gh-tip{position:absolute;left:50%;top:calc(var(--p) + var(--st));transform:translateX(-50%);margin:0;padding:7px 14px;border-radius:9px;background:var(--glass);white-space:nowrap;font-size:17px}
+.gh button,.gh .gbar{pointer-events:auto}
+.gh-top{position:absolute;top:var(--t);left:var(--l);display:flex;align-items:center;gap:12px}
+.gh-hole{display:flex;align-items:center;min-height:50px;padding:5px 18px;line-height:1.15}
+.gh-hole b{display:block;font-weight:800;font-size:21px;line-height:1.05}
+.gh-hole span{display:block;color:var(--soft);font-size:16px}
+.gh-hole>div+div{margin-left:16px;padding-left:16px;border-left:2px solid var(--edge)}
+.gh-eye{position:absolute;top:var(--t);right:var(--r)}
+.gw{position:absolute;right:calc(var(--r) + 4px);bottom:var(--b);width:112px;height:112px}
+.gw svg{display:block;width:100%;height:100%;overflow:visible}.gw text{font:800 20px var(--gf)}.gw.long text{font-size:16px}.gw.long tspan+tspan{font-size:11px}
+.gh-left{position:absolute;left:var(--l);bottom:var(--b);display:flex;align-items:flex-end;gap:12px}
+.gh-club{display:flex;align-items:center;height:48px;padding:0 2px}
+.gh-club>div{min-width:138px;text-align:center;white-space:nowrap}
+.gh-club b{font-weight:800;font-size:19px}.gh-club span{color:var(--soft);font-size:16px}
+.gh-club button{display:grid;place-items:center;width:44px;height:48px;padding:0;border:0;border-radius:9px;background:none;color:var(--plum);cursor:pointer;touch-action:manipulation}
+.gh-club button svg{width:24px;height:24px}.gh-club button:active{background:var(--edge)}
+.gh-lies{display:flex;gap:8px;margin-top:8px}
+.gh-lies .gf-chip{line-height:1}.gh-lies .low{background:#ffe3d9}
+.gh-slope svg{width:16px;height:16px;display:block}.gh-slope.low{background:#ffe3d9}
+.gh-ball{position:relative;flex:none;width:104px;height:104px;padding:0;border:9px solid var(--paper);border-radius:50%;background:radial-gradient(circle at 36% 30%,#fff 0 30%,#eef1f6 62%,#cfd6e2);box-shadow:var(--sh);cursor:pointer;touch-action:none;transition:transform .12s;transform-origin:20% 100%}
+.gh-ball.big{transform:scale(1.7);z-index:2}
+.gh-ball::after{content:"";position:absolute;left:12px;right:12px;top:50%;border-top:2px solid rgba(84,66,92,.12)}
+.gh-ball i{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 3px #fff,0 2px 5px rgba(84,66,92,.4)}
+.gbar{position:absolute;left:max(calc(386px + var(--sl)),calc(50vw - 330px));bottom:calc(var(--b) - 8px);width:min(660px,calc(100vw - 540px - var(--sl) - var(--sr)));height:104px;cursor:pointer;touch-action:none}
+.gh-hit{display:none;flex:none;width:104px;height:104px;padding:0;border:0;border-radius:50%;background:var(--sun);box-shadow:0 5px 0 var(--sun2),0 12px 22px rgba(84,66,92,.26);color:var(--plum);font:800 25px/1 var(--gf);cursor:pointer;touch-action:none}
+.gh-hit:active{transform:translateY(3px);box-shadow:0 2px 0 var(--sun2)}
+.gh-tip{position:absolute;left:50%;top:var(--t);transform:translateX(-50%);max-width:calc(100vw - 20px)}
 .gh-tip:empty{display:none}
-.gh-act{position:absolute;right:calc(var(--p) + var(--sr));bottom:calc(var(--p) + var(--sb));display:flex;align-items:flex-end;gap:10px}
-.gh-ball{position:relative;width:88px;height:88px;padding:0;border:0;border-radius:50%;background:radial-gradient(circle at 38% 32%,#fff,#dfe3e2 55%,#aab1b1);cursor:pointer;touch-action:none;box-shadow:0 2px 10px rgba(0,0,0,.35)}
-.gh-ball{transition:transform .12s;transform-origin:70% 100%}.gh-ball.big{transform:scale(1.7);z-index:2}
-.gh-ball i{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px #fff}
-.gh-ball::after{content:"";position:absolute;inset:44px 12px auto;border-top:1px solid rgba(14,16,18,.2)}
-.gh-hit{width:88px;height:88px;border:0;border-radius:50%;background:var(--cream);color:var(--ink);font:italic 800 25px/1 var(--font);cursor:pointer;touch-action:none}
-.gh-hit:active{transform:scale(.95);background:#fff}
-.touch .gh-hit{width:112px;height:112px}
-.gh-pop{position:absolute;left:0;right:0;top:27%;text-align:center;font:italic 800 clamp(40px,11vh,104px)/1 var(--font);text-transform:uppercase;opacity:0;text-shadow:0 3px 0 rgba(14,16,18,.35),0 2px 18px rgba(0,0,0,.35)}
-.gh-pop small{display:block;font:600 .34em/1.3 var(--font);letter-spacing:.05em}
+.gh-pop{position:absolute;left:0;right:0;top:24%;text-align:center;font:800 clamp(42px,11vmin,96px)/1 var(--gf);color:var(--paper);-webkit-text-stroke:.16em var(--plum);paint-order:stroke fill;opacity:0}
+.gh-pop small{display:block;margin-top:.15em;color:var(--paper);font:800 .42em/1.2 var(--gf);-webkit-text-stroke:.22em var(--plum);paint-order:stroke fill}
 .gh-pop.on{animation:ghpop var(--d,1.4s) cubic-bezier(.2,1.2,.3,1) both}
-.gh-pop.gold{color:#ffd45c}
-.gh-pop.high{top:11%}
-@keyframes ghpop{0%{opacity:0;transform:scale(1.5)}12%{opacity:1;transform:scale(1)}80%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1)}}
-.gh-tag{position:absolute;left:0;top:0;padding:2px 9px;border-radius:7px;background:var(--red);font:italic 800 18px/1.25 var(--font);text-shadow:none;white-space:nowrap}
-.gh-tag.land{background:var(--cream);color:var(--ink)}
-.gh-tools .ui-icon{position:relative}.gh-tools kbd{position:absolute;right:-7px;bottom:-7px;min-width:20px;height:20px;border-radius:6px;background:var(--cream);color:var(--ink);font:italic 800 14px/20px var(--font);text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4)}
-.gh-title{position:fixed;z-index:5;pointer-events:none;color:var(--cream);text-shadow:0 2px 14px rgba(0,0,0,.45);left:8%;bottom:16%;opacity:0;transition:opacity .5s}
+.gh-pop.gold{color:var(--sun)}
+.gh-pop.high{top:12%}
+@keyframes ghpop{0%{opacity:0;transform:scale(.7)}12%{opacity:1;transform:scale(1)}80%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1)}}
+.gh-tag{position:absolute;left:0;top:0;padding:3px 12px;border-radius:8px;background:var(--coral);color:#4a2430;font-weight:800;font-size:18px;line-height:1.25;white-space:nowrap;box-shadow:0 4px 10px rgba(84,66,92,.25)}
+.gh-tag::after{content:"";position:absolute;left:50%;bottom:-6px;margin-left:-7px;border:7px solid transparent;border-top-color:var(--coral);border-bottom:0}
+.gh-tag.land{background:var(--paper);color:var(--plum)}.gh-tag.land::after{display:none}
+.gh-title{position:fixed;z-index:5;pointer-events:none;left:calc(7vw + var(--sl));bottom:14%;color:var(--paper);-webkit-text-stroke:.14em var(--plum);paint-order:stroke fill;opacity:0;transition:opacity .5s}
 .gh-title.on{opacity:1}
-.gh-title b{display:block;font:italic 800 clamp(48px,14vh,120px)/.95 var(--font);text-transform:uppercase}
-.gh-title span{font-family:var(--font);font-weight:600;font-size:clamp(20px,4vh,32px);letter-spacing:.04em}
-@media(max-width:900px),(max-height:480px){
-  .gh{font-size:16px}.gh-club{width:176px;padding:6px 8px}.gh-club b{font-size:18px}.gh-club span,.gh-club p{font-size:14px}.gh-club p{margin-top:5px;padding-top:5px}
-  .gbar{width:calc(100vw - 460px - var(--sl) - var(--sr));height:80px;left:calc(50% - 20px)}.gh-tip{font-size:15px;padding:5px 11px}
-  .gh-ball{width:66px;height:66px}.gh-ball::after{inset:33px 9px auto}.touch .gh-hit{width:96px;height:96px}
-  .gh-pin b{font-size:28px}.gh-wind svg{width:32px;height:32px}.gh-wind b{font-size:21px}.gh-map canvas{height:96px}.gh-hole b{font-size:20px}.gh-box{padding:6px 10px}
+.gh-title b{display:block;font:800 clamp(50px,13vmin,112px)/1 var(--gf);-webkit-text-stroke:.13em var(--plum)}
+.gh-title span{font:800 clamp(21px,4.4vmin,32px)/1.2 var(--gf);-webkit-text-stroke:.24em var(--plum);paint-order:stroke fill}
+/* Con el dedo: botón de pegar abajo a la derecha y el viento arriba, bajo el ojo. */
+.touch .gh-hit{display:block;position:absolute;right:var(--r);bottom:calc(var(--b) + 4px)}
+.touch .gw{top:calc(var(--t) + 58px);bottom:auto;right:calc(var(--r) + 2px);width:88px;height:88px}
+@media(max-width:1120px),(max-height:480px){
+  .gh-hole{min-height:48px;padding:4px 13px}.gh-hole b{font-size:18px}.gh-hole span{font-size:14px}.gh-hole>div+div{margin-left:11px;padding-left:11px}
+  .gh-ball{width:80px;height:80px;border-width:7px}
+  .gh-left{gap:8px}.gh-club>div{min-width:86px;line-height:1.05}.gh-club b,.gh-club span{display:block}.gh-club b{font-size:16px}.gh-club span{font-size:14px}.gh-club button{width:44px}
+  .gh-lies{gap:5px;margin-top:6px}.gh-lies .gf-chip{min-height:28px;padding:0 9px;font-size:14px}
+  .gw{width:88px;height:88px}
+  .touch .gh-hit{width:92px;height:92px;font-size:22px}
+  .gbar{left:calc(292px + var(--sl));width:calc(100vw - 406px - var(--sl) - var(--sr))}
 }
-@media(max-width:700px) and (orientation:portrait){.gh-club{width:154px}.gh-club .ui-icon{width:34px;height:40px}.gh-act{gap:7px}.touch .gh-hit{width:92px;height:92px}.gbar{width:calc(100vw - 24px);left:50%;bottom:calc(140px + var(--sb))}.gh-tip{top:auto;bottom:calc(224px + var(--sb))}}
+@media(max-height:480px){.gh-tip{min-height:30px;font-size:15px;left:calc(50% + 44px)}.touch .gw{width:76px;height:76px}}
+@media(max-width:700px) and (orientation:portrait){
+  .gbar{width:calc(100vw - 16px);left:8px;bottom:calc(var(--b) + 106px)}
+  .gh-tip{top:auto;bottom:calc(var(--b) + 212px)}
+  .touch .gh-hit{width:96px;height:96px}
+}
 `;
-const ARROW = '<svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M0-17 11 1H4v15h-8V1h-7z" fill="currentColor" stroke="#0e1012" stroke-width="2" stroke-linejoin="round"/></svg>';
-const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="3.4" fill="currentColor"/></svg>';
+const ARROW = '<svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M0-17 12 1H5v15H-5V1h-7z" fill="#3f93e4" stroke="#54425c" stroke-width="3" stroke-linejoin="round"/></svg>';
 
-export function createHud(root: HTMLElement, actions: HudActions, muted: boolean) {
-  installTheme();
+export function createHud(root: HTMLElement, actions: HudActions) {
+  golfStyle();
   addCss(CSS);
-  const el = h('div', 'gh off');
-  const hole = h('div', 'gh-box gh-hole');
-  const back = iconButton('back', t('exitToMenu'), actions.exit);
-  const sound = iconButton(muted ? 'soundOff' : 'soundOn', t('sound'), actions.mute);
-  const view = iconButton('settings', t('golfView'), actions.view);
-  view.innerHTML = EYE;
+  const el = h('div', 'gf gh off');
+  const pauseBtn = gfRound('pause', t('golfPause'), actions.pause);
+  const holeText = h('div');
+  const strokeText = h('div');
+  const top = h('div', 'gh-top', pauseBtn, h('div', 'gf-panel gh-hole', holeText, strokeText));
+  const view = gfRound('eye', t('golfView'), actions.view);
+  view.classList.add('gh-eye');
   if (!document.documentElement.classList.contains('touch')) view.append(h('kbd', '', 'O'));
-  const tools = h('div', 'gh-tools', back, sound, view);
-  const pin = h('div', 'gh-box gh-pin');
-  const wind = h('div', 'gh-box gh-wind');
-  const arrow = h('span');
-  arrow.innerHTML = ARROW;
-  const windText = h('b');
-  wind.append(arrow, windText);
-  const mini = h('canvas');
-  const mapBox = h('div', 'gh-box gh-map', mini);
-  const right = h('div', 'gh-right', pin, wind, mapBox);
+  const wind = createWind();
 
-  const less = iconButton('back', t('golfLessClub'), () => actions.club(1));
-  const more = iconButton('back', t('golfMoreClub'), () => actions.club(-1));
-  more.style.transform = 'scaleX(-1)';
+  const arrowButton = (icon: 'back' | 'next', label: string, d: number): HTMLButtonElement => {
+    const b = h('button');
+    b.type = 'button';
+    b.innerHTML = ICON[icon];
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => actions.club(d));
+    return b;
+  };
+  const less = arrowButton('back', t('golfLessClub'), 1);
+  const more = arrowButton('next', t('golfMoreClub'), -1);
   const clubText = h('b');
   const clubReach = h('span');
-  const lie = h('p');
-  const slope = h('p', 'gh-slope');
+  const lie = h('span', 'gf-chip');
+  const slope = h('span', 'gf-chip gh-slope');
   const slopeArrow = h('span');
   slopeArrow.innerHTML = ARROW;
-  const slopeText = h('em');
-  const slopeName = h('span', '', t('golfSlope'));
-  slope.append(slopeName, h('span', 'gh-incl', slopeArrow, slopeText));
-  const club = h('div', 'gh-box gh-club', h('div', '', less, h('div', '', clubText, clubReach), more), lie, slope);
+  const slopeText = h('span');
+  slope.append(slopeArrow, slopeText);
+  const club = h('div', '', h('div', 'gf-panel gh-club', less, h('div', '', clubText, ' ', clubReach), more), h('div', 'gh-lies', lie, slope));
 
   const dot = h('i');
   const ball = h('button', 'gh-ball', dot);
   ball.type = 'button';
+  ball.setAttribute('aria-label', t('golfSpin'));
   // Al apretarla crece para que el dedo no la tape. Un toque marca ese punto; arrastrando, el punto se mueve lo mismo que el dedo.
   let grab: { x: number; y: number; top: number; side: number; k: number; moved: boolean } | null = null;
   const spin = (x: number, y: number): void => {
@@ -140,7 +134,7 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
   ball.addEventListener('pointerdown', (e) => {
     ball.setPointerCapture(e.pointerId);
     const r = ball.getBoundingClientRect();
-    const k = r.width * 0.36;
+    const k = r.width * 0.33;
     grab = { x: e.clientX, y: e.clientY, top: (r.top + r.height / 2 - e.clientY) / k, side: (e.clientX - r.left - r.width / 2) / k, k: k * 1.7, moved: false };
     spin(grab.side, grab.top);
     ball.classList.add('big');
@@ -162,9 +156,9 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
     e.preventDefault();
     actions.tap(e.timeStamp);
   });
-  const act = h('div', 'gh-act', ball, hit);
-  const bar = createBar();
-  const tip = h('p', 'gh-tip');
+  const left = h('div', 'gh-left', ball, club);
+  const bar = createBar(actions.tap);
+  const tip = h('p', 'gf-chip gh-tip');
   const pop = h('div', 'gh-pop');
   const tag = h('div', 'gh-tag');
   const land = h('div', 'gh-tag land');
@@ -174,37 +168,29 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
     e.textContent = p.text;
     e.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`;
   };
-  const title = h('div', 'gh-title');
-  el.append(tools, hole, right, club, bar.canvas, tip, act, pop, tag, land);
+  const title = h('div', 'gf gh-title');
+  el.append(top, view, wind.el, left, bar.canvas, tip, hit, pop, tag, land);
   root.append(el, title);
   for (const b of el.querySelectorAll('button')) b.tabIndex = -1; // el teclado juega; no roba el Espacio
 
   let last: HudView | null = null;
-  let map: HoleMap | null = null;
-  let pin2: { x: number; z: number } | null = null;
   const set = (v: HudView): void => {
     last = v;
-    hole.replaceChildren(h('b', '', `${t('golfHole')} ${v.hole} · ${t('golfPar')} ${v.par}`), h('p', '', `${v.length} y · ${t('golfStroke')} `, h('span', '', String(v.stroke)), ` · ${t('golfTotal')} `, h('span', '', toPar(v.versus))));
-    const y = v.pin < 20 ? v.pin.toFixed(1) : String(Math.round(v.pin));
-    pin.replaceChildren(h('b', '', y, h('small', '', ' y')));
-    if (Math.abs(v.rise) >= 0.5) pin.append(h('p', '', `${Math.abs(v.rise).toFixed(1)} m ${t(v.rise > 0 ? 'golfUphill' : 'golfDownhill')}`));
-    arrow.style.transform = `rotate(${v.windAngle}rad)`;
-    arrow.style.opacity = v.wind ? '1' : '.3';
-    windText.textContent = `${v.wind} m`;
+    holeText.replaceChildren(h('b', '', `${t('golfHole')} ${v.hole}`), h('span', '', `${t('golfPar')} ${v.par} · ${v.length} y`));
+    strokeText.replaceChildren(h('b', '', `${t('golfStroke')} ${v.stroke}`), h('span', '', `${t('golfTotal')}: ${toPar(v.versus)}`));
+    wind.set(v.wind, v.windAngle);
     clubText.textContent = clubName(v.club);
     clubReach.textContent = `${v.reach < 20 ? v.reach : Math.round(v.reach)} y`;
-    lie.className = v.power < 1 ? 'low' : '';
-    lie.replaceChildren(h('span', '', lieName(v.lie)), h('em', '', `${Math.round(v.power * 100)} %`));
-    lie.firstElementChild!.setAttribute('style', 'margin:0;color:inherit;font-size:inherit');
-    const k = ball.clientWidth * 0.36 || 30;
+    lie.classList.toggle('low', v.power < 1);
+    lie.textContent = `${lieName(v.lie)} · ${Math.round(v.power * 100)} %`;
+    const k = ball.clientWidth * 0.4 || 30;
     dot.style.transform = `translate(${v.side * k}px,${-v.top * k}px)`;
-    slope.style.visibility = v.grade < 1 ? 'hidden' : '';
-    slopeName.textContent = t('golfSlope');
+    slope.style.display = v.grade < 1 ? 'none' : '';
+    slope.title = t('golfSlope');
     slopeText.textContent = `${Math.round(v.grade)}°`;
     slopeArrow.style.transform = `rotate(${v.down}rad)`;
     slope.classList.toggle('low', v.grade >= 4);
-    view.style.background = v.overhead ? 'var(--cream)' : '';
-    view.style.color = v.overhead ? 'var(--ink)' : '';
+    view.setAttribute('aria-pressed', String(v.overhead));
   };
   onLangChange(() => {
     hit.textContent = t('golfSwing');
@@ -220,16 +206,13 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
     },
     // Durante el vuelo quedan solo la distancia y el viento; la barra se queda un momento, para ver dónde cayó el toque.
     playing(on: boolean): void {
-      for (const e of [club, act, view]) e.style.visibility = on ? '' : 'hidden';
+      for (const e of [left, hit, view]) e.style.visibility = on ? '' : 'hidden';
     },
     showBar(on: boolean): void {
       bar.canvas.style.visibility = on ? '' : 'hidden';
     },
     tip(text: string): void {
       if (tip.textContent !== text) tip.textContent = text;
-    },
-    muted(on: boolean): void {
-      sound.innerHTML = svgIcon(on ? 'soundOff' : 'soundOn');
     },
     pop(text: string, small = '', gold = false, seconds = 1.5, high = false): void {
       pop.replaceChildren(text, ...(small ? [h('small', '', small)] : []));
@@ -240,7 +223,7 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
     },
     // Al embocar quedan solo el Hoyo y el festejo.
     party(on: boolean): void {
-      right.style.visibility = on ? 'hidden' : '';
+      wind.el.style.visibility = on ? 'hidden' : '';
     },
     title(name: string | null, sub = ''): void {
       if (name !== null) title.replaceChildren(h('b', '', name), h('span', '', sub));
@@ -249,44 +232,6 @@ export function createHud(root: HTMLElement, actions: HudActions, muted: boolean
     // Cartelito sobre la bandera, en píxeles; null = no se ve.
     tag: (p: { x: number; y: number; text: string } | null): void => place(tag, p),
     land: (p: { x: number; y: number; text: string } | null): void => place(land, p),
-    setMap(m: HoleMap, pinAt: { x: number; z: number }): void {
-      map = m;
-      pin2 = pinAt;
-      [mini.width, mini.height] = [m.w * 2, m.h * 2];
-    },
-    drawMap(b: { x: number; z: number }, target: { x: number; z: number } | null): void {
-      if (!map || !pin2) return;
-      const g = mini.getContext('2d')!;
-      const at = (p: { x: number; z: number }): [number, number] => [(p.x - map!.x0) * 2, (p.z - map!.z0) * 2];
-      g.clearRect(0, 0, mini.width, mini.height);
-      g.drawImage(map.canvas, 0, 0, mini.width, mini.height);
-      const k = mini.height / 200; // tamaños en px de pantalla aproximados
-      const [bx, by] = at(b);
-      const [px, py] = at(pin2);
-      if (target) {
-        const [tx, ty] = at(target);
-        g.strokeStyle = '#0e1012';
-        g.lineWidth = 1.6 * k;
-        g.beginPath();
-        g.moveTo(bx, by);
-        g.lineTo(tx, ty);
-        g.stroke();
-        g.beginPath();
-        g.arc(tx, ty, 4.5 * k, 0, 7);
-        g.stroke();
-      }
-      const disc = (x: number, y: number, r: number, c: string): void => {
-        g.fillStyle = c;
-        g.strokeStyle = '#0e1012';
-        g.lineWidth = 1.2 * k;
-        g.beginPath();
-        g.arc(x, y, r * k, 0, 7);
-        g.fill();
-        g.stroke();
-      };
-      disc(px, py, 3.6, '#d8413a');
-      disc(bx, by, 3.6, '#ffffff');
-    },
   };
 }
 export type GolfHud = ReturnType<typeof createHud>;

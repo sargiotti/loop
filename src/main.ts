@@ -30,6 +30,7 @@ import { createSettings } from './ui/settings';
 import type { Settings } from './ui/settings';
 import { iconButton, installTheme, onBack } from './ui/theme';
 import { createPause } from './ui/pause';
+import { forgetGame } from './last-game';
 import type { PauseMenu } from './ui/pause';
 import { createHostSession } from './net/host-session';
 import { createClientSession, kartStateFromSnap } from './net/client-session';
@@ -75,6 +76,11 @@ const waitView = (w: { slots: number[]; left: number | null } | null, names: str
   w && { names: w.slots.filter((i) => i !== self).map((i) => names[i]), seconds: w.left === null ? null : Math.ceil(w.left / 1000) };
 
 installTheme();
+
+function toStart(): void {
+  forgetGame();
+  location.href = location.pathname;
+}
 
 let settings: Settings | null = null;
 const getSettings = (): Settings => (settings ??= createSettings(document.body, gameAudio));
@@ -245,7 +251,7 @@ onLangChange(() => renameBots?.());
 let lobby: ReturnType<typeof showLobby> | null = null;
 function openMenu(): void {
   if (lobby) return lobby.home();
-  lobby = showLobby(document.body, { onPractice: startPractice, onStartRace, onLeaveRace: () => engine?.stop() }, getSettings());
+  lobby = showLobby(document.body, { onPractice: startPractice, onStartRace, onLeaveRace: () => engine?.stop(), onGames: toStart }, getSettings());
 }
 // Salir de una práctica, sin recargar la página.
 function goToMenu(): void {

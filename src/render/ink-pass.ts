@@ -156,6 +156,7 @@ export function createInkPass(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
+  color = INK_COLOR,
 ): InkPass {
   const size = new THREE.Vector2();
   renderer.getDrawingBufferSize(size);
@@ -218,7 +219,7 @@ export function createInkPass(
       fogRange: { value: new THREE.Vector2() },
       cameraNear: { value: camera.near },
       cameraFar: { value: camera.far },
-      inkColor: { value: new THREE.Color(INK_COLOR) },
+      inkColor: { value: new THREE.Color(color) },
       intensity: { value: 1 },
       depthThreshold: { value: 1 },
       normalThreshold: { value: 1 },

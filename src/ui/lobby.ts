@@ -28,6 +28,7 @@ import type { KartPreview } from '../render/kart-preview';
 import { addCss, button, confirmDialog, cssColor, h, iconButton, installTheme, onBack, radio, reducedMotion, segmented, stepper } from './theme';
 import type { Settings } from './settings';
 import { LOBBY_CSS } from './lobby-css';
+import { logo } from './logo';
 import naveImg from './img/nave-quemada.webp';
 import kuroImg from './img/kuro-city.webp';
 import bahiaImg from './img/bahia-coral.webp';
@@ -64,6 +65,7 @@ export interface LobbyHandlers {
   onStartRace(info: { room: Room; transport: Transport; start: StartMsg | null; bots: BotChoice; mode: RaceMode; track: string; leave: () => void }): void;
   // Hay que cerrar la Carrera (el Anfitrión volvió a la Sala o se fue): la Sala reaparece sola.
   onLeaveRace(): void;
+  onGames(): void; // volver a elegir karts o golf
 }
 
 // Lo que se elige para una Carrera, solo o en la Sala. Se recuerda en el navegador.
@@ -92,19 +94,6 @@ function loadSetup(key: string, count: number): Setup {
     // Guardado roto: valores de fábrica.
   }
   return setup;
-}
-
-// Las dos O del logo son una Pista en ocho.
-function logo(): HTMLElement {
-  const LOOP = 'M59 43C48 22 40 18 32 18a25 25 0 0 0 0 50C40 68 48 64 59 43S78 18 86 18a25 25 0 0 1 0 50C78 68 70 64 59 43z';
-  const ring = (color: string, width: number, extra = ''): string => `<path d="${LOOP}" stroke="${color}" stroke-width="${width}" ${extra}/>`;
-  const el = h('h1', 'logo');
-  el.setAttribute('aria-label', t('title'));
-  el.innerHTML =
-    '<b aria-hidden="true">L</b><svg viewBox="0 0 118 86" aria-hidden="true"><g fill="none" stroke-linejoin="round" transform="skewX(-9) translate(9 0)">' +
-    ring('#f5f2ec', 18) + ring('#3fd6c0', 4, 'stroke-dasharray="8 7"') +
-    '</g></svg><b aria-hidden="true">P</b>';
-  return el;
 }
 
 export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: Settings): { home(): void } {
@@ -349,7 +338,9 @@ export function showLobby(root: HTMLElement, handlers: LobbyHandlers, settings: 
       button(t('createRoom'), 'alt', () => void enterRoom(generateRoomCode(), true)),
       button(t('joinWithCode'), 'alt', () => renderCode('')),
     );
-    page({ cls: 'home', focus: name.value ? play : name, draw: renderHome }, box);
+    const games = iconButton('back', t('startBack'), handlers.onGames);
+    games.classList.add('menu-games');
+    page({ cls: 'home', focus: name.value ? play : name, draw: renderHome }, games, box);
   };
 
   const renderSolo = (): void => {
