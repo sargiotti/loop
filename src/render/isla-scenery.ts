@@ -1,23 +1,28 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import mundo from '../tracks/isla-muestra-mundo.json';
+import mundo from '../tracks/isla-mundo.json';
 import type { Track, TrackSample } from '../sim/track';
 import { createBahiaSky } from './bahia-sky';
+import { createIslaLife } from './isla-life';
 import { createIslaPlants } from './isla-plants';
 import { createIslaWater } from './isla-water';
-import { isla, islaTexture, litMaterial, nearestS, packBake, probeAt, SUN } from './isla-light';
+import { createLightField, isla, islaTexture, litMaterial, nearest, packBake, probeAt, SUN } from './isla-light';
 import { LOOKS } from './light-pass';
 import { loadModel } from './models';
 import type { Scenery, SceneryRig } from './scenery';
 import { aimSun, setupSunShadow } from './sun-shadow';
 import { kartLight } from './toon-light';
 
-// Muestra de la isla (I-00): cañón, pozo de la cascada, cueva de cristales y túnel. La roca viene tallada y con la luz horneada
-// (tools/isla/roca.py), las piedras del templo pintadas (tools/isla/modelos.py), y los cristales, el agua y las plantas van acá.
+// Isla Volcán (I-01): selva, cráter, río, cenote, cueva de cristales, laguna y mar por debajo. La roca viene tallada y con la luz horneada
+// (tools/isla/mundo.py), las piedras del templo pintadas (tools/isla/modelos.py), y los cristales, el agua y las plantas van acá.
 
+const LIP = mundo.lip;
+const GUARD = LIP + 222; // la salida de la cueva es la boca del guardián
+const MAR = 5; // rama que baja al mar
+const [VX, VZ, VR] = mundo.volcan;
 interface Crystal { p: number[]; n: number[]; size: number; col: number; seed: number }
 const CRYSTALS = mundo.crystals as Crystal[];
-export const CRYSTAL_COLORS = [0x2be6f0, 0x3f7dff, 0xff4fae, 0xffa53a];
+const CRYSTAL_COLORS = [0x2be6f0, 0x3f7dff, 0xff4fae, 0xffa53a];
 
 const rng = (seed: number): (() => number) => {
   let a = seed >>> 0;
@@ -145,10 +150,10 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
   const { scene, ambient, hemi, sun, rim, renderer } = rig;
   const group = new THREE.Group();
   let done = 0;
-  const step = <T>(p: Promise<T>): Promise<T> => p.then((v) => (onPiece?.(++done / 9), v));
-  const [roca, musgo, hojas, guardian, totem, columna, portal, shore] = await Promise.all([
+  const step = <T>(p: Promise<T>): Promise<T> => p.then((v) => (onPiece?.(++done / 11), v));
+  const [roca, musgo, hojas, guardian, totem, columna, portal, ballena, galeon, shore] = await Promise.all([
     step(islaTexture('roca.webp')), step(islaTexture('musgo.webp')), step(islaTexture('hojas.webp', false)),
-    step(loadModel('isla/guardian.glb')), step(loadModel('isla/totem.glb')), step(loadModel('isla/columna.glb')), step(loadModel('isla/portal.glb')), step(islaTexture('orilla.png', false, false)),
+    step(loadModel('isla/guardian.glb')), step(loadModel('isla/totem.glb')), step(loadModel('isla/columna.glb')), step(loadModel('isla/portal.glb')), step(loadModel('isla/ballena.glb')), step(loadModel('isla/galeon.glb')), step(islaTexture('orilla.png', false, false)),
   ]);
 
   // Roca: textura por las tres caras del mundo, musgo donde da el cielo, vetas de color por altura y piedra mojada junto al agua.
@@ -165,19 +170,27 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
       float big = iNoise(vWP.xz * 0.045 + vWP.y * 0.03), mid = iNoise(vec2(vWP.x + vWP.z, vWP.y * 1.4) * 0.16);
       // Vetas: ocre, coral y crema, onduladas.
       float h = vWP.y * 0.115 + 1.4 * big + 0.35 * mid;
+      float volcano = smoothstep(${(VR + 42).toFixed(1)}, ${(VR + 14).toFixed(1)}, length(vWP.xz - vec2(${VX.toFixed(1)}, ${VZ.toFixed(1)})) + 14.0 * (big - 0.5)) * smoothstep(8.0, 15.0, vWP.y);
       vec3 vein = mix(vec3(1.06, 0.86, 0.70), vec3(1.10, 1.03, 0.92), smoothstep(0.42, 0.58, abs(fract(h) - 0.5) * 2.0));
       vein = mix(vein, vec3(0.98, 0.66, 0.54), smoothstep(0.80, 0.86, fract(h * 0.5 + 0.2)) * 0.75);
       c *= mix(vec3(0.74, 0.80, 0.98), vein, smoothstep(0.0, 0.10, open));
       c *= 0.80 + 0.4 * iNoise(vWP.xz * 0.11 + vWP.y * 0.17);
+      // El volcán es basalto: oscuro, con vetas de ceniza y óxido.
+      float gray = dot(c, vec3(0.35, 0.45, 0.2));
+      c = mix(c, vec3(gray) * mix(vec3(0.40, 0.34, 0.38), vec3(0.62, 0.36, 0.28), smoothstep(0.62, 0.70, fract(h * 1.3))), volcano * 0.92);
       // Musgo en lo que mira arriba, que chorrea por los cantos.
       float top = n.y + 0.55 * (mid - 0.5) + 0.35 * (iNoise(vWP.xz * 0.9 + vWP.y) - 0.5);
-      float green = smoothstep(0.50, 0.56, top) * smoothstep(0.012, 0.05, open);
+      float green = smoothstep(0.50, 0.56, top) * smoothstep(0.012, 0.05, open) * (1.0 - volcano);
+      // Playa: arena en lo llano, cerca del nivel del agua y en el fondo del mar.
+      float beach = smoothstep(0.55, 0.72, n.y + 0.25 * (mid - 0.5)) * smoothstep(${(mundo.water + 5.5).toFixed(1)}, ${(mundo.water + 2.5).toFixed(1)}, vWP.y + 2.0 * big) * smoothstep(-70.0, -100.0, vWP.x + 20.0 * step(120.0, vWP.z) + 14.0 * (mid - 0.5));
       vec3 m = texture2D(tMusgo, vWP.xz / 5.5).rgb * b.y + texture2D(tMusgo, q.zy * 1.9).rgb * b.x + texture2D(tMusgo, q.xy * 1.9).rgb * b.z;
       c *= 1.0 - 0.45 * smoothstep(0.38, 0.50, top) * smoothstep(0.012, 0.05, open);
-      c = mix(c, m * (0.9 + 0.5 * big), green);
+      c = mix(c, m * (0.9 + 0.5 * big), green * (1.0 - beach));
+      c = mix(c, mix(vec3(0.60, 0.41, 0.21), vec3(0.80, 0.60, 0.34), smoothstep(0.3, 0.65, iNoise(vWP.xz * 0.3) * 0.7 + iNoise(vWP.xz * 1.3) * 0.3)) * (0.86 + 0.14 * smoothstep(0.4, 0.6, iNoise(vec2(vWP.x * 0.5 + vWP.z * 0.2, vWP.z * 1.4 + 2.0 * mid)))), beach);
       // Línea de agua.
       float wet = smoothstep(${(mundo.water + 1.1).toFixed(2)}, ${(mundo.water + 0.5).toFixed(2)}, vWP.y + 0.5 * iNoise(vWP.xz * 0.6));
-      c = mix(c, c * vec3(0.42, 0.62, 0.64), wet);
+      c = mix(c, c * vec3(0.42, 0.62, 0.64), wet * (1.0 - 0.6 * beach) * smoothstep(-7.0, 0.0, vWP.y));
+      c = mix(c, c * vec3(0.80, 0.98, 0.98) + vec3(0.0, 0.02, 0.03), smoothstep(-1.0, -6.0, vWP.y));
       diffuseColor.rgb = c;`,
   });
   const rock = await step(loadRock(rockMat));
@@ -185,10 +198,16 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
 
   // Piedras del templo --------------------------------------------------------------------------------------------
   const own: (THREE.Material | THREE.BufferGeometry)[] = [rockMat];
-  const at = (s: number): TrackSample => track.samples[Math.round(((((s / track.length) % 1) + 1) % 1) * track.samples.length) % track.samples.length];
-  interface Spot { x: number; y: number; z: number; yaw: number; k: number; tilt?: [number, number]; s: number; light?: number[] }
+  const light = createLightField(track);
+  const at = (s: number, branch = 0): TrackSample => {
+    const br = track.branches[branch];
+    const k = br.closed ? (((s / br.length) % 1) + 1) % 1 : Math.min(1, s / br.length);
+    return br.samples[Math.round(k * br.samples.length) % br.samples.length];
+  };
+  interface Spot { x: number; y: number; z: number; yaw: number; k: number; tilt?: [number, number]; light?: number[] }
   const eyes: THREE.MeshBasicMaterial[] = [];
-  const place = (model: THREE.Group, key: string, spots: Spot[], eye = 0x7ffcff): void => {
+  const place = (model: THREE.Group, key: string, spots: Spot[], eye = 0x7ffcff): THREE.InstancedMesh[] => {
+    const out: THREE.InstancedMesh[] = [];
     model.updateMatrixWorld(true);
     model.traverse((o) => {
       const src = o as THREE.Mesh;
@@ -199,41 +218,79 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
       if (map) map.anisotropy = 8;
       const shine = o.name === 'brillo';
       const mat = shine ? new THREE.MeshBasicMaterial({ color: eye }) : litMaterial(`talla-${key}`, { map }, { flip: false });
-      if (shine) eyes.push(mat as THREE.MeshBasicMaterial);
+      if (shine) {
+        mat.userData.base = new THREE.Color(eye).multiplyScalar(2.1);
+        eyes.push(mat as THREE.MeshBasicMaterial);
+      }
       const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
       spots.forEach((p, i) => {
         E.set(p.tilt?.[0] ?? 0, p.yaw, p.tilt?.[1] ?? 0, 'YXZ');
         mesh.setMatrixAt(i, M.compose(P.set(p.x, p.y, p.z), Q.setFromEuler(E), K.setScalar(p.k)));
-        bake.set(packBake(p.light ?? probeAt(track, p.s)), i * 4);
+        bake.set(packBake(p.light ?? light(p.x, p.y + 2, p.z)), i * 4);
       });
       geo.setAttribute('bake', new THREE.InstancedBufferAttribute(bake, 4));
       mesh.castShadow = mesh.receiveShadow = !shine;
       mesh.name = `talla-${key}`;
       mesh.computeBoundingSphere();
       group.add(mesh);
+      out.push(mesh);
       own.push(geo, mat);
     });
+    return out;
   };
-  const beside = (s: number, lat: number, y: number, k: number, face = 0, tilt?: [number, number]): Spot => {
-    const m = at(s);
-    return { x: m.x + m.tz * lat, y: y, z: m.z - m.tx * lat, yaw: Math.atan2(-m.tx, -m.tz) + face, k, tilt, s };
+  // Altura de la roca bajo un punto: las piezas sueltas se apoyan ahí, esté seca o bajo el agua.
+  rock.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster();
+  const ground = (x: number, z: number, from: number): number => {
+    ray.set(new THREE.Vector3(x, from, z), new THREE.Vector3(0, -1, 0));
+    return ray.intersectObjects(rock.children, false)[0]?.point.y ?? -Infinity;
   };
-  const side = (s: number, sign: number, out: number, sink: number, k: number, face = 0, tilt?: [number, number]): Spot => beside(s, sign * (at(s).w / 2 + out), at(s).y - sink, k, face, tilt);
-  const g = at(mundo.guard);
-  place(guardian, 'guardian', [{ x: g.x, y: g.y - 0.15, z: g.z, yaw: Math.atan2(-g.tx, -g.tz), k: 1, s: mundo.guard, light: [0.16, 0.86, 0.72, 0.56] }]);
+  const seat = (p: Spot, sink = 0.6): Spot | null => {
+    const y = ground(p.x, p.z, p.y + 9);
+    return y > -40 ? { ...p, y: y - sink * p.k } : null;
+  };
+  const beside = (s: number, lat: number, y: number, k: number, face = 0, tilt?: [number, number], branch = 0): Spot => {
+    const m = at(s, branch);
+    return { x: m.x + m.tz * lat, y, z: m.z - m.tx * lat, yaw: Math.atan2(-m.tx, -m.tz) + face, k, tilt };
+  };
+  // Al costado de la calzada, `out` metros afuera del borde y `sink` por debajo de ella.
+  const side = (s: number, sign: number, out: number, sink: number, k: number, face = 0, tilt?: [number, number], branch = 0): Spot => beside(s, sign * (at(s, branch).w / 2 + out), at(s, branch).y - sink, k, face, tilt, branch);
+  const pair = (s: number, out: number, sink: number, k: number, face: number, branch = 0): Spot[] => [side(s, 1, out, sink, k, face, undefined, branch), side(s, -1, out, sink, k, -face, undefined, branch)];
+  // ¿Pisa la calzada de alguna rama? `gap`: metros libres desde el borde.
+  const blocks = (x: number, y: number, z: number, gap: number, below = 12, above = 8): boolean =>
+    track.branches.some((br) => br.samples.some((m) => Math.hypot(m.x - x, m.z - z) < m.w / 2 + gap && m.y > y - above && m.y < y + below));
+  const g = at(GUARD);
+  place(guardian, 'guardian', [{ x: g.x, y: g.y - 0.15, z: g.z, yaw: Math.atan2(-g.tx, -g.tz), k: 1.2, light: [0.5, 0.5, 0.42, 0.36] }]);
   place(portal, 'portal', [beside(3, 0, at(3).y - 0.3, 1.1)]);
   place(totem, 'totem', [
-    side(-34, 1, 5, 1, 1.15, 0.5), side(-34, -1, 5, 1, 1.15, -0.5), side(26, 1, 4.6, 1, 1.35, 0.45), side(26, -1, 4.6, 1, 1.35, -0.45),
-    side(mundo.guard - 52, 1, 5.5, 3.5, 1.5, 0.4), side(mundo.guard - 52, -1, 5.5, 3.5, 1.5, -0.4),
-  ]);
+    ...pair(-40, 5, 1, 1.2, 0.5), ...pair(34, 5, 1, 1.35, 0.45), ...pair(mundo.trenza[0] - 34, 5, 1, 1.5, 0.45), ...pair(GUARD - 44, 5.5, 3.5, 1.5, 0.4), ...pair(1600, 5, 1, 1.2, 0.45), ...pair(LIP - 46, 5.2, 1.5, 1.3, 0.4),
+  ].filter((p) => !blocks(p.x, p.y, p.z, 3.4)));
   const r = rng(12);
   const cols: Spot[] = [];
-  for (let s = mundo.lip + 48; s < mundo.guard - 62; s += 21) for (const sg of [1, -1]) {
+  const stand = (p: Spot): void => {
+    const q = seat(p);
+    if (q && !blocks(q.x, q.y, q.z, 4)) cols.push(q);
+  };
+  for (let s = LIP + 48; s < GUARD - 50; s += 19) for (const sg of [1, -1]) {
     if (r() < 0.24) continue;
     cols.push({ ...side(s + 6 * (r() - 0.5), sg, 5.2 + 3.5 * r(), 0, 1 + 0.35 * r(), r() * 6.28, [(r() - 0.5) * 0.22, (r() - 0.5) * 0.22]), y: mundo.water - 2.2 - 2.4 * r() });
   }
-  cols.push(side(-16, 1, 7, 1, 0.8, 1), side(-20, -1, 9, 1, 0.9, 2, [0.05, 0.08]), side(12, 1, 8, 1, 0.7, 3));
+  for (const s of [-66, -52, -16, 12, 54, 72]) for (const sg of [1, -1]) if (r() > 0.2) stand(side(s, sg, 6 + 3 * r(), 1, 0.75 + 0.3 * r(), r() * 6, [0.06 * (r() - 0.5), 0.1 * (r() - 0.5)]));
+  for (let s = 70; s < 300; s += 34) for (const sg of [1, -1]) if (r() > 0.35) stand(side(s, sg, 9 + 6 * r(), 7, 1.1 + 0.5 * r(), r() * 6, [0.5 * (r() - 0.5), 0.5 * (r() - 0.5)], MAR)); // ruinas hundidas
   place(columna, 'columna', cols);
+  place(galeon, 'galeon', [{ x: -150, y: 0.4, z: -36, yaw: 2.75, k: 0.95, tilt: [-0.07, 0.24], light: [0.95, 0, 0, 0] }], 0xffc45a);
+  const torches: { x: number; y: number; z: number }[] = [];
+  const torch = (s: number, sg: number, branch = 0, out = 2.6): void => {
+    const p = side(s, sg, out, 0.2, 1, 0, undefined, branch);
+    if (!blocks(p.x, p.y, p.z, 1.9, 4, 4)) torches.push(p);
+  };
+  for (const s of [-30, -8, 16, 46]) for (const sg of [1, -1]) torch(s, sg);
+  for (const s of [1478, 1500, 1522, 1544, 1566, 1588]) for (const sg of [1, -1]) torch(s, sg);
+  for (const s of [LIP - 100, LIP - 64, LIP - 24]) for (const sg of [1, -1]) torch(s, sg);
+  for (const s of [60, 92, 124, 156, 188, 220]) torch(s, s % 64 ? 1 : -1, 1); // Trenza
+  for (const s of [30, 58, 86, 114]) torch(s, s % 56 ? 1 : -1, 3); // Grieta
+  const life = createIslaLife(track, ballena, light, torches);
+  group.add(life.group);
 
   // Cristales -----------------------------------------------------------------------------------------------------
   const crystalMat = crystalMaterial();
@@ -257,12 +314,13 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
   }
   group.add(crystals);
 
-  const water = createIslaWater(track, shore, CRYSTALS.map((c) => ({ p: new THREE.Vector3().fromArray(c.p).addScaledVector(P.fromArray(c.n), c.size * 0.5), c: new THREE.Color(CRYSTAL_COLORS[c.col]), size: c.size })));
-  const plants = createIslaPlants(track, hojas);
+  const outFog = new THREE.Color(0.62, 0.74, 0.72);
+  const haze = { value: outFog.clone() };
+  const water = createIslaWater(track, shore, CRYSTALS.map((c) => ({ p: new THREE.Vector3().fromArray(c.p).addScaledVector(P.fromArray(c.n), c.size * 0.5), c: new THREE.Color(CRYSTAL_COLORS[c.col]), size: c.size })), haze);
+  const plants = createIslaPlants(track, hojas, light);
   group.add(water.group, plants.group);
 
   // Cielo y luces -------------------------------------------------------------------------------------------------
-  const outFog = new THREE.Color(0.62, 0.72, 0.68);
   const inFog = new THREE.Color(0.012, 0.05, 0.095);
   const sky = createBahiaSky(SUN, outFog);
   group.add(sky.mesh);
@@ -277,11 +335,18 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
   scene.add(sun.target);
   const look = LOOKS.isla;
   const openHaze = new THREE.Color(1.0, 0.78, 0.42).multiplyScalar(0.2);
+  const seaFog = new THREE.Color(0.010, 0.17, 0.235);
+  const openSky = new THREE.Color(0x8fd0e6);
+  const hotHaze = new THREE.Color(1.0, 0.34, 0.10).multiplyScalar(0.42);
   const caveHaze = new THREE.Color(0.1, 0.55, 0.62).multiplyScalar(0.1);
   const probe: number[] = [];
   const shade = { sky: 1, r: 0, g: 0, b: 0 };
   const glow = new THREE.Color();
   let first = true;
+  let sea = 0;
+  let heat = 0;
+  const hotFog = new THREE.Color(0.60, 0.36, 0.26);
+  const hotSky = new THREE.Color(0.80, 0.52, 0.42);
 
   return {
     group,
@@ -289,7 +354,8 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
       isla.time.value += dt;
       const t = isla.time.value;
       // Lo que rodea al kart: cuánto cielo y qué cristales. Cambia con una fracción de demora, como la vista al entrar a oscuras.
-      probeAt(track, nearestS(track, fx, fy, fz), probe);
+      const near = nearest(track, fx, fy, fz);
+      probeAt(track, near.s, probe, near.branch);
       const k = first ? 1 : 1 - Math.exp(-dt * 2.6);
       first = false;
       shade.sky += (Math.min(1, probe[0] * 2.2) - shade.sky) * k;
@@ -297,9 +363,22 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
       shade.g += (probe[2] - shade.g) * k;
       shade.b += (probe[3] - shade.b) * k;
       const open = shade.sky;
+      // Bajo el mar: niebla turquesa, sin cielo y con el sol en redes sobre el fondo.
+      const under = near.branch === MAR && fy < mundo.water - 2.5 ? 1 : 0;
+      sea += (under - sea) * (k === 1 ? 1 : 1 - Math.exp(-dt * 5));
+      isla.sea.value = sea;
+      sky.mesh.visible = sea < 0.5;
       fog.color.copy(inFog).lerp(outFog, open);
-      fog.near = 20 + 50 * open;
-      fog.far = 260 + 440 * open;
+      fog.color.r += shade.r * 0.05; // la lava y los cristales tiñen el aire
+      // En el cráter el aire es rojizo y espeso.
+      heat += ((THREE.MathUtils.smoothstep(VR + 22 - Math.hypot(fx - VX, fz - VZ), 0, 26)) - heat) * k;
+      fog.color.lerp(hotFog, heat * 0.85);
+      fog.color.lerp(seaFog, sea);
+      fog.near = THREE.MathUtils.lerp(20 + 70 * open, 14, sea);
+      fog.far = THREE.MathUtils.lerp((260 + 640 * open) * (1 - 0.55 * heat), 125, sea);
+      haze.value.copy(outFog).lerp(hotFog, heat * 0.6);
+      sky.tint(hotSky, heat * 0.75);
+      (scene.background as THREE.Color).copy(openSky).lerp(seaFog, sea);
       glow.setRGB(shade.r, shade.g, shade.b);
       ambient.color.copy(isla.dark.value).multiplyScalar(2).add(glow);
       ambient.intensity = 1.9;
@@ -307,13 +386,13 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
       hemi.groundColor.copy(isla.bounce.value);
       hemi.intensity = 2.5 * open;
       kartLight.rim.value.copy(glow).multiplyScalar(1.6).addScalar(0.12 + 0.5 * open);
-      look.haze.copy(caveHaze).lerp(openHaze, open);
+      look.haze.copy(caveHaze).lerp(openHaze, open * (1 - sea)).lerp(hotHaze, heat);
       look.exposure = 1.22 - 0.16 * open;
       look.contrast = 0.2 + 0.1 * open;
       sky.update(t, fx, fz);
-      water.update(dt, fx, fy, fz);
-      plants.update(dt, fx, fz);
-      for (const e of eyes) e.color.setRGB(0.5, 2.0, 2.1).multiplyScalar(1.0 + 0.18 * Math.sin(t * 1.7));
+      plants.update(fx, fy, fz);
+      life.update();
+      for (const e of eyes) e.color.copy(e.userData.base as THREE.Color).multiplyScalar(1.0 + 0.18 * Math.sin(t * 1.7));
       aimSun(sun, SUN, fx, fy, fz);
     },
     dispose(): void {
@@ -329,6 +408,7 @@ export async function createIslaScenery(track: Track, rig: SceneryRig, onPiece?:
       sun.position.set(5, 10, 7);
       water.dispose();
       plants.dispose();
+      life.dispose();
       rock.children.forEach((o) => (o as THREE.Mesh).geometry.dispose());
       sky.mesh.geometry.dispose();
       (sky.mesh.material as THREE.Material).dispose();

@@ -12,6 +12,7 @@ const FRAG = /* glsl */ `
 uniform float uTime;
 uniform vec3 uSun;
 uniform vec3 uHaze;
+uniform vec4 uTint;
 varying vec3 vDir;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p, float per) {
@@ -87,22 +88,27 @@ void main() {
   float i2 = isles(a + 0.31, 11.0, 11.0, 0.06);
   col = mix(col, mix(vec3(0.16, 0.52, 0.5), haze, 0.25 + 0.4 * (1.0 - hh / 0.06)), (1.0 - smoothstep(i2 - p, i2 + p, hh)) * step(0.001, i2));
 #endif
+  // Aire teñido (cráter de la Isla Volcán): más espeso cerca del horizonte.
+  col = mix(col, uTint.rgb * (0.55 + 0.6 * dot(col, vec3(0.3, 0.5, 0.2))), uTint.a * (1.0 - 0.45 * smoothstep(0.1, 0.8, h)));
   vec3 lin = pow(clamp(col, 0.0, 1.0), vec3(2.2));
   gl_FragColor = vec4(lin * (1.0 + disc * 2.5 + body * lit * 0.05), 1.0);
   #include <colorspace_fragment>
 }`;
 
-export function createBahiaSky(sun: THREE.Vector3, haze: THREE.Color): { mesh: THREE.Mesh; update(time: number, x: number, z: number): void } {
+export function createBahiaSky(sun: THREE.Vector3, haze: THREE.Color): { mesh: THREE.Mesh; update(time: number, x: number, z: number): void; tint(color: THREE.Color, amount: number): void } {
   const low = quality.level === 'low';
   const mat = new THREE.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, side: THREE.BackSide, transparent: true, depthWrite: false,
-    uniforms: { uTime: { value: 0 }, uSun: { value: sun.clone().normalize() }, uHaze: { value: haze.clone() } },
+    uniforms: { uTime: { value: 0 }, uSun: { value: sun.clone().normalize() }, uHaze: { value: haze.clone() }, uTint: { value: new THREE.Vector4(0, 0, 0, 0) } },
     defines: { DETAIL: low ? 0 : 1 },
   });
   const mesh = Object.assign(new THREE.Mesh(new THREE.SphereGeometry(3000, low ? 24 : 40, low ? 12 : 20), mat), { name: 'sky', renderOrder: -10 });
   mesh.frustumCulled = false;
   return {
     mesh,
+    tint(color, amount): void {
+      (mat.uniforms.uTint.value as THREE.Vector4).set(color.r, color.g, color.b, amount);
+    },
     update(time, x, z): void {
       mat.uniforms.uTime.value = time;
       mesh.position.set(x, 0, z);

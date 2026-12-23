@@ -55,7 +55,8 @@ export interface DriveMix {
   update(frames: readonly KartFrame[], focus: number, dt: number): void;
   reset(): void; // Carrera nueva, otra Pista o vuelta del silencio: sin eventos falsos
   setVolume(v: number): void; // 0..1
-  setGate(open: boolean): void; // deja pasar o calla todo, con rampa corta
+  setGate(open: boolean): void;
+  setMuffled(on: boolean): void; // deja pasar o calla todo, con rampa corta
   readonly sfx: AudioNode; // mezcla de efectos: acá entran los avisos y de acá toma el eco (S-02)
   readonly input: AudioNode; // entrada del limitador: la música
 }
@@ -97,7 +98,14 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
   // ---- salida: mezcla -> limitador -> tope blando (nunca llega a 1) -> volumen -> compuerta ----
   const gateNode = gain(ctx.destination);
   const gate = new Knob(gateNode.gain, 0.03);
-  const masterNode = gain(gateNode, volume);
+  // Bajo el mar (Isla Volcán) todo se oye apagado; afuera el filtro queda abierto.
+  const water = ctx.createBiquadFilter();
+  water.type = 'lowpass';
+  water.frequency.value = 20000;
+  water.Q.value = 0.5;
+  water.connect(gateNode);
+  let muffled = false;
+  const masterNode = gain(water, volume);
   const master = new Knob(masterNode.gain, 0.03, volume);
   const ceiling = ctx.createWaveShaper();
   const curve = new Float32Array(1025);
@@ -425,6 +433,12 @@ export function createDriveMix(ctx: BaseAudioContext, rivalCount: number, volume
     },
     setVolume(v): void {
       master.to(clamp01(v), ctx.currentTime);
+    },
+    setMuffled(on): void {
+      if (on === muffled) return;
+      muffled = on;
+      water.frequency.cancelScheduledValues(ctx.currentTime);
+      water.frequency.setTargetAtTime(on ? 620 : 20000, ctx.currentTime, on ? 0.12 : 0.3);
     },
     setGate(open): void {
       gate.to(open ? 1 : 0, ctx.currentTime, open ? 0.06 : 0.025);

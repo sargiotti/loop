@@ -8,7 +8,8 @@ import { prepareNextSound } from './synth';
 import { createMusic } from './music';
 import type { Music } from './music';
 import { createStage } from './stage';
-import type { Place } from './stage';
+import isla from '../tracks/isla-mundo.json';
+import type { Place, Zone } from './stage';
 import type { Stage } from './stage';
 import { createRaceEvents } from './race-events';
 import type { RaceInput } from './race-events';
@@ -69,7 +70,22 @@ function audioTrack(id: string) {
     id,
     boxSpots: createBoxes(track),
     hazards: track.hazards,
-    place: (data?.world === 'catedral-de-chatarra' ? 'cathedral' : id === 'bahia-coral' ? 'beach' : 'other') as Place,
+    place: (data?.world === 'catedral-de-chatarra' ? 'cathedral' : id === 'bahia-coral' || id === 'isla-viaje' ? 'beach' : 'other') as Place,
+    // Isla Volcán: qué se oye donde está el kart.
+    zone(f: KartFrame): Zone | null {
+      if (id !== 'isla-viaje') return null;
+      const br = track.branches[f.branch] ?? track.branches[0];
+      const s = br.samples[f.hint]?.s ?? 0;
+      const near = (from: number, to: number, fade: number): number => Math.max(0, Math.min(1, (s - from) / fade + 1, (to - s) / fade + 1));
+      const main = f.branch === 0;
+      const lava = Math.max(0, Math.min(1, 2.2 - Math.hypot(f.x - isla.volcan[0], f.z - isla.volcan[1]) / 50));
+      return {
+        river: main ? Math.max(near(isla.river[0], isla.lip, 25), 0.8 * near(isla.lip, isla.lip + 40, 50)) : br.id === 'copas' ? 0.5 : 0,
+        lava,
+        cave: main ? near(isla.lip + 70, isla.lip + 225, 20) : br.id === 'grieta' ? near(120, 300, 15) : 0,
+        sea: br.id === 'mar' && f.y < isla.water - 2.5 ? 1 : 0,
+      };
+    },
     inCrypt(f: KartFrame): boolean {
       const s = f.branch === 0 ? track.samples[f.hint]?.s : undefined;
       return !!crypt && s !== undefined && s >= crypt.from * scale && s <= crypt.to * scale;
@@ -199,6 +215,9 @@ function createGameAudio() {
     );
     music.setCue(cue);
     stage.place(where.place, where.inCrypt(me));
+    const zone = where.zone(me);
+    stage.zone(zone);
+    mix?.setMuffled((zone?.sea ?? 0) > 0);
     music.setSunny(where.place === 'beach');
   }
   window.setTimeout(prepare, PREPARE_MS);

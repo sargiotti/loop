@@ -32,6 +32,7 @@ export interface EdgeSpan {
   style: EdgeStyle;
   side?: 'left' | 'right'; // sin esto, los dos
   route?: string;
+  firm?: boolean; // hay roca pegada detrás: el cordón no pasa a baranda en lo alto ni en las curvas
 }
 
 export interface TrackData {

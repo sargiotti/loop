@@ -165,10 +165,10 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   let warmed = false;
   const loadTrack = (id: string): void => {
     hitFx.setTheme(id);
-    ink.look = id === 'kuro-city' ? LOOKS.kuro : id === 'bahia-coral' ? LOOKS.bahia : id === 'isla-muestra' ? LOOKS.isla : id === 'nave-quemada' ? LOOKS.nave : LOOKS.base;
+    ink.look = id === 'kuro-city' ? LOOKS.kuro : id === 'bahia-coral' ? LOOKS.bahia : id === 'isla-viaje' ? LOOKS.isla : id === 'nave-quemada' ? LOOKS.nave : LOOKS.base;
     const token = ++trackToken;
     warmed = settled = false;
-    hasScenery = id !== 'test-loop' && id !== 'isla-viaje'; // isla-viaje: trazado en gris
+    hasScenery = id !== 'test-loop';
     loaded.mesh = 0;
     loaded.scenery = hasScenery ? 0 : 1;
     if (scenery) {
@@ -200,7 +200,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       if (st) scene.add(st.group);
     };
     const loadScenery = async (): Promise<void> => {
-      const sc = await (id === 'kuro-city' ? createKuroScenery : id === 'bahia-coral' ? createBahiaScenery : id === 'isla-muestra' ? createIslaScenery : createScenery)(track, { scene, ambient, hemi, sun, rim, renderer }, (k) => {
+      const sc = await (id === 'kuro-city' ? createKuroScenery : id === 'bahia-coral' ? createBahiaScenery : id === 'isla-viaje' ? createIslaScenery : createScenery)(track, { scene, ambient, hemi, sun, rim, renderer }, (k) => {
         if (current()) loaded.scenery = k * 0.9; // el resto: armar la ambientación
       });
       if (!current()) {
@@ -465,7 +465,8 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
         camera.updateMatrixWorld();
       }
       stunts?.update(raceTime, dtSeconds);
-      if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z, frames);
+      if (fixedCam && scenery) scenery.update(dtSeconds, fixedCam[0], fixedCam[1] - 2, fixedCam[2], frames); // DEV: la atmósfera, desde la cámara
+      else if (fo && scenery) scenery.update(dtSeconds, fo.x, fo.y, fo.z, frames);
       if (!warmed && !settled) {
         settled = allLoaded();
       } else if (!warmed) {

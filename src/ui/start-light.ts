@@ -1,11 +1,12 @@
 import naveSheet from './img/start-nave.webp';
 import kuroSheet from './img/start-kuro.webp';
 import bahiaSheet from './img/start-bahia.webp';
+import islaSheet from './img/start-isla.webp';
 import type { RacePhase } from '../sim/race';
 
 // Semáforo de largada (R-01): sprite 2D que baja con la cuenta, prende una luz por segundo, se pone verde y se va.
 // Hojas de tools/semaforos.mjs: 4 cuadros de animación × 5 filas (0..3 luces rojas, y verde).
-const SHEETS: Record<string, string> = { 'nave-quemada': naveSheet, 'kuro-city': kuroSheet, 'bahia-coral': bahiaSheet };
+const SHEETS: Record<string, string> = { 'nave-quemada': naveSheet, 'kuro-city': kuroSheet, 'bahia-coral': bahiaSheet, 'isla-viaje': islaSheet };
 const FPS = 9;
 const DROP = 0.45; // s de bajada
 const STAY = 0.7; // s en verde antes de irse

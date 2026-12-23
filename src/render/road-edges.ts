@@ -27,8 +27,9 @@ export function edgeStyles(br: Branch, spans: readonly EdgeSpan[]): EdgeStyle[][
   return (['left', 'right'] as const).map((side) =>
     Array.from({ length: count }, (_, i) => {
       const s = br.samples[i].s;
-      const style = own.find((e) => s >= e.s[0] && s < e.s[1] && (!e.side || e.side === side))?.style ?? 'wall';
-      if (style !== 'curb') return style;
+      const span = own.find((e) => s >= e.s[0] && s < e.s[1] && (!e.side || e.side === side));
+      const style = span?.style ?? 'wall';
+      if (style !== 'curb' || span?.firm) return style;
       for (let d = -reach; d <= reach; d++) if (strict[near(i + d)]) return 'rail';
       return 'curb';
     }),

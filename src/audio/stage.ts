@@ -32,6 +32,8 @@ const BEACH: Partial<Record<RaceEventKind, { sound: RaceSoundName; vol: number; 
   bellHit: { sound: 'truckHit', vol: 0.9, duck: true },
 };
 export type Place = 'cathedral' | 'beach' | 'other';
+// Isla Volcán (I-01): cuánto se oye cada cosa donde está el kart, de 0 a 1.
+export interface Zone { river: number; lava: number; cave: number; sea: number }
 
 export interface Listener extends Spot {
   heading: number;
@@ -136,6 +138,25 @@ export function createStage(ctx: BaseAudioContext, sfx: AudioNode, out: AudioNod
   sea.connect(filterNode(swell, 'lowpass', 900));
   sea.start();
   lfo(swell.gain, 0.13, 0.4);
+  // Isla Volcán: agua que corre, lava que gruñe y burbujea.
+  const noise = (to: AudioNode, rate: number): void => {
+    const s = ctx.createBufferSource();
+    s.buffer = bank.fire;
+    s.loop = true;
+    s.playbackRate.value = rate;
+    s.connect(to);
+    s.start();
+  };
+  const riverNode = gain(ambience, 0);
+  noise(filterNode(riverNode, 'lowpass', 2600), 1.6);
+  noise(filterNode(riverNode, 'bandpass', 700, 0.8), 0.8);
+  const lavaNode = gain(ambience, 0);
+  const boil = gain(lavaNode, 0.7);
+  noise(filterNode(boil, 'lowpass', 190), 0.42);
+  lfo(boil.gain, 0.37, 0.3);
+  noise(filterNode(gain(lavaNode, 0.25), 'bandpass', 520, 3), 0.55);
+  let heard: Zone | null = null;
+
   let cathedral = false;
   let beach = false;
   let inCrypt = false;
@@ -178,6 +199,18 @@ export function createStage(ctx: BaseAudioContext, sfx: AudioNode, out: AudioNod
         inCrypt = echo;
         send.gain.setTargetAtTime(echo ? c.echo : 0, at, echo ? 0.25 : 0.4);
       }
+    },
+    // Mezcla por zona de la isla; `null` en las demás Pistas.
+    zone(z: Zone | null, at = ctx.currentTime): void {
+      if (!z && !heard) return;
+      const now = z ?? { river: 0, lava: 0, cave: 0, sea: 0 };
+      const was = heard;
+      if (was && z && Math.abs(now.river - was.river) + Math.abs(now.lava - was.lava) + Math.abs(now.cave - was.cave) < 0.03) return;
+      heard = z ? { ...z } : null;
+      riverNode.gain.setTargetAtTime(now.river * 2.2, at, 0.25);
+      lavaNode.gain.setTargetAtTime(now.lava * 5, at, 0.4);
+      if (z) seaNode.gain.setTargetAtTime(1.1 * (1 - 0.8 * Math.max(z.cave, z.lava)), at, 0.4);
+      if (!inCrypt) send.gain.setTargetAtTime(c.echo * 0.8 * now.cave, at, 0.3);
     },
     // Campana lejana (o gaviota) cada tanto.
     pump(until: number): void {

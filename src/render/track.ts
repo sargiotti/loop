@@ -37,7 +37,7 @@ export async function createTrackMesh(id: string, track: Track): Promise<THREE.G
   if (id === 'nave-quemada') return createRoadMesh(track, getNaveTerrain(track));
   if (id === 'kuro-city') return createKuroRoad(track);
   if (id === 'bahia-coral') return createBahiaRoad(track);
-  if (id === 'isla-muestra') return createIslaRoad(track);
+  if (id === 'isla-viaje') return createIslaRoad(track);
   if (id !== 'test-loop') return createGreybox(track);
   const group = await loadModel('test-loop.glb');
   group.traverse((o) => {

@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import mundo from '../tracks/isla-muestra-mundo.json';
+import mundo from '../tracks/isla-mundo.json';
 import type { Track } from '../sim/track';
 import { quality } from './quality';
-import { isla, litMaterial, nearestS, packBake, probeAt } from './isla-light';
+import { isla, litMaterial, packBake } from './isla-light';
 
-// Plantas y bichos de la muestra de la isla (I-00). Las hojas son tarjetas curvadas con textura pintada que ya trae su contorno de
-// tinta; dónde crece cada una lo decidió tools/isla/roca.py según la roca, el cielo que ve y la distancia a la Pista.
+// Plantas y bichos de la isla (I-01). Las hojas son tarjetas curvadas con textura pintada que ya trae su contorno de
+// tinta; dónde crece cada una lo decidió tools/isla/mundo.py según la roca, el cielo que ve y la distancia a la Pista.
 
-type Spot = number[]; // x, y, z y normal
+type Spot = number[]; // x, y, z, normal y cielo que ve
 const PLACE = mundo.place as Record<string, Spot[]>;
 const CELL: Record<string, [number, number]> = { fern: [0, 0.5], leaf: [0.5, 0.5], vine: [0, 0], banana: [0.5, 0] };
 
@@ -47,7 +47,7 @@ function frond(cell: [number, number], len: number, width: number, rise: number,
   return g;
 }
 
-export function createIslaPlants(track: Track, atlas: THREE.Texture): { group: THREE.Group; update(dt: number, x: number, z: number): void; dispose(): void } {
+export function createIslaPlants(_track: Track, atlas: THREE.Texture, field: (x: number, y: number, z: number) => number[]): { group: THREE.Group; update(x: number, y: number, z: number): void; dispose(): void } {
   const group = new THREE.Group();
   const own: { dispose(): void }[] = [];
   let seed = 5;
@@ -90,8 +90,8 @@ export function createIslaPlants(track: Track, atlas: THREE.Texture): { group: T
       Q.setFromUnitVectors(UP, N).multiply(T.setFromAxisAngle(UP, r() * 6.283));
       const k = size(i);
       mesh.setMatrixAt(i, M.compose(new THREE.Vector3(p[0], p[1] - 0.1, p[2]), Q, new THREE.Vector3(k, k * (0.9 + 0.25 * r()), k)));
-      const light = probeAt(track, nearestS(track, p[0], p[1], p[2]));
-      light[0] = Math.max(light[0], name === 'palma' ? 0.9 : p[1] > 30 ? 0.6 : light[0]);
+      const light = [...field(p[0], p[1], p[2])];
+      light[0] = Math.max(p[6] ?? light[0], name === 'palma' ? 0.9 : 0);
       bake.set(packBake(light), i * 4);
     });
     geo.setAttribute('bake', new THREE.InstancedBufferAttribute(bake, 4));
@@ -123,7 +123,7 @@ export function createIslaPlants(track: Track, atlas: THREE.Texture): { group: T
     g.setAttribute('sway', new THREE.BufferAttribute(sway, 1));
     return g.rotateY(yaw);
   };
-  plant('liana', mergeGeometries([strip(0), strip(Math.PI / 2)]), leafMat, some('vine').map((p) => [p[0], p[1] + 0.6, p[2], 0, 1, 0]), () => 0.8 + 0.9 * r(), 0, false);
+  plant('liana', mergeGeometries([strip(0), strip(Math.PI / 2)]), leafMat, some('vine').map((p) => [p[0], p[1] + 0.6, p[2], 0, 1, 0, p[6]]), () => 0.8 + 0.9 * r(), 0, false);
 
   // Palmeras en lo alto: tronco curvo con anillos y copa de hojas grandes.
   const H = 8.5;
@@ -139,6 +139,17 @@ export function createIslaPlants(track: Track, atlas: THREE.Texture): { group: T
   seed = keep; // misma medida y giro para la copa
   plant('palma', crown, leafMat, tree, () => 0.85 + 0.5 * r(), 0.12);
 
+  // Árboles grandes de la selva: tronco con raíces y copa de hojas anchas en pisos.
+  const big = PLACE.jungle;
+  const roots = Array.from({ length: 5 }, (_, i) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[1.9, -0.8, 0], [0.8, 0.7, 0], [0.35, 3, 0]].map(([x, y, z]) => new THREE.Vector3(x, y, z).applyAxisAngle(UP, i * 1.257 + 0.3))), 5, 0.26, 5));
+  const bole = mergeGeometries([new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, -0.5, 0], [0.2, 4, 0.1], [-0.2, 8, 0.2], [0.3, 12, 0]].map(([x, y, z]) => new THREE.Vector3(x, y, z))), 10, 0.55, 8), new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, 7, 0.2], [1.6, 9, 0.6], [3.2, 10, 0.4]].map(([x, y, z]) => new THREE.Vector3(x, y, z))), 5, 0.26, 6), ...roots]);
+  bole.setAttribute('sway', new THREE.Float32BufferAttribute(new Float32Array(bole.attributes.position.count), 1));
+  const clump = (x: number, y: number, z: number, k: number, n: number): THREE.BufferGeometry => fan(n, (i, yaw) => frond(CELL.leaf, k * (0.8 + 0.12 * (i % 3)), k * 0.72, 0.95 - 0.5 * (i % 3), 1.25, yaw + x, 0, 0.1)).translate(x, y, z);
+  const canopy = mergeGeometries([clump(0.3, 12, 0, 5, 12), clump(3.2, 9.9, 0.4, 3.6, 9), clump(-2, 10.6, -1.4, 3.4, 8)]);
+  const keep2 = seed;
+  plant('arbol', bole, trunkMat, big, () => 0.8 + 0.5 * r(), 0.05);
+  seed = keep2;
+  plant('arbol', canopy, leafMat, big, () => 0.8 + 0.5 * r(), 0.05);
   // Hongos que brillan en lo oscuro.
   const cap = new THREE.LatheGeometry([[0.0, 0.62], [0.16, 0.6], [0.3, 0.5], [0.36, 0.38], [0.3, 0.36], [0.07, 0.38], [0.06, 0.2], [0.09, -0.05]].map(([x, y]) => new THREE.Vector2(x, y)), 9).toNonIndexed();
   const trio = mergeGeometries([cap.clone(), cap.clone().scale(0.6, 0.7, 0.6).translate(0.42, 0, 0.1), cap.clone().scale(0.45, 0.5, 0.45).translate(-0.2, 0, 0.36)]);
@@ -206,7 +217,7 @@ export function createIslaPlants(track: Track, atlas: THREE.Texture): { group: T
       #include <colorspace_fragment>
     }`,
   });
-  const rounds = [[0, 46, 300, 21, 3], [6, 41, 150, 17, 3], [-6, 43, 60, 24, 4], [-20, 48, -40, 30, 3]];
+  const rounds = [[4, 44, 74, 24, 4], [150, 34, 40, 22, 4], [-150, 22, -30, 26, 5], [-2, 46, -30, 22, 3], [0, 32, 172, 26, 3]];
   const total = rounds.reduce((a, b) => a + b[4], 0);
   const birds = new THREE.InstancedMesh(birdGeo, birdMat, total);
   for (let i = 0; i < total; i++) birds.setColorAt(i, new THREE.Color(i / 40, 0, 0));
@@ -219,10 +230,9 @@ export function createIslaPlants(track: Track, atlas: THREE.Texture): { group: T
 
   return {
     group,
-    update(_dt, x, z): void {
+    update(x, y, z): void {
       const t = isla.time.value;
-      const m = track.samples[Math.round((nearestS(track, x, 0, z) / track.length) * track.samples.length) % track.samples.length];
-      flyMat.uniforms.uC.value.set(x, m.y, z);
+      flyMat.uniforms.uC.value.set(x, y, z);
       let i = 0;
       for (const [cx, cy, cz, rad, n] of rounds) for (let k = 0; k < n; k++, i++) {
         const a = t * (0.32 - rad * 0.004) + k * 0.33 + cz;
