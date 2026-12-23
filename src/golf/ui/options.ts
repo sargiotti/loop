@@ -17,24 +17,26 @@ export interface PauseActions { resume(): void; card(): void; restart(): void; c
 export function createOptions(root: HTMLElement, audio: GolfAudio) {
   golfStyle();
   addCss(CSS);
-  const sound = (): HTMLElement => {
+  const slider = (label: string, value: number, set: (v: number) => void, done = (): void => {}): HTMLElement => {
     const range = h('input', 'ui-range');
     range.type = 'range';
     range.min = '0';
     range.max = '100';
-    range.setAttribute('aria-label', t('golfSounds'));
-    const show = (): void => {
-      range.value = String(audio.muted ? 0 : Math.round(audio.volume * 100));
-      range.style.setProperty('--v', `${range.value}%`);
-    };
+    range.setAttribute('aria-label', label);
+    range.value = String(Math.round(value * 100));
+    const fill = (): void => range.style.setProperty('--v', `${range.value}%`);
     range.addEventListener('input', () => {
-      audio.setVolume(Number(range.value) / 100);
-      range.style.setProperty('--v', `${range.value}%`);
+      set(Number(range.value) / 100);
+      fill();
     });
-    range.addEventListener('change', () => audio.play('club', 0.6)); // se escucha cómo quedó
-    show();
-    return h('div', 'gopt-row', h('span', '', t('golfSounds')), range);
+    range.addEventListener('change', done);
+    fill();
+    return h('div', 'gopt-row', h('span', '', label), range);
   };
+  const sound = (): HTMLElement[] => [
+    slider(t('volume'), audio.muted ? 0 : audio.volume, (v) => audio.setVolume(v), () => audio.play('club', 0.6)), // se escucha cómo quedó
+    slider(t('music'), audio.musicVolume, (v) => audio.setMusicVolume(v)),
+  ];
   let onEscape: () => void = () => {};
   const modal = createModal(root, 'gf gf-modal gopt', () => onEscape());
   const open = (title: string, first: HTMLElement, ...rest: HTMLElement[]): void => {
@@ -56,7 +58,7 @@ export function createOptions(root: HTMLElement, audio: GolfAudio) {
       open(
         t('golfPause'), gfButton(t('resume'), 'sun', leave(a.resume)),
         gfButton(t('golfSeeCard'), 'flat', leave(a.card), 'card', '#dff4e4'), gfButton(t('golfRestart'), 'flat', leave(a.restart), 'again', '#dcf1f8'), gfButton(t('golfToClub'), 'flat', leave(a.club), 'home', '#fdebdc'),
-        sound(), h('p', 'gopt-keys', t('golfHelp')),
+        ...sound(), h('p', 'gopt-keys', t('golfHelp')),
       );
     },
     settings(): void {
@@ -65,7 +67,7 @@ export function createOptions(root: HTMLElement, audio: GolfAudio) {
         setLang(v);
         this.settings();
       });
-      open(t('settings'), gfButton(t('golfDone'), 'sun', leave(() => {})), h('div', 'gopt-row', h('span', '', t('language')), lang), sound());
+      open(t('settings'), gfButton(t('golfDone'), 'sun', leave(() => {})), h('div', 'gopt-row', h('span', '', t('language')), lang), ...sound());
       // El botón va al final, donde se lo busca.
       modal.el.firstElementChild!.append(modal.el.querySelector('.sun')!);
     },

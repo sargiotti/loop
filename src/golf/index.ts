@@ -26,6 +26,7 @@ import { createGolfCamera } from './render/camera';
 import { createResolution } from './render/resolution';
 import { celLight } from './render/cel';
 import { createGolfAudio } from './audio';
+import type { Mood as Tune } from './music';
 import { createHud } from './ui/hud';
 import type { Label } from './ui/hud';
 import { createHoleLoading } from './ui/loading';
@@ -79,7 +80,7 @@ export function startGolf(root: HTMLElement): void {
   const fx = createHoledFx(scene);
   const golfer = createGolfer(scene, 'brian');
   const cam = createGolfCamera(camera);
-  const audio = createGolfAudio();
+  const audio = createGolfAudio('hamaca');
   const loading = createHoleLoading(root);
   const card = createCard(root);
   const touch = touchEnabled();
@@ -155,9 +156,12 @@ export function startGolf(root: HTMLElement): void {
   let cheered = false; // ya saltó el festejo de este Hoyo
 
   const putting = (): boolean => club === PUTTER;
+  // La música acompaña: tranquila al apuntar, casi callada al pegar, sin batería en el green y completa con la pelota en el aire.
+  const moodOf = (p: Phase): Tune => (p === 'loading' ? 'travel' : p === 'swing' ? (putting() ? 'putt' : 'swing') : p === 'aim' ? (putting() ? 'green' : 'aim') : p === 'flight' && putting() ? 'green' : 'full');
   const go = (p: Phase): void => {
     phase = p;
     clock = 0;
+    audio.mood(moodOf(p));
   };
 
   function refreshAim(): void {
@@ -234,6 +238,7 @@ export function startGolf(root: HTMLElement): void {
     const next = clamp(club + d, 0, PUTTER);
     if (next === club) return;
     club = next;
+    audio.mood(moodOf(phase));
     audio.play('club', 0.5);
     centerView();
     refreshAim();

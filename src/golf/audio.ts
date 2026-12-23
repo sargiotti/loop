@@ -1,6 +1,11 @@
-// Sonidos del golf, hechos por código. La música y el resto llegan en G-04. Respeta el volumen y el silencio de Loop.
+// Sonidos y música del golf, hechos por código. Respeta los volúmenes y el silencio de Loop.
 import { filter, loopLevel, rng, seamless, shot } from '../audio/synth';
+import { touchEnabled } from '../input/touch';
 import { readPref, writePref } from '../prefs';
+import { quality } from '../render/quality';
+import { createGolfMusic, recordings } from './music';
+import type { GolfMusic, Mood, Sounds } from './music';
+import type { PieceId } from './music-score';
 
 const TAU = Math.PI * 2;
 const SR = 44100;
@@ -88,7 +93,15 @@ export function strikeLayers(o: Strike): [name: GolfSound, gain: number, rate: n
   return out;
 }
 
-export function createGolfAudio() {
+const AHEAD = 1.5; // s de música agendados por adelantado
+const AHEAD_LOADING = 7; // mientras se arma el Hoyo el navegador se traba: la música ya quedó escrita
+const MUSIC_GAIN = 1.4;
+const stored = (key: string): number => {
+  const v = parseFloat(readPref(key) ?? '');
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.8;
+};
+
+export function createGolfAudio(tune: PieceId) {
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
   const buffers = new Map<GolfSound, AudioBuffer>();
@@ -101,22 +114,51 @@ export function createGolfAudio() {
     const f = filter(SR);
     return loopLevel(seamless(SR * 6, SR, () => f(r(), 520, 0.6).low));
   };
+  // La música: se graba al final, y empieza sola cuando está lista y ya hubo un toque.
+  const recording = recordings(tune);
+  let sounds: Sounds | null = null;
+  let music: GolfMusic | null = null;
+  let mood: Mood = 'full';
+  let musicVolume = stored('loop.musicVolume'); // la misma de los karts
+  const pump = (): void => void (ctx?.state === 'running' && music?.pump(ctx.currentTime + (mood === 'travel' ? AHEAD_LOADING : AHEAD)));
+  const startMusic = (): void => {
+    if (!ctx || !master || !sounds || music) return;
+    music = createGolfMusic(ctx, master, sounds, quality.level === 'low' || touchEnabled(), musicVolume ** 2 * MUSIC_GAIN);
+    music.setMood(mood);
+    music.start(tune);
+    pump();
+    setInterval(pump, 250);
+  };
   const prepare = (): void => {
     const next = todo.shift();
     if (next) ready.set(next[0], next[1]());
     else if (!waves) waves = makeWaves();
-    else return;
+    else {
+      const step = recording.next();
+      if (step.done) {
+        sounds = step.value;
+        return startMusic();
+      }
+    }
     setTimeout(prepare, 30);
   };
   setTimeout(prepare, 200);
-  const stored = parseFloat(readPref('loop.volume') ?? '');
-  let volume = Number.isFinite(stored) ? Math.max(0, Math.min(1, stored)) : 0.8;
+  let volume = stored('loop.volume');
   let muted = readPref('loop.muted') === '1';
-  const level = (): number => (muted || document.hidden ? 0 : volume * volume);
-  const apply = (): void => void (ctx && master?.gain.setTargetAtTime(level(), ctx.currentTime, 0.03));
+  const off = (): boolean => muted || document.hidden;
+  const level = (): number => (off() ? 0 : volume * volume);
+  // En silencio o con la pestaña tapada se duerme todo: la música sigue después desde donde estaba.
+  const apply = (): void => {
+    if (!ctx) return;
+    master?.gain.setTargetAtTime(level(), ctx.currentTime, 0.03);
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = off() ? 'ambient' : 'playback'; // que el modo silencio del iPhone no calle el juego
+    if (!off()) void ctx.resume().catch(() => {});
+    else setTimeout(() => void (off() && ctx?.suspend().catch(() => {})), 250);
+  };
 
   const start = (): void => {
-    if (ctx) return void (ctx.state === 'suspended' && ctx.resume().catch(() => {}));
+    if (ctx) return void (ctx.state !== 'running' && !off() && ctx.resume().catch(() => {}));
     try {
       ctx = new AudioContext();
       const c = ctx;
@@ -147,6 +189,8 @@ export function createGolfAudio() {
       sea.connect(g).connect(master);
       sea.start();
       lfo.start();
+      apply();
+      startMusic();
     } catch (e) {
       console.warn('golf audio off', e);
     }
@@ -157,7 +201,7 @@ export function createGolfAudio() {
   return {
     play(name: GolfSound, gain = 1, rate = 1): void {
       const b = buffers.get(name);
-      if (!ctx || !master || !b || gain <= 0.01) return;
+      if (!ctx || !master || !b || gain <= 0.01 || off()) return;
       const s = ctx.createBufferSource();
       s.buffer = b;
       s.playbackRate.value = rate;
@@ -167,7 +211,21 @@ export function createGolfAudio() {
       s.start();
     },
     strike(o: Strike): void {
+      music?.duck();
       for (const l of strikeLayers(o)) this.play(...l);
+    },
+    // En qué anda el juego: suma o saca instrumentos.
+    mood(m: Mood): void {
+      mood = m;
+      music?.setMood(m);
+      if (m === 'travel') pump();
+    },
+    get musicVolume() {
+      return musicVolume;
+    },
+    setMusicVolume(v: number): void {
+      writePref('loop.musicVolume', String((musicVolume = v)));
+      music?.setVolume(v * v * MUSIC_GAIN);
     },
     get muted() {
       return muted;
