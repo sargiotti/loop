@@ -1,0 +1,257 @@
+// Física de la pelota (G-01): vuelo con aire y viento, pique, rodada, corriente, palmeras y copa. Paso fijo y sin azar.
+import { clamp, YARD } from './hole';
+import type { Hole, Surface } from './hole';
+
+export const DT = 1 / 120;
+export const BALL_R = 0.03;
+export const CUP_R = 0.13; // m: más grande que la real, para que se vea y entre
+const G = 9.8;
+const DRAG = 0.0042; // 1/m
+const WIND = 1.5; // cuánto más que en la realidad se siente el viento
+const CURVE = 2.4; // m/s² de costado con el efecto a tope
+const POLE_R = 0.05;
+const POLE_H = 2.4;
+
+// rebote, lo que conserva de velocidad al picar, y freno al rodar (en g)
+export const GROUND: Record<Surface, { bounce: number; keep: number; roll: number }> = {
+  tee: { bounce: 0.36, keep: 0.55, roll: 0.2 },
+  green: { bounce: 0.3, keep: 0.5, roll: 0.075 },
+  fringe: { bounce: 0.3, keep: 0.5, roll: 0.13 },
+  fairway: { bounce: 0.36, keep: 0.55, roll: 0.2 },
+  rough: { bounce: 0.2, keep: 0.38, roll: 0.75 },
+  sand: { bounce: 0.12, keep: 0.28, roll: 1.1 },
+  bunker: { bounce: 0, keep: 0.08, roll: 2.6 },
+  stream: { bounce: 0, keep: 0, roll: 9 },
+  water: { bounce: 0, keep: 0, roll: 9 },
+};
+
+export type BallMode = 'air' | 'roll' | 'float' | 'rest' | 'holed' | 'lost';
+export type BallEvent = { kind: 'bounce'; speed: number; surface: Surface } | { kind: 'tree' | 'pole' | 'splash' | 'cup' | 'lip' | 'bank'; speed: number };
+export interface Ball {
+  mode: BallMode;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  top: number; // -1..1: efecto hacia adelante (+) o hacia atrás (-); se gasta en los piques
+  side: number; // -1..1 (+ = derecha)
+  t: number; // s desde el golpe
+  drift: number; // avance por la corriente, 0..1
+}
+export interface Wind { x: number; z: number } // m/s
+
+export const createBall = (x: number, y: number, z: number): Ball => ({ mode: 'rest', x, y: y + BALL_R, z, vx: 0, vy: 0, vz: 0, top: 0, side: 0, t: 0, drift: 0 });
+
+const n = { x: 0, y: 1, z: 0 };
+
+function fly(b: Ball, wind: Wind): void {
+  const rx = b.vx - wind.x * WIND;
+  const rz = b.vz - wind.z * WIND;
+  const k = DRAG * Math.hypot(rx, b.vy, rz);
+  const h = Math.hypot(b.vx, b.vz) || 1;
+  const c = b.side * CURVE * Math.min(1, b.t / 1.2);
+  b.vx += (-k * rx - (b.vz / h) * c) * DT;
+  b.vz += (-k * rz + (b.vx / h) * c) * DT;
+  b.vy += (-k * b.vy - G) * DT;
+  b.x += b.vx * DT;
+  b.y += b.vy * DT;
+  b.z += b.vz * DT;
+}
+
+// Velocidad de salida para que, sin viento y en llano, pique a `carry` metros.
+export function launchSpeed(carry: number, loft: number): number {
+  const range = (v: number): number => {
+    const b: Ball = { ...createBall(0, 0, 0), mode: 'air', vx: v * Math.cos(loft), vy: v * Math.sin(loft) };
+    for (let i = 0; i < 3000 && b.y >= 0; i++) fly(b, { x: 0, z: 0 });
+    return b.x;
+  };
+  let [lo, hi] = [0, 220];
+  for (let i = 0; i < 22; i++) {
+    const mid = (lo + hi) / 2;
+    range(mid) < carry ? (lo = mid) : (hi = mid);
+  }
+  return hi;
+}
+// Velocidad para que en un green llano ruede `d` metros.
+export const puttSpeed = (d: number): number => Math.sqrt(2 * GROUND.green.roll * G * d);
+
+function hitTrees(b: Ball, hole: Hole, emit: (e: BallEvent) => void): void {
+  for (const t of hole.trees) {
+    const dx = b.x - t.x;
+    const dz = b.z - t.z;
+    const d = Math.hypot(dx, dz);
+    if (d > t.r + 0.5) continue;
+    const y = b.y - t.y;
+    const speed = Math.hypot(b.vx, b.vy, b.vz);
+    if (d < 0.32 && y < t.h) {
+      const out = (b.vx * dx + b.vz * dz) / (d || 1);
+      if (out < 0) {
+        b.vx = (b.vx - (1.5 * out * dx) / (d || 1)) * 0.45;
+        b.vz = (b.vz - (1.5 * out * dz) / (d || 1)) * 0.45;
+        emit({ kind: 'tree', speed });
+      }
+    } else if (Math.hypot(d, (y - t.h) * 1.6) < t.r) {
+      // La copa frena: la pelota cae cerca en vez de atravesarla.
+      const k = Math.exp(-5.5 * DT);
+      if (speed > 9 && b.t > 0.15) emit({ kind: 'tree', speed });
+      b.vx *= k;
+      b.vz *= k;
+      b.vy *= k;
+    }
+  }
+}
+
+function hitPole(b: Ball, hole: Hole, emit: (e: BallEvent) => void): void {
+  const dx = b.x - hole.pin.x;
+  const dz = b.z - hole.pin.z;
+  const d = Math.hypot(dx, dz);
+  if (d > POLE_R + BALL_R || b.y - hole.pin.y > POLE_H) return;
+  const out = (b.vx * dx + b.vz * dz) / (d || 1);
+  const speed = Math.hypot(b.vx, b.vz);
+  if (out >= 0 || speed < 3) return;
+  b.vx = (b.vx - (1.7 * out * dx) / (d || 1)) * 0.22;
+  b.vz = (b.vz - (1.7 * out * dz) / (d || 1)) * 0.22;
+  b.vy *= 0.5;
+  emit({ kind: 'pole', speed });
+}
+
+export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) => void): void {
+  if (b.mode === 'rest' || b.mode === 'holed' || b.mode === 'lost') return;
+  b.t += DT;
+  if (b.mode === 'float') return drift(b, hole, emit);
+
+  if (b.mode === 'air') {
+    fly(b, wind);
+    hitTrees(b, hole, emit);
+  }
+  hitPole(b, hole, emit);
+  const s = hole.surface(b.x, b.z);
+  const ground = hole.height(b.x, b.z);
+  if (s === 'water' && b.y < BALL_R) {
+    b.mode = 'lost';
+    emit({ kind: 'splash', speed: Math.hypot(b.vx, b.vy, b.vz) });
+    return;
+  }
+  if (s === 'stream') {
+    const near = nearestStream(hole, b.x, b.z);
+    if (b.y < near.y + BALL_R) {
+      emit({ kind: 'splash', speed: Math.hypot(b.vx, b.vy, b.vz) });
+      b.mode = 'float';
+      b.drift = near.u;
+      b.vx = b.vy = b.vz = 0;
+      return;
+    }
+  }
+  const mat = GROUND[s];
+  const dPin = Math.hypot(b.x - hole.pin.x, b.z - hole.pin.z);
+
+  if (b.mode === 'air') {
+    if (b.y > ground + BALL_R) return;
+    hole.normal(b.x, b.z, n);
+    b.y = ground + BALL_R;
+    const vn = b.vx * n.x + b.vy * n.y + b.vz * n.z;
+    if (vn >= 0) return;
+    // Cae directo adentro.
+    if (dPin < CUP_R && Math.hypot(b.vx, b.vz) < 9) return holeOut(b, hole, emit);
+    let [tx, ty, tz] = [b.vx - n.x * vn, b.vy - n.y * vn, b.vz - n.z * vn];
+    const vt = Math.hypot(tx, ty, tz) || 1e-6;
+    // El pasto le saca más a la que llega rápida y rasante; el efecto agrega o quita según lo fuerte que pica.
+    const keep = mat.keep / (1 + vt / 60);
+    const grip = mat.keep * Math.min(9, -vn) * (b.top > 0 ? 0.42 : 0.62) * b.top;
+    const after = clamp(vt * keep + grip, s === 'green' || s === 'fringe' ? -3.2 : -0.6, 60);
+    tx *= after / vt;
+    ty *= after / vt;
+    tz *= after / vt;
+    b.top *= 0.42;
+    b.side *= 0.2;
+    const up = -vn * mat.bounce * (1 - Math.min(0.45, -vn / 60));
+    emit({ kind: 'bounce', speed: -vn, surface: s });
+    if (up < 0.75) {
+      b.mode = 'roll';
+      [b.vx, b.vy, b.vz] = [tx, ty, tz];
+    } else [b.vx, b.vy, b.vz] = [tx + n.x * up, ty + n.y * up, tz + n.z * up];
+    return;
+  }
+
+  // Rodando
+  hole.normal(b.x, b.z, n);
+  const speed = Math.hypot(b.vx, b.vz);
+  if (dPin < CUP_R) {
+    if (speed < 2.7) return holeOut(b, hole, emit);
+    if (b.drift === 0) {
+      b.drift = 1; // pasó por encima: una sola corbata por golpe
+      const side = (b.vx * (hole.pin.z - b.z) - b.vz * (hole.pin.x - b.x)) / (speed * CUP_R);
+      const a = -side * 0.35;
+      [b.vx, b.vz] = [(b.vx * Math.cos(a) - b.vz * Math.sin(a)) * 0.8, (b.vx * Math.sin(a) + b.vz * Math.cos(a)) * 0.8];
+      emit({ kind: 'lip', speed });
+    }
+  }
+  const gx = (n.x * n.y * G * 5) / 7;
+  const gz = (n.z * n.y * G * 5) / 7;
+  const brake = mat.roll * G * DT;
+  if (speed < brake + 0.012 && Math.hypot(gx, gz) < mat.roll * G) {
+    b.vx = b.vz = b.vy = 0;
+    b.mode = 'rest';
+    b.y = ground + BALL_R;
+    return;
+  }
+  const f = Math.max(0, 1 - brake / Math.max(speed, 1e-6));
+  b.vx = b.vx * f + gx * DT;
+  b.vz = b.vz * f + gz * DT;
+  b.x += b.vx * DT;
+  b.z += b.vz * DT;
+  const next = hole.height(b.x, b.z);
+  const fall = b.y - BALL_R - next;
+  if (fall > 0.06 + speed * DT * 0.6) {
+    b.mode = 'air'; // saltó de un borde
+    b.vy = -(b.vx * n.x + b.vz * n.z) / n.y;
+  } else {
+    b.vy = (next + BALL_R - b.y) / DT;
+    b.y = next + BALL_R;
+  }
+}
+
+// La corriente la lleva río abajo. Al pasar frente al banco de arena la deja ahí; si cayó más abajo, se va al mar.
+function drift(b: Ball, hole: Hole, emit: (e: BallEvent) => void): void {
+  const path = hole.streamPath;
+  const { bank, speed } = hole.def.stream!;
+  const [bx, bz] = [bank[0] * YARD, -bank[1] * YARD];
+  const stop = nearestStream(hole, bx, bz).u;
+  const beach = b.drift >= stop && b.drift < stop + 0.06;
+  const i = Math.min(path.length - 2, Math.floor(b.drift * (path.length - 1)));
+  const [a, c] = [path[i], path[i + 1]];
+  const len = Math.hypot(c.x - a.x, c.z - a.z) || 1;
+  if (beach) {
+    // Se arrima a la orilla, cada vez más despacio
+    const d = Math.hypot(bx - b.x, bz - b.z);
+    const step = Math.min(d, clamp(d * 0.9, 0.5, speed) * DT);
+    b.x += ((bx - b.x) / (d || 1)) * step;
+    b.z += ((bz - b.z) / (d || 1)) * step;
+    if (d < 0.05) {
+      b.mode = 'rest';
+      b.y = hole.height(b.x, b.z) + BALL_R;
+      return emit({ kind: 'bank', speed: 0 });
+    }
+  } else {
+    b.drift = Math.min(1, b.drift + (speed * DT) / len / (path.length - 1));
+    const u = b.drift * (path.length - 1) - i;
+    const k = 1 - Math.exp(-1.4 * DT); // de a poco hacia el medio
+    b.x += (a.x + (c.x - a.x) * u - b.x) * k + ((c.x - a.x) / len) * speed * DT;
+    b.z += (a.z + (c.z - a.z) * u - b.z) * k + ((c.z - a.z) / len) * speed * DT;
+    if (b.drift >= 1) b.mode = 'lost';
+  }
+  b.y = Math.max(a.y, hole.height(b.x, b.z)) + BALL_R + 0.02 * Math.sin(b.t * 5);
+}
+
+function holeOut(b: Ball, hole: Hole, emit: (e: BallEvent) => void): void {
+  b.mode = 'holed';
+  [b.x, b.y, b.z] = [hole.pin.x, hole.pin.y - 0.1, hole.pin.z];
+  emit({ kind: 'cup', speed: Math.hypot(b.vx, b.vz) });
+}
+
+function nearestStream(hole: Hole, x: number, z: number): { u: number; y: number } {
+  let [best, at] = [Infinity, 0];
+  hole.streamPath.forEach((p, i) => {
+    const d = Math.hypot(p.x - x, p.z - z);
+    if (d < best) [best, at] = [d, i];
+  });
+  return { u: at / (hole.streamPath.length - 1), y: hole.streamPath[at].y };
+}

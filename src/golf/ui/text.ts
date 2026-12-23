@@ -1,0 +1,23 @@
+import { t } from '../../ui/strings';
+import type { StringKey } from '../../ui/strings';
+import { CLUBS } from '../sim/clubs';
+import type { Surface } from '../sim/hole';
+import type { ScoreTerm } from '../sim/round';
+
+const LIE: Record<Surface, StringKey> = {
+  tee: 'golfTee', green: 'golfGreen', fringe: 'golfFringe', fairway: 'golfFairway', rough: 'golfRough', bunker: 'golfBunker', sand: 'golfSand', stream: 'golfStream', water: 'golfWater',
+};
+const TERM: Record<ScoreTerm, StringKey> = {
+  ace: 'golfAce', albatross: 'golfAlbatross', eagle: 'golfEagle', birdie: 'golfBirdie', par: 'golfParTerm', bogey: 'golfBogey', double: 'golfDouble', over: 'golfOver',
+};
+const HOLE: Record<string, StringKey> = { orilla: 'golfOrilla', galeon: 'golfGaleon', arroyo: 'golfArroyo' };
+
+export const lieName = (s: Surface): string => t(LIE[s]);
+export const holeName = (id: string): string => t(HOLE[id] ?? 'golfHole');
+export const termName = (term: ScoreTerm, over: number): string => t(TERM[term]).replace('{n}', `+${over}`);
+export function clubName(i: number): string {
+  const { id } = CLUBS[i];
+  if (id === 'PW' || id === 'SW' || id === 'PT') return t(`golf${id}`);
+  return t(id[1] === 'W' ? 'golfWood' : 'golfIron').replace('{n}', id[0]);
+}
+export const toPar = (d: number): string => (d === 0 ? t('golfEven') : d > 0 ? `+${d}` : `−${-d}`);

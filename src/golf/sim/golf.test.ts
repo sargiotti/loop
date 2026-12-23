@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { buildHole, YARD } from './hole';
+import { ISLA_HOLES } from './holes';
+import { advance, reach, recover, startHole, strike, suggest } from './round';
+import { PUTTER } from './clubs';
+import { cursorAt, judge, swingConfig } from './swing';
+import type { PlayState } from './round';
+
+const holes = ISLA_HOLES.map(buildHole);
+const run = (s: PlayState): void => {
+  for (let i = 0; i < 4000 && advance(s, 1 / 60, () => {}); i++);
+};
+const perfect = judge(0, 1);
+
+describe('barra', () => {
+  it('sube, vuelve y sigue de largo si no se toca', () => {
+    expect(cursorAt(0).x).toBe(0);
+    expect(cursorAt(swingConfig.upTime).x).toBeCloseTo(1);
+    expect(cursorAt(swingConfig.upTime + swingConfig.downTime).x).toBeCloseTo(0);
+    expect(cursorAt(99999).going).toBe('done');
+  });
+  it('temprano sale a la izquierda, tarde a la derecha, y justo sale recto', () => {
+    expect(judge(0.06, 1).angle).toBeLessThan(0);
+    expect(judge(-0.06, 1).angle).toBeGreaterThan(0);
+    expect(judge(0.01, 1)).toMatchObject({ quality: 'perfect', angle: 0, power: 1 });
+  });
+});
+
+describe('hoyos', () => {
+  it.each(holes.map((h) => [h.def.id, h] as const))('%s: salida, ruta y bandera donde corresponden', (_, h) => {
+    expect(h.surface(h.tee.x, h.tee.z)).toBe('tee');
+    expect(h.surface(h.pin.x, h.pin.z)).toBe('green');
+    for (const [x, y] of h.def.route) expect(h.surface(x * YARD, -y * YARD)).toBe('fairway');
+  });
+  it('al mar: un Golpe más y se repite; al arroyo: la corriente la deja en el banco de arena', () => {
+    const at = (s: PlayState, x: number, y: number): void => void Object.assign(s.ball, { mode: 'air', x: x * YARD, z: -y * YARD, y: 12, vx: 0, vy: 0, vz: 0 });
+    const sea = startHole(holes[1], 1);
+    strike(sea, { heading: 0, club: 5, power: 1, top: 0, side: 0, impact: perfect });
+    at(sea, 95, 285);
+    run(sea);
+    expect(sea.ball.mode).toBe('lost');
+    recover(sea);
+    expect(sea.strokes).toBe(2);
+    expect(Math.hypot(sea.ball.x - sea.hole.tee.x, sea.ball.z - sea.hole.tee.z)).toBeLessThan(0.1);
+    const river = startHole(holes[2], 1);
+    strike(river, { heading: 0, club: 5, power: 1, top: 0, side: 0, impact: perfect });
+    at(river, 110, 268);
+    run(river);
+    expect(river.ball.mode).toBe('rest');
+    expect(Math.hypot(river.ball.x - 220 * YARD, river.ball.z + 221 * YARD)).toBeLessThan(1);
+    expect(river.strokes).toBe(1);
+  });
+  // Un Jugador que sigue la sugerencia y clava todo tiene que andar cerca del Par, con cualquier viento.
+  it.each(holes.map((h) => [h.def.id, h] as const))('%s: se juega siguiendo la sugerencia', (_, h) => {
+    for (let seed = 1; seed <= 6; seed++) {
+      const s = startHole(h, seed);
+      while (s.ball.mode !== 'holed' && s.strokes < 12) {
+        const a = suggest(s);
+        const power = Math.min(1, a.distance / reach(s, a.club) + (a.club === PUTTER ? 0.06 : 0));
+        strike(s, { heading: a.heading, club: a.club, power, top: 0, side: 0, impact: perfect });
+        run(s);
+        recover(s);
+      }
+      expect(s.strokes).toBeLessThanOrEqual(h.def.par + 1);
+    }
+  });
+});
