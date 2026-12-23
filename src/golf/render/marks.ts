@@ -31,9 +31,12 @@ export function createMarks(scene: THREE.Scene) {
   const dotGeo = new THREE.BufferGeometry();
   const dotPos = new THREE.BufferAttribute(new Float32Array(DOTS * 3), 3);
   dotGeo.setAttribute('position', dotPos);
-  const dotMat = new THREE.PointsMaterial({ color: 0xffffff, sizeAttenuation: false, transparent: true, opacity: 0.8, depthWrite: false });
+  const dotMat = new THREE.PointsMaterial({ color: 0xffffff, sizeAttenuation: false, transparent: true, opacity: 0.9, depthWrite: false });
   dotMat.onBeforeCompile = (s) => {
-    s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.a *= 1.0 - smoothstep(0.36, 0.5, length(gl_PointCoord - 0.5));'); // redondos
+    // Redondos y con un borde azul: contra una nube, el blanco solo no se veía.
+    s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', `float r = length(gl_PointCoord - 0.5);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1, 0.17, 0.42), smoothstep(0.27, 0.34, r));
+      diffuseColor.a *= 1.0 - smoothstep(0.42, 0.5, r);`);
   };
   const dots = new THREE.Points(dotGeo, dotMat);
   dots.frustumCulled = false;
@@ -109,7 +112,8 @@ export function createMarks(scene: THREE.Scene) {
       dots.visible = p !== null && !struck;
       if (!p) return;
       lay(target, hole, ground, p.x, p.z, 0.04);
-      const count = Math.min(DOTS, p.path.length);
+      // En un celular el recorrido por el aire se ve casi derecho y los puntitos se encimaban.
+      const count = Math.min(innerWidth < 600 && !putting ? 15 : DOTS, p.path.length);
       for (let i = 0; i < count; i++) {
         const q = p.path[Math.floor((i * (p.path.length - 1)) / Math.max(1, count - 1))];
         dotPos.setXYZ(i, q[0], q[1] + (putting ? 0.03 : 0), q[2]);
@@ -118,7 +122,7 @@ export function createMarks(scene: THREE.Scene) {
       dotGeo.setDrawRange(1, count - 1);
     },
     update(s: { ball: Ball; x: number; y: number; z: number }, hole: Hole, ground: Ground, camera: THREE.Camera, time: number, putting: boolean): void {
-      dotMat.size = 4.5 * px.value;
+      dotMat.size = (innerWidth < 600 ? 5.4 : 6.5) * px.value;
       // Cerca del piso se apoya en el suelo que se ve, no en el de la física.
       const real = hole.height(s.x, s.z);
       const seen = (ground(s.x, s.z) - real) * (1 - Math.min(1, Math.max(0, s.y - real - 0.3) / 1.7));

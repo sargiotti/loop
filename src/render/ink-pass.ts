@@ -63,6 +63,17 @@ float bend(float wa, float wc, float wb) {
   return max(0.0, abs(sb - sa) - GRAZE * graze) * k;
 }
 
+#ifdef COMIC
+uniform float weight; // grosor de la línea de afuera, en texeles
+uniform vec2 toLight; // hacia dónde está el sol en la pantalla
+#endif
+
+// 1/z: lineal en lo que guarda la profundidad, sin dividir.
+float nearness(vec2 uv) {
+  float zn = texture2D(tDepth, uv).x * 2.0 - 1.0;
+  return (cameraFar + cameraNear - zn * (cameraFar - cameraNear)) / (2.0 * cameraNear * cameraFar);
+}
+
 float viewZ(vec2 uv) {
   float d = texture2D(tDepth, uv).x;
   float zn = d * 2.0 - 1.0;
@@ -79,6 +90,62 @@ void main() {
   vec2 uvR = uvC + vec2(span.y / inkSize.x, 0.0);
   vec2 uvU = uvC + vec2(0.0, span.y / inkSize.y);
   vec2 uvD = uvC - vec2(0.0, span.x / inkSize.y);
+  #ifdef COMIC
+  // Trazo de dibujo. La línea de afuera va por fuera de lo que está adelante: gruesa del lado de la sombra, fina del lado del sol,
+  // y más liviana a lo lejos. Se busca en ocho direcciones dónde está lo que tapa a este punto, a varias distancias: con una sola,
+  // lo delgado (el palo, un poste) quedaba con una línea despegada.
+  float zc = viewZ(uvC);
+  float wc = 1.0 / zc;
+  vec4 here = texture2D(tNormal, uvC);
+  float edge = 0.0;
+  vec3 ink = inkColor;
+  if (zc < fadeDistance || zc > cameraFar * 0.99) {
+    float reach = weight * mix(1.0, 0.34, smoothstep(8.0, 110.0, zc));
+    vec2 from = vec2(0.0);
+    for (int i = 0; i < 4; i++) {
+      vec2 d = i == 0 ? vec2(1.0, 0.0) : i == 1 ? vec2(0.0, 1.0) : i == 2 ? vec2(0.7071, 0.7071) : vec2(-0.7071, 0.7071);
+      float side = 0.72 * dot(d, toLight);
+      // Si lo que tapa está hacia el sol, este punto queda del lado de la sombra.
+      vec2 far = max(vec2(1.0), reach * vec2(1.0 - side, 1.0 + side));
+      for (int k = 0; k < RINGS; k++) {
+        vec2 step = k == 0 ? far : k == 1 ? max(vec2(1.0), far * 0.5) : far + 1.0;
+        vec2 pa = floor(-d * step.x + 0.5);
+        vec2 pb = floor(d * step.y + 0.5);
+        float wa = nearness(uvC + pa / inkSize);
+        float wb = nearness(uvC + pb / inkSize);
+        float la = length(pa);
+        float lb = length(pb);
+        float sa = (wc - wa) / la;
+        float sb = (wb - wc) / lb;
+        float graze = sa * sb > 0.0 ? min(abs(sa), abs(sb)) : 0.0;
+        float rise = (sb - sa - graze) * min(la, lb) * zc; // positivo: algo más cerca de un lado
+        // En el texel de más afuera el trazo queda a medias y el borde no se ve escalonado.
+        float e = smoothstep(0.05, 0.11, rise) * (k == 2 ? 0.45 : 1.0);
+        if (e > edge) {
+          edge = e;
+          from = wb > wa ? pb : pa;
+        }
+      }
+    }
+    // Una loma contra otra no lleva línea: solo las cosas (el terreno va marcado con alfa 0).
+    // Y la orilla contra el agua, apenas insinuada.
+    if (edge > 0.0 && texture2D(tNormal, uvC + from / inkSize).a < 0.5) edge *= here.a < 0.5 ? 0.0 : 0.35;
+    vec3 own = edge > 0.0 ? texture2D(tColor, uvC + from * 1.35 / inkSize).rgb : col.rgb;
+    // Los pliegues de adentro: finos y solo donde el quiebre es fuerte, para que el trazo termine en punta.
+    if (zc < 42.0 && edge < 0.8 && here.a > 0.5) {
+      vec3 nc = here.xyz * 2.0 - 1.0;
+      float bent = 1.0 - min(min(dot(nc, texture2D(tNormal, uvL).xyz * 2.0 - 1.0), dot(nc, texture2D(tNormal, uvR).xyz * 2.0 - 1.0)),
+        min(dot(nc, texture2D(tNormal, uvU).xyz * 2.0 - 1.0), dot(nc, texture2D(tNormal, uvD).xyz * 2.0 - 1.0)));
+      float inner = smoothstep(normalThreshold * 1.15, normalThreshold * 2.6, bent) * (1.0 - smoothstep(18.0, 42.0, zc)) * 0.8;
+      if (inner > edge) {
+        edge = inner;
+        own = col.rgb;
+      }
+    }
+    // Tinta de color: un tono muy oscuro de lo que dibuja, no negro.
+    ink = mix(inkColor, own * own / max(max(own.r, max(own.g, own.b)), 1e-3) * 0.22, 0.6);
+  }
+  #else
 
   float zc = viewZ(uvC);
   float zl = viewZ(uvL);
@@ -107,6 +174,8 @@ void main() {
   float nEdge = sky ? 0.0 : smoothstep(normalThreshold, normalThreshold * 1.8, nDiff);
 
   float edge = max(dEdge, nEdge);
+  vec3 ink = inkColor;
+  #endif
   edge *= 1.0 - smoothstep(fadeDistance * 0.5, fadeDistance, zc);
   edge *= 1.0 - smoothstep(fogRange.x, fogRange.y, zc * FOG_LOW); // lo que la niebla tapa no conserva su contorno
 
@@ -116,7 +185,7 @@ void main() {
   shade *= 1.0 - smoothstep(fogRange.x, fogRange.y, zc * FOG_LOW);
   col.rgb *= mix(vec3(1.0), aoTint, shade);
   #endif
-  col.rgb = mix(col.rgb, inkColor, clamp(edge * intensity, 0.0, 1.0));
+  col.rgb = mix(col.rgb, ink, clamp(edge * intensity, 0.0, 1.0));
 
   // Aire iluminado: mirando hacia la luz, lo lejano se llena de su color.
   if (zc < cameraFar * 0.99) {
@@ -150,6 +219,7 @@ void main() {
 export interface InkPass {
   look: Look; // luz de pantalla de la Pista
   scale: number; // resolución de la escena contra la del canvas
+  toLight: THREE.Vector3; // hacia el sol, para el trazo de cómic
   render(): void;
 }
 
@@ -159,8 +229,9 @@ export function createInkPass(
   camera: THREE.PerspectiveCamera,
   color = INK_COLOR,
   scale = quality.inkScale,
+  comic?: { weight: number; reach: number }, // trazo de dibujo: px CSS de la línea de afuera en una pantalla de 720 de alto, y m hasta donde llega
 ): InkPass {
-  const pass: InkPass = { look: LOOKS.base, scale, render };
+  const pass: InkPass = { look: LOOKS.base, scale, toLight: new THREE.Vector3(0, 1, 0), render };
   const size = new THREE.Vector2();
   renderer.getDrawingBufferSize(size);
   const scaled = (v: number): number => Math.max(1, Math.round(v * pass.scale));
@@ -208,7 +279,7 @@ export function createInkPass(
   const lightPass = createLightPass(renderer, colorTarget.texture, normalTarget.texture, depthTexture);
   const toView = new THREE.Vector3();
   const quadMaterial = new THREE.ShaderMaterial({
-    defines: lightPass.ao ? { AO: 1 } : {},
+    defines: { ...(lightPass.ao && { AO: 1 }), ...(comic && { COMIC: 1, RINGS: quality.level === 'low' ? 2 : 3 }) },
     vertexShader: VERT,
     fragmentShader: FRAG,
     depthTest: false,
@@ -219,6 +290,8 @@ export function createInkPass(
       tDepth: { value: depthTexture },
       inkSize: { value: new THREE.Vector2() },
       span: { value: new THREE.Vector2() },
+      weight: { value: 1 },
+      toLight: { value: new THREE.Vector2() },
       fogRange: { value: new THREE.Vector2() },
       cameraNear: { value: camera.near },
       cameraFar: { value: camera.far },
@@ -339,7 +412,15 @@ export function createInkPass(
     u.intensity.value = inkConfig.intensity;
     u.depthThreshold.value = inkConfig.depthThreshold;
     u.normalThreshold.value = inkConfig.normalThreshold;
-    u.fadeDistance.value = inkConfig.fadeDistance;
+    u.fadeDistance.value = comic?.reach ?? inkConfig.fadeDistance;
+    if (comic) {
+      u.intensity.value = 1;
+      // El dibujo se achica con la pantalla y la línea también: en un teléfono, el mismo grosor se comía lo delgado.
+      const small = THREE.MathUtils.clamp(Math.min(size.x, size.y) / renderer.getPixelRatio() / 720, 0.68, 1.25);
+      u.weight.value = comic.weight * small * renderer.getPixelRatio() * (normalTarget.width / size.x);
+      toView.copy(pass.toLight).transformDirection(camera.matrixWorldInverse);
+      (u.toLight.value as THREE.Vector2).set(toView.x, toView.y).normalize();
+    }
     renderer.setRenderTarget(null);
     renderer.render(quadScene, quadCamera);
   }
