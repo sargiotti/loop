@@ -24,6 +24,7 @@ import { createStunts } from './stunts';
 import type { Stunts } from './stunts';
 import { createKuroScenery } from './kuro-scenery';
 import { createBahiaScenery } from './bahia-scenery';
+import { createIslaScenery } from './isla-scenery';
 import { createScenery } from './scenery';
 import { dressRoad } from './road-floor';
 import { cryptLayout } from './crypt-vault';
@@ -164,7 +165,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
   let warmed = false;
   const loadTrack = (id: string): void => {
     hitFx.setTheme(id);
-    ink.look = id === 'kuro-city' ? LOOKS.kuro : id === 'bahia-coral' ? LOOKS.bahia : id === 'nave-quemada' ? LOOKS.nave : LOOKS.base;
+    ink.look = id === 'kuro-city' ? LOOKS.kuro : id === 'bahia-coral' ? LOOKS.bahia : id === 'isla-muestra' ? LOOKS.isla : id === 'nave-quemada' ? LOOKS.nave : LOOKS.base;
     const token = ++trackToken;
     warmed = settled = false;
     hasScenery = id !== 'test-loop';
@@ -199,7 +200,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
       if (st) scene.add(st.group);
     };
     const loadScenery = async (): Promise<void> => {
-      const sc = await (id === 'kuro-city' ? createKuroScenery : id === 'bahia-coral' ? createBahiaScenery : createScenery)(track, { scene, ambient, hemi, sun, rim, renderer }, (k) => {
+      const sc = await (id === 'kuro-city' ? createKuroScenery : id === 'bahia-coral' ? createBahiaScenery : id === 'isla-muestra' ? createIslaScenery : createScenery)(track, { scene, ambient, hemi, sun, rim, renderer }, (k) => {
         if (current()) loaded.scenery = k * 0.9; // el resto: armar la ambientación
       });
       if (!current()) {
@@ -476,7 +477,7 @@ export function createScene(parent: HTMLElement, trackId: string, initialTrack: 
           const roots = [trackMesh, ...(scenery ? [scenery.group] : []), ...(stunts ? stunts.group.children.filter((o) => !['ramp', 'pendulum', 'truck', 'hazard-lines', 'bell-shadow'].includes(o.name)) : [])];
           void import('./clearance').then(({ createClearanceCheck }) => {
             const t0 = performance.now();
-            const hits = createClearanceCheck(track).check(roots, (o) => ['sky', 'gores', 'brazier', 'terrain-under'].includes(o.name) || !!o.userData.isOutline, 400);
+            const hits = createClearanceCheck(track).check(roots, (o) => ['sky', 'gores', 'brazier', 'terrain-under', 'haz', 'cascada'].includes(o.name) || !!o.userData.isOutline, 400);
             (window as unknown as { __clearance: unknown }).__clearance = { ms: Math.round(performance.now() - t0), hits };
             console.info('clearance', hits.length, hits);
           });

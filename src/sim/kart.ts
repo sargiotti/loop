@@ -1,6 +1,6 @@
 // Manejo arcade del kart. Puro: sin three ni DOM, determinista, solo dt.
 import type { Track, TrackQuery, TrackSample } from './track';
-import { kartWallMargin, nearestWall, onOtherRoad, queryTrack, KART_HALF_W, START_INDEX } from './track';
+import { flowAt, kartWallMargin, nearestWall, onOtherRoad, queryTrack, KART_HALF_W, START_INDEX } from './track';
 import type { KartConfig } from './kartConfig';
 import { itemConfig } from './items';
 
@@ -91,6 +91,7 @@ const LAND_TOL = 0.8; // m: por debajo del borde de una plataforma que todavía 
 const RESPAWN_RUNUP = 1.15; // × velocidad de la puerta
 const TRICK_IDLE = 0.5; // s: apretar otra vez antes de esto no cuenta (no sirve machacar el botón)
 const RAMP_CURB = 0.35; // m: el costado de una rampa más alto que esto se choca
+const BOWL_SLIP = 0.45; // 0..1: cuánta gravedad lo baja de las orillas de un cauce
 const FALL_DEPTH = 3; // m bajo el último suelo: cayó al foso
 const MIN_CLEAN_COS = Math.cos((30 * Math.PI) / 180); // aterrizaje alineado a la Pista
 const MISALIGNED_KEEP = 0.8; // velocidad que queda tras un aterrizaje desalineado
@@ -522,6 +523,20 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
     k.vz = fz * vf - fx * vl;
     k.x += k.vx * dt;
     k.z += k.vz * dt;
+    const side = track.branches[q0.branch].samples[q0.index];
+    if (side.bowl) {
+      // En el cauce la gravedad lo baja hacia el medio: a las orillas se sube con impulso.
+      const tilt = q0.gx * side.tz - q0.gz * side.tx;
+      const slip = (cfg.gravity * BOWL_SLIP * tilt) / (1 + tilt * tilt);
+      k.x -= side.tz * slip * dt;
+      k.z += side.tx * slip * dt;
+    }
+    if (q0.branch === 0 && track.flows.length) {
+      // La corriente lo lleva como una cinta: suma a su propia velocidad.
+      const push = flowAt(track, q0.s, q0.lateral) * dt;
+      k.x += side.tx * push;
+      k.z += side.tz * push;
+    }
     k.accelLong = dt > 0 ? (vf - vf0) / dt : 0;
   }
 
@@ -602,6 +617,12 @@ export function stepKart(k: KartState, rawInput: KartInput, track: Track, cfg: K
       if (k.drifting) {
         endDrift(k);
         k.driftLocked = input.drift;
+      }
+      if (q0.branch === 0 && track.flows.length) {
+        // Sale volando con el envión del agua.
+        const push = flowAt(track, q0.s, q0.lateral);
+        k.vx += trackDir.tx * push;
+        k.vz += trackDir.tz * push;
       }
     } else {
       // Velocidad vertical del suelo bajo el kart: por diferencia, salvo con un escalón (cambio de rama, costado de una

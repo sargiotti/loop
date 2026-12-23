@@ -5,6 +5,7 @@ import { createTerrain, getNaveTerrain, terrainCell } from './terrain';
 import { quality } from './quality';
 import { createKuroRoad } from './kuro-road';
 import { createBahiaRoad } from './bahia-road';
+import { createIslaRoad } from './isla-road';
 import type { Track } from '../sim/track';
 
 // Pista 3D todavía sin ambientación: la carretera sobre un piso cuadriculado cada 10 m, para juzgar escala y velocidad.
@@ -36,6 +37,7 @@ export async function createTrackMesh(id: string, track: Track): Promise<THREE.G
   if (id === 'nave-quemada') return createRoadMesh(track, getNaveTerrain(track));
   if (id === 'kuro-city') return createKuroRoad(track);
   if (id === 'bahia-coral') return createBahiaRoad(track);
+  if (id === 'isla-muestra') return createIslaRoad(track);
   if (id !== 'test-loop') return createGreybox(track);
   const group = await loadModel('test-loop.glb');
   group.traverse((o) => {

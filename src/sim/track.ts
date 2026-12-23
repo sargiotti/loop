@@ -54,6 +54,10 @@ export interface TrackData {
   hazards?: { id: string; kind: HazardKind; s: number }[];
   // Escalones entre azoteas: en `s` la principal cae `h` m a pique. `points` no los incluye; la caída se absorbe entre fade[0] y fade[1].
   drops?: { s: number; h: number; fade: [number, number] }[];
+  // Cauce: cuánto suben los bordes (m) por s; el piso es una U que se puede trepar.
+  bowl?: { s: number; h: number }[];
+  // Corriente de agua entre s[0] y s[1]: arrastra hacia adelante. `speed` m/s en el hilo, que serpentea `sway` m cada `len` m.
+  flows?: { s: [number, number]; speed: number; sway: number; len: number }[];
 }
 
 export interface TrackSample {
@@ -66,6 +70,7 @@ export interface TrackSample {
   w: number; // ancho de la Pista
   bank: number; // rad; + = baja el borde izquierdo
   slope: number; // dy/ds del tramo hacia la muestra siguiente
+  bowl?: number; // m que sube el piso en los bordes (cauce); sin esto, plano
   cliff?: boolean; // justo después de esta muestra el suelo cae a pique hasta la siguiente (escalón)
 }
 
@@ -121,6 +126,28 @@ export interface Hazard {
   half: number; // m, semiancho de la Pista
 }
 
+export interface Flow {
+  s0: number;
+  s1: number;
+  speed: number;
+  sway: number;
+  len: number;
+}
+const FLOW_EDGE = 12; // m en que la corriente toma fuerza
+const FLOW_HALF = 3.2; // m, semiancho del hilo rápido
+
+// Lateral del hilo de la corriente en `s`.
+export const flowThread = (f: Flow, s: number): number => f.sway * Math.sin(((s - f.s0) / f.len) * 2 * Math.PI);
+// Arrastre (m/s, hacia adelante) en un punto de la principal: fuerte en el hilo, un tercio contra las orillas.
+export function flowAt(track: Track, s: number, lateral: number): number {
+  for (const f of track.flows) {
+    if (s < f.s0 || s > f.s1) continue;
+    const d = (lateral - flowThread(f, s)) / FLOW_HALF;
+    return f.speed * Math.min(1, (s - f.s0) / FLOW_EDGE) * (0.33 + 0.67 * Math.exp(-d * d));
+  }
+  return 0;
+}
+
 export interface ItemSpot {
   x: number;
   y: number;
@@ -155,6 +182,7 @@ export interface Track {
   branches: Branch[];
   checkpoints: number[]; // s de inicio de cada sector, desde 0 (vacío: reparto uniforme)
   pads: BoostPad[];
+  flows: Flow[]; // corrientes de agua de la principal
   ramps: Ramp[];
   hazards: Hazard[];
   itemSpots: ItemSpot[] | null; // posiciones de las Cajas (null: por porcentaje de vuelta)
@@ -339,6 +367,10 @@ export function buildTrack(data: TrackData): Track {
   const nominal = typeof data.width === 'number' ? data.width : data.width.reduce((a, k) => a + k.w, 0) / data.width.length;
   const mainSamples = makeSamples(main.pos, true, main.ds, widthFn(data.width, sc), bankFn(data.bank, sc));
   cutDrops(mainSamples, data.drops ?? [], sc);
+  if (data.bowl) {
+    const keys = data.bowl.map((k) => ({ s: k.s * sc, v: k.h }));
+    for (const sm of mainSamples) sm.bowl = pwl(keys, sm.s);
+  }
   const branches: Branch[] = [
     {
       id: 'main', samples: mainSamples, length: main.length, closed: true, from: 0, to: main.length,
@@ -377,6 +409,7 @@ export function buildTrack(data: TrackData): Track {
     checkpoints: [],
     pads: [],
     ramps: [],
+    flows: (data.flows ?? []).map((f) => ({ s0: f.s[0] * sc, s1: f.s[1] * sc, speed: f.speed, sway: f.sway, len: f.len })),
     hazards: [],
     itemSpots: null,
     grid: null,
@@ -699,13 +732,14 @@ export function queryTrack(track: Track, x: number, z: number, hint?: number, br
   const w = lerp(sm.w, nb.w);
   const bank = lerp(sm.bank, nb.bank);
   const slope = dir > 0 ? sm.slope : nb.slope;
-  const tb = Math.tan(bank);
+  const cup = lerp(sm.bowl ?? 0, nb.bowl ?? 0) / ((w * w) / 4); // m por m² de lateral
+  const tb = Math.tan(bank) - 2 * cup * c.lateral;
   const hole = br.holes.some(([a, b]) => sBranch > a && sBranch < b);
   const ramp = bi === 0 ? rampAt(track, sBranch, c.lateral) : -1;
   const up = ramp < 0 ? 0 : track.ramps[ramp].h / (track.ramps[ramp].s1 - track.ramps[ramp].s0); // pendiente propia
   return {
     index: c.i, branch: bi, lateral: c.lateral, s,
-    y: yc - c.lateral * tb + (ramp < 0 ? 0 : up * (sBranch - track.ramps[ramp].s0)), w, bank, slope: slope + up,
+    y: yc - c.lateral * Math.tan(bank) + cup * c.lateral * c.lateral + (ramp < 0 ? 0 : up * (sBranch - track.ramps[ramp].s0)), w, bank, slope: slope + up,
     gx: (slope + up) * sm.tx - tb * sm.tz,
     gz: (slope + up) * sm.tz + tb * sm.tx,
     hole, ramp,

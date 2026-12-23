@@ -146,7 +146,8 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
       const w = p.w + (q.w - p.w) * t;
       const tp = Math.tan(p.bank);
       const tq = Math.tan(q.bank);
-      const tb = tp + (tq - tp) * t;
+      const cup = ((p.bowl ?? 0) + ((q.bowl ?? 0) - (p.bowl ?? 0)) * t) / ((w * w) / 4); // cauce en U
+      let tb = tp + (tq - tp) * t;
       // Pendiente a lo largo, con la torsión del peralte: a `lat` m del eje, un peralte que cambia también sube o baja.
       const slope = ip === iq ? p.slope : p.slope - (lat * (tq - tp)) / ds;
       let y = p.y + (ip === iq ? along * p.slope : (q.y - p.y) * u) - lat * tb;
@@ -160,6 +161,8 @@ export function createRoadSurface(id: string, track: Track): RoadSurface {
         const ql = q.y - (q.w / 2) * tq;
         y = u > v ? pr + u * (qr - pr) + v * (ql - qr) : pr + v * (pl - pr) + u * (ql - pl);
       }
+      y += cup * lat * lat;
+      tb -= 2 * cup * lat;
       out.lift = liftAt(br, bi, i, ip, iq, u, along, lat, w, x, z);
       out.y = y + out.lift;
       // Rampa con truco: la chapa tapa el asfalto y coincide con la superficie de la sim.

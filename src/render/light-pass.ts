@@ -44,6 +44,12 @@ export const LOOKS = {
     shadows: new THREE.Color(0.48, 0.505, 0.55), lights: new THREE.Color(0.508, 0.503, 0.485),
     haze: new THREE.Color(1.0, 0.9, 0.65).multiplyScalar(0.1), hazeDir: new THREE.Vector3(0.52, 0.2, -0.42).normalize(), hazeReach: 300, vignette: 0.12,
   } as Look,
+  // Mañana de selva y cueva de cristales: sol dorado, sombras turquesas. La ambientación mueve exposición y bruma al entrar.
+  isla: {
+    ...base(), ao: 0.95, aoTint: new THREE.Color(0.06, 0.1, 0.16), bloom: 0.5, threshold: 1.15, exposure: 1.06, contrast: 0.3, saturation: 1.12,
+    shadows: new THREE.Color(0.465, 0.505, 0.55), lights: new THREE.Color(0.525, 0.505, 0.465),
+    haze: new THREE.Color(1.0, 0.78, 0.42).multiplyScalar(0.2), hazeDir: new THREE.Vector3(0.5, 0.3, 0.34).normalize(), hazeReach: 220, vignette: 0.24,
+  } as Look,
 };
 
 const VERT = /* glsl */ `

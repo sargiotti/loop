@@ -95,7 +95,7 @@ export function createClearanceCheck(track: Track) {
     const dz = p.z - sm.z;
     const along = dx * sm.tx + dz * sm.tz;
     const lat = dx * sm.tz - dz * sm.tx;
-    out.set(lat, p.y - (sm.y + along * sm.slope - lat * Math.tan(sm.bank)), along);
+    out.set(lat, p.y - (sm.y + along * sm.slope - lat * Math.tan(sm.bank) + (sm.bowl ?? 0) * (Math.max(-sm.w / 2 - 1.7, Math.min(sm.w / 2 + 1.7, lat)) / (sm.w / 2)) ** 2), along);
   };
 
   // Triángulo en el mundo: devuelve la primera muestra cuyo volumen invade (o null).
@@ -109,7 +109,7 @@ export function createClearanceCheck(track: Track) {
         const sm = br.samples[i];
         if (sm.x < minX || sm.x > maxX || sm.z < minZ || sm.z > maxZ) continue;
         const reach = reachOf(br, i);
-        const tilt = reach * Math.abs(Math.tan(sm.bank)) + 1;
+        const tilt = reach * Math.abs(Math.tan(sm.bank)) + 1 + (sm.bowl ?? 0) * 1.5;
         if (minY > sm.y + tilt + CLEAR_HIGH || maxY < sm.y - tilt) continue;
         toLocal(br, i, a, loc[0]);
         toLocal(br, i, b, loc[1]);
