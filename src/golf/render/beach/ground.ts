@@ -10,9 +10,6 @@ import type { Kit } from './kit';
 
 const TILE = 32;
 const BLOCK = 2; // piezas de terreno por lado que se dibujan juntas
-export const PALETTE = {
-  rough: 0x5cb068, semi: 0x74c173, fairway: 0x98d98c, green: 0xb6e8a8, fringe: 0x82ca80, sand: 0xf5f3f1, bunker: 0xfcfaf7, bed: 0x9fe0cf, tee: 0xa8de9b,
-};
 
 export interface Fields { a: THREE.DataTexture; b: THREE.DataTexture; box: THREE.Vector4 }
 // `spots`: dónde hay plantas o cosas apoyadas, para oscurecer el suelo debajo.
@@ -57,7 +54,7 @@ export function fieldTextures(hole: Hole, spots: readonly { x: number; z: number
   }
   for (const s of spots) blot(hollow, s.x, s.z, Math.max(1.2, s.r * 1.25), 0.55);
   const y = new Float32Array(nx * nz);
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) y[j * nx + i] = hole.height(x0 + i, z0 + j);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) y[j * nx + i] = hole.top(x0 + i, z0 + j);
   return { a: make([fields.land, fields.fairway, fields.green, fields.bunker]), b: make([fields.stream, shade, y, hollow]), box: new THREE.Vector4(x0, z0, nx, nz) };
 }
 
@@ -71,25 +68,26 @@ export function terrain(hole: Hole, tex: Fields, kit: Kit): { group: THREE.Group
   const low = quality.level === 'low';
   const u = {
     uA: { value: tex.a }, uB: { value: tex.b }, uBox: { value: tex.box }, uGrass: { value: kit.grass }, uSand: { value: kit.sand }, uFoam: { value: kit.foam }, uTime: air.time,
-    uBeach: { value: hole.beach },
+    uBeach: { value: hole.mesa ? 0.9 : hole.beach }, // en las mesetas, una orla de tierra al borde del precipicio
     uTee: { value: new THREE.Vector2(hole.tee.x, hole.tee.z) },
     uCup: { value: new THREE.Vector2(hole.pin.x, hole.pin.z) },
-    ...Object.fromEntries(Object.entries(PALETTE).map(([k, c]) => [`c_${k}`, { value: v3(c) }])),
+    ...Object.fromEntries(Object.entries(kit.palette).map(([k, c]) => [`c_${k}`, { value: v3(c) }])),
   };
   // La pieza donde está el Hoyo lleva un agujero de verdad; el resto no paga ese recorte.
   const groundMat = (cup: boolean): THREE.MeshLambertMaterial => {
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    mat.customProgramCacheKey = () => `golf-ground${cup ? '-cup' : ''}`;
+    mat.customProgramCacheKey = () => `golf-ground${cup ? '-cup' : ''}${hole.mesa ? '-mesa' : ''}`;
     // Alfa 0 en el pase de normales: la tinta no marca las lomas del propio terreno, solo lo que está parado encima.
     const inkless = new THREE.MeshNormalMaterial({ transparent: true, opacity: 0, blending: THREE.NoBlending });
     mat.userData.inkNormal = inkless;
     const pierce = cup ? `\n  if (distance(vW.xz, uCup) < ${CUP_R.toFixed(3)}) discard;` : '';
-    if (cup) {
-      inkless.customProgramCacheKey = () => 'golf-ink-cup';
+    const brink = '\n  if (texture2D(uA, (vW.xz - uBox.xy + 0.5) / uBox.zw).r > 0.0) discard;'; // la meseta termina justo donde empieza la pared
+    if (cup || hole.mesa) {
+      inkless.customProgramCacheKey = () => `golf-ink-${cup}-${hole.mesa}`;
       inkless.onBeforeCompile = (sh) => {
-        sh.uniforms.uCup = u.uCup;
+        Object.assign(sh.uniforms, { uCup: u.uCup, uA: u.uA, uBox: u.uBox });
         VARYING_W(sh);
-        sh.fragmentShader = 'varying vec3 vW; uniform vec2 uCup;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${pierce}`);
+        sh.fragmentShader = 'varying vec3 vW; uniform vec2 uCup; uniform sampler2D uA; uniform vec4 uBox;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${pierce}${hole.mesa ? brink : ''}`);
       };
     }
     mat.onBeforeCompile = (sh) => {
@@ -97,7 +95,7 @@ export function terrain(hole: Hole, tex: Fields, kit: Kit): { group: THREE.Group
       VARYING_W(sh);
       sh.fragmentShader =
         `varying vec3 vW; uniform sampler2D uA, uB, uGrass, uSand, uFoam; uniform vec4 uBox; uniform vec2 uTee, uCup; uniform float uTime, uBeach;
-uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
+uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
 ` +
         sh.fragmentShader.replace(
           '#include <color_fragment>',
@@ -105,6 +103,7 @@ uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
   vec2 P = vec2(vW.x, -vW.z);
   vec2 fuv = (vW.xz - uBox.xy + 0.5) / uBox.zw;
   vec4 F = texture2D(uA, fuv); // orilla, calle, green, búnker
+  ${hole.mesa ? 'if (F.x > 0.0) discard;' : ''}
   vec4 S = texture2D(uB, fuv); // corriente, sombra, altura, hondonada
   float aa = clamp((fwidth(vW.x) + fwidth(vW.z)) * 0.5, 0.03, 2.0);
   #define IN(d) (1.0 - smoothstep(-aa, aa, d))
@@ -146,7 +145,7 @@ uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
   c = mix(c, mix(c_rough * 0.82, c_sand * vec3(0.56, 0.50, 0.53), shore), lip * 0.8); // en plena playa el labio es de arena
   c = mix(c, c_bunker * mix(vec3(1.0), grain, 0.8) * (1.0 - mix(0.20, 0.34, shore) * smoothstep(-1.2, 0.0, F.w)), IN(F.w));
   c = mix(c, c_green * (0.98 + 0.045 * step(0.5, fract(vW.x * 0.4))) * mix(vec3(1.0), blade, 0.10), IN(F.z));
-  // Orilla: arena mojada y una lámina de agua que sube y baja
+  ${hole.mesa ? '' : `// Orilla: arena mojada y una lámina de agua que sube y baja
   float wet = smoothstep(-3.6, -1.3, F.x + (n - 0.5) * 2.0) * step(S.r * -1.0, 0.5) * smoothstep(-0.2, 0.6, F.w);
   c *= mix(vec3(1.0), vec3(0.80, 0.75, 0.69), wet);
   float film = F.x + 1.5 + 1.1 * sin(uTime * 0.5 + n * 7.0 + n2 * 5.0);
@@ -163,7 +162,7 @@ uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
   if (F.x > 0.6) {
     float net = textureGrad(uFoam, P * 0.10 + vec2(uTime * 0.013, n * 0.3), gx * 0.10, gy * 0.10).g * textureGrad(uFoam, P.yx * 0.083 - uTime * 0.011, gx.yx * 0.083, gy.yx * 0.083).g;
     c += vec3(0.42, 0.48, 0.38) * net * smoothstep(0.6, 3.0, F.x);
-  }
+  }`}
   // Lejos de la cámara no hay sombra en vivo: la reemplaza la horneada
   float live = 0.0;
   #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -206,7 +205,7 @@ uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
           for (let j = 0; j <= d; j += 4) {
             for (let i = 0; i <= w; i += 4) {
               const [x, z] = [ax + i, az + j];
-              wet &&= hole.field('land', x, z) > 24;
+              wet &&= hole.field('land', x, z) > (hole.mesa ? 5 : 24);
               const [green, tee] = [hole.field('green', x, z), Math.hypot(x - hole.tee.x, z - hole.tee.z)];
               need(1, green < (low ? 4 : 14) || tee < (low ? 6 : 20) || (!low && hole.field('bunker', x, z) < 4));
               need(2, green < 14 || tee < 20 || hole.field('bunker', x, z) < 4 || hole.field('stream', x, z) < 12 || hole.field('fairway', x, z) < (low ? 0 : 14));
@@ -224,7 +223,7 @@ uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
               const x = ax + Math.min(w, i * step);
               const z = az + Math.min(d, j * step);
               hole.normal(x, z, n);
-              P.push(x, hole.height(x, z), z);
+              P.push(x, hole.top(x, z), z);
               N.push(n.x, n.y, n.z);
               if (i < ni && j < nj) {
                 const a = base + j * row + i;
@@ -251,6 +250,7 @@ uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
   }
   // Altura del suelo que se ve: los triángulos no pasan justo por la curva de la física, y sin esto la pelota se hundía o flotaba.
   const ground = (x: number, z: number): number => {
+    if (hole.mesa && hole.field('land', x, z) > 0) return hole.height(x, z);
     const ti = clamp(Math.floor((x - hole.x0) / TILE), 0, cx - 1);
     const tj = clamp(Math.floor((z - hole.z0) / TILE), 0, cz - 1);
     const step = steps[tj * cx + ti] || 1;
@@ -262,12 +262,12 @@ uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
     };
     const [x0, x1, u] = cell(x - ax, Math.min(TILE, hole.nx - 1 - ti * TILE));
     const [z0, z1, v] = cell(z - az, Math.min(TILE, hole.nz - 1 - tj * TILE));
-    const [b, c] = [hole.height(ax + x1, az + z0), hole.height(ax + x0, az + z1)];
+    const [b, c] = [hole.top(ax + x1, az + z0), hole.top(ax + x0, az + z1)];
     if (u + v <= 1) {
-      const a = hole.height(ax + x0, az + z0);
+      const a = hole.top(ax + x0, az + z0);
       return a + (b - a) * u + (c - a) * v;
     }
-    const e = hole.height(ax + x1, az + z1);
+    const e = hole.top(ax + x1, az + z1);
     return e + (c - e) * (1 - u) + (b - e) * (1 - v);
   };
   return { group, ground };

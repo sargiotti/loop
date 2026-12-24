@@ -10,9 +10,10 @@ const LIE: Record<Surface, StringKey> = {
 const TERM: Record<ScoreTerm, StringKey> = {
   ace: 'golfAce', albatross: 'golfAlbatross', eagle: 'golfEagle', birdie: 'golfBirdie', par: 'golfParTerm', bogey: 'golfBogey', double: 'golfDouble', over: 'golfOver',
 };
-const HOLE: Record<string, StringKey> = { orilla: 'golfOrilla', galeon: 'golfGaleon', arroyo: 'golfArroyo', palafitos: 'golfPalafitos', faro: 'golfFaro', ballena: 'golfBallena', puente: 'golfPuente', ruinas: 'golfRuinas', feria: 'golfFeria', castillo: 'golfCastillo', arco: 'golfArco', molino: 'golfMolino', casa: 'golfCasa', caracola: 'golfCaracola', fosil: 'golfFosil', pulpo: 'golfPulpo', globos: 'golfGlobos', tortuga: 'golfTortuga' };
+const HOLE: Record<string, StringKey> = { orilla: 'golfOrilla', galeon: 'golfGaleon', arroyo: 'golfArroyo', palafitos: 'golfPalafitos', faro: 'golfFaro', ballena: 'golfBallena', puente: 'golfPuente', ruinas: 'golfRuinas', feria: 'golfFeria', castillo: 'golfCastillo', arco: 'golfArco', molino: 'golfMolino', casa: 'golfCasa', caracola: 'golfCaracola', fosil: 'golfFosil', pulpo: 'golfPulpo', globos: 'golfGlobos', tortuga: 'golfTortuga', mirador: 'golfMirador', te: 'golfTe', serpiente: 'golfSerpiente', herradura: 'golfHerradura', chimeneas: 'golfChimeneas', nido: 'golfNido', reloj: 'golfReloj', espiral: 'golfEspiral', tren: 'golfTren', cascada: 'golfCascada', pasos: 'golfPasos', escalera: 'golfEscalera', canadon: 'golfCanadon', anillo: 'golfAnillo', olla: 'golfOlla', pueblo: 'golfPueblo', tobogan: 'golfTobogan', faroles: 'golfFaroles' };
 
-export const lieName = (s: Surface): string => t(LIE[s]);
+// En las mesetas, lo que en la playa es agua es el barranco.
+export const lieName = (s: Surface, mesa = false): string => t(mesa && s === 'water' ? 'golfAbyss' : LIE[s]);
 export const holeName = (id: string): string => t(HOLE[id] ?? 'golfHole');
 export const termName = (term: ScoreTerm, over: number): string => t(TERM[term]).replace('{n}', `+${over}`);
 export function clubName(i: number): string {

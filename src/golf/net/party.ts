@@ -15,7 +15,7 @@ export interface Progress {
   now: number; // Golpes en el Hoyo en juego
   ball: [x: number, z: number] | null; // null: ya la embocó
 }
-interface PartyState { epoch: number; by: string; length: number; seats: Seat[]; round: RoundInfo | null }
+interface PartyState { epoch: number; by: string; length: number; course: string; seats: Seat[]; round: RoundInfo | null }
 export interface Saved { code: string; key: string; state: PartyState | null; progress: Record<string, Progress> }
 export type PartyStatus = 'connecting' | 'joined' | 'full';
 
@@ -27,11 +27,13 @@ export interface Party {
   readonly leader: Seat | null;
   readonly leads: boolean;
   readonly length: number; // Hoyos de la próxima Ronda
+  readonly course: string; // Pista de la próxima Ronda; '': no se sabe (una versión anterior del juego)
   readonly round: RoundInfo | null;
   readonly alone: boolean; // no hay nadie más conectado
   online(s: Seat): boolean;
   progress(s: Seat): Progress | null; // en la Ronda en curso
   setLength(n: number): void; // solo el Anfitrión
+  setCourse(id: string): void; // solo el Anfitrión
   start(course: string): void; // solo el Anfitrión
   report(p: Progress): void;
   shot(hole: number, now: number, f: Flight): void;
@@ -64,7 +66,7 @@ function decodeState(v: unknown): PartyState | null {
   }
   const r = s.round as Partial<Record<keyof RoundInfo, unknown>> | null;
   if (r !== null && !(r && isInt(r.id, 1, 1e9) && typeof r.course === 'string' && isInt(r.length, 1, MAX_HOLES) && isInt(r.seed, 0, 1e9))) return null;
-  return { epoch: s.epoch, by: s.by, length: s.length, seats, round: r && ({ id: r.id, course: r.course, length: r.length, seed: r.seed } as RoundInfo) };
+  return { epoch: s.epoch, by: s.by, length: s.length, course: typeof s.course === 'string' ? s.course.slice(0, 24) : '', seats, round: r && ({ id: r.id, course: r.course, length: r.length, seed: r.seed } as RoundInfo) };
 }
 // ¿`a` va más adelante que `b`? El avance nunca vuelve atrás dentro de una Ronda.
 function ahead(a: Progress, b: Progress | undefined): boolean {
@@ -81,6 +83,7 @@ export interface PartyOptions {
   anon: boolean; // no escribió su nombre: no alcanza para reclamar el lugar de otro
   host: boolean; // crea la Sala
   length: number;
+  course?: string;
   saved: Saved | null; // lo que había en esta pestaña antes de recargar
   save: (s: Saved) => void;
 }
@@ -178,7 +181,7 @@ export function createParty(net: Transport, o: PartyOptions): Party {
     if (mine()) state = { ...state, seats: state.seats.map((s) => (s.key === key ? { ...s, peer: net.selfId, name } : s)) };
     else state = null;
   }
-  if (!state && o.host) state = { epoch: 1, by: key, length: o.length, seats: [{ key, slot: 0, name, peer: net.selfId }], round: null };
+  if (!state && o.host) state = { epoch: 1, by: key, length: o.length, course: o.course ?? '', seats: [{ key, slot: 0, name, peer: net.selfId }], round: null };
 
   net.on('gHi', (data, from) => {
     const d = data as { key?: unknown; name?: unknown; anon?: unknown; state?: unknown; progress?: unknown } | null;
@@ -250,6 +253,9 @@ export function createParty(net: Transport, o: PartyOptions): Party {
     get length() {
       return state?.length ?? o.length;
     },
+    get course() {
+      return state?.course ?? o.course ?? '';
+    },
     get round() {
       return state?.round ?? null;
     },
@@ -263,10 +269,15 @@ export function createParty(net: Transport, o: PartyOptions): Party {
       commit({ length: n });
       emit();
     },
+    setCourse(id) {
+      if (!leads() || id === state!.course) return;
+      commit({ course: id });
+      emit();
+    },
     start(course) {
       if (!leads()) return;
       const round: RoundInfo = { id: (state!.round?.id ?? 0) + 1, course, length: state!.length, seed: Math.floor(Math.random() * 1e6) };
-      commit({ round, seats: state!.seats.filter(here) });
+      commit({ round, course, seats: state!.seats.filter(here) });
       emit();
     },
     report(p) {

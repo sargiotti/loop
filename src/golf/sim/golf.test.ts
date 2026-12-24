@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildHole, YARD } from './hole';
+import { CANON_HOLES } from './canon';
 import { ISLA_HOLES } from './holes';
 import { advance, preview, reach, recover, startHole, strike, suggest, zoneFor } from './round';
 import { PUTTER } from './clubs';
@@ -7,6 +8,7 @@ import { cursorAt, judge, swingConfig } from './swing';
 import type { PlayState } from './round';
 
 const holes = ISLA_HOLES.map(buildHole);
+const canyon = CANON_HOLES.map(buildHole);
 const run = (s: PlayState): void => {
   for (let i = 0; i < 4000 && advance(s, 1 / 60, () => {}); i++);
 };
@@ -28,7 +30,7 @@ describe('barra', () => {
 });
 
 describe('hoyos', () => {
-  it.each(holes.map((h) => [h.def.id, h] as const))('%s: salida, ruta y bandera donde corresponden', (_, h) => {
+  it.each([...holes, ...canyon].map((h) => [h.def.id, h] as const))('%s: salida, ruta y bandera donde corresponden', (_, h) => {
     expect(h.surface(h.tee.x, h.tee.z)).toBe('tee');
     expect(h.surface(h.pin.x, h.pin.z)).toBe('green');
     for (const [x, y] of h.def.route) expect(h.surface(x * YARD, -y * YARD)).toBe('fairway');
@@ -50,6 +52,26 @@ describe('hoyos', () => {
     expect(river.ball.mode).toBe('rest');
     expect(Math.hypot(river.ball.x - 220 * YARD, river.ball.z + 221 * YARD)).toBeLessThan(1);
     expect(river.strokes).toBe(1);
+  });
+  it('en el cañón: 18 y par 72; al barranco es un Golpe más y se repite, y la pared de una meseta no se atraviesa', () => {
+    expect(new Set(canyon.map((h) => h.def.id)).size).toBe(18);
+    expect(canyon.reduce((n, h) => n + h.def.par, 0)).toBe(72);
+    const s = startHole(canyon[1], 1);
+    const { x, z } = s.ball;
+    const kinds: string[] = [];
+    strike(s, { heading: Math.PI / 2, club: 0, power: 1, top: 0, side: 0, impact: perfect });
+    for (let i = 0; i < 4000 && advance(s, 1 / 60, (e) => kinds.push(e.kind)); i++);
+    expect(kinds).toContain('abyss');
+    recover(s);
+    expect([s.strokes, s.ball.x, s.ball.z]).toEqual([2, x, z]);
+    // De frente contra la pared, 9 m más abajo del borde: rebota o cae, nunca queda adentro ni arriba.
+    const w = startHole(canyon[0], 1);
+    const { pin } = w.hole;
+    let edge = pin.z;
+    while (w.hole.field('land', pin.x, edge) < 0) edge += 1;
+    Object.assign(w.ball, { mode: 'air', x: pin.x, z: edge + 12, y: w.hole.top(pin.x, pin.z) - 9, vx: 0, vz: -30, vy: 0, t: 1 });
+    for (let i = 0; i < 240; i++) advance(w, 1 / 120, () => {});
+    expect(w.hole.field('land', w.ball.x, w.ball.z)).toBeGreaterThan(-2);
   });
   it('una columna de piedra devuelve la pelota', () => {
     const s = startHole(holes[7], 1);
@@ -120,7 +142,7 @@ describe('hoyos', () => {
     expect(zoneFor(s, 4, 0.8).white).toBeLessThan(tee);
   });
   // Un Jugador que sigue la sugerencia y clava todo tiene que andar cerca del Par, con cualquier viento.
-  it.each(holes.map((h) => [h.def.id, h] as const))('%s: se juega siguiendo la sugerencia', (_, h) => {
+  it.each([...holes, ...canyon].map((h) => [h.def.id, h] as const))('%s: se juega siguiendo la sugerencia', (_, h) => {
     for (let seed = 1; seed <= 6; seed++) {
       const s = startHole(h, seed);
       while (s.ball.mode !== 'holed' && s.strokes < 12) {

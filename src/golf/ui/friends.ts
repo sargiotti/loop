@@ -1,10 +1,10 @@
 // Golf con amigos (G-11): nombre, crear o entrar a una Sala, y la Sala. Los nombres que llegan de la red entran siempre como texto.
 import { onLangChange, t } from '../../ui/strings';
 import type { StringKey } from '../../ui/strings';
-import { addCss, createModal, h, onBack, segmented } from '../../ui/theme';
+import { addCss, createModal, h, onBack, radio, segmented } from '../../ui/theme';
 import { generateRoomCode, isValidRoomCode, NAME_MAX, sanitizeName } from '../../net/room';
 import { readPref, writePref } from '../../prefs';
-import { COURSES, LENGTHS, parOf } from '../courses';
+import { COURSES, LENGTHS, parOf, pickCourse, pickedCourse, PLAYABLE } from '../courses';
 import type { Course } from '../courses';
 import { createParty, MAX_PARTY, standings } from '../net/party';
 import type { Party, Row, Saved } from '../net/party';
@@ -41,9 +41,13 @@ const CSS = `
 .gq-num b{font:800 clamp(34px,7vmin,48px)/1 var(--gf);letter-spacing:.06em;user-select:all;-webkit-user-select:all}
 .gq-side .gf-btn{width:100%}.gq-side .ui-seg{width:100%}.gq-side .end{margin-top:auto;display:flex;flex-direction:column;gap:10px}
 .gq-side .how{display:flex;flex-direction:column;gap:6px}.gq-side p{color:var(--soft);text-align:center;font-size:17px}
+.gq-pick{display:grid;grid-template-columns:1fr 1fr;gap:8px}.gq-pick label{display:block;cursor:pointer}.gq-pick input{position:absolute;opacity:0;pointer-events:none}
+.gq-pick span{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:44px;height:100%;padding:4px 4px 6px;border-radius:10px;background:var(--back);box-shadow:inset 0 0 0 2px var(--edge);color:var(--soft);font:800 15px/1.1 var(--gf);text-align:center}
+.gq-pick img{width:100%;height:58px;border-radius:7px;object-fit:cover;object-position:50% 72%}
+.gq-pick input:checked+span{box-shadow:inset 0 0 0 3px #ffc23d;color:var(--plum)}.gq-pick input:focus-visible+span{outline:3px solid var(--blue);outline-offset:2px}
 .gask .gf-panel{display:flex;flex-direction:column;gap:14px;width:min(420px,calc(100vw - 24px));padding:clamp(16px,4vmin,28px);text-align:center}
 .gask p{color:var(--soft)}
-@media(max-height:480px){.gq-in{top:calc(var(--t) + 48px)}.gq-box{gap:9px;padding:12px 20px;width:min(560px,100%)}.gq-seats li{min-height:42px;padding:3px 11px}.gq-seats b{font-size:17px}.gq-seats small{font-size:13px}.gq .gf-btn{min-height:44px}.gq input.txt{height:46px}.gq-room>div{padding:10px 14px;gap:8px}}
+@media(max-height:480px){.gq-pick img,.gq-side .how>span,.gq-side .how:not([style*=none])+.end>p{display:none}.gq-in{top:calc(var(--t) + 48px)}.gq-box{gap:9px;padding:12px 20px;width:min(560px,100%)}.gq-seats li{min-height:42px;padding:3px 11px}.gq-seats b{font-size:17px}.gq-seats small{font-size:13px}.gq .gf-btn{min-height:44px}.gq input.txt{height:46px}.gq-room>div{padding:10px 14px;gap:8px}}
 @media(max-width:700px) and (orientation:portrait){
   .gq .gc-bar h1{text-align:left}
   .gq-room{grid-template-columns:minmax(0,1fr);margin:0 auto auto;gap:10px}.gq-room>div{padding:12px;gap:10px}.gq-side{order:-1}
@@ -79,6 +83,7 @@ export const linkedRoom = (): string | null => {
 };
 const roomLink = (code: string): string => `${location.origin}${location.pathname}?golf&room=${code}`;
 export const courseOf = (p: Party): Course => COURSES.find((c) => c.id === p.round?.course) ?? COURSES[0];
+const nextCourse = (p: Party): Course => PLAYABLE.find((c) => c.id === p.course) ?? COURSES[0]; // la que eligió el Anfitrión para la próxima
 export const parsOf = (p: Party): number[] => courseOf(p).holes.slice(0, p.round?.length ?? p.length).map((d) => d.par);
 export const nameList = (rows: readonly Row[]): string => rows.map((r) => r.seat.name).join(', ');
 export const stillPlaying = (rows: readonly Row[]): Row[] => rows.filter((r) => !r.me && r.online && r.progress && !r.finished);
@@ -90,7 +95,7 @@ export function createFriends(root: HTMLElement, actions: FriendsActions) {
   el.tabIndex = -1;
   root.append(el);
   const askModal = createModal(root, 'gf gf-modal gask', () => askModal.close());
-  const lengths = LENGTHS.filter((n) => n <= COURSES[0].holes.length);
+  const lengths = LENGTHS;
 
   let party: Party | null = null;
   let entered = 0; // la Ronda en la que ya entró
@@ -222,7 +227,7 @@ export function createFriends(root: HTMLElement, actions: FriendsActions) {
     const want = Number(readPref(LENGTH_KEY));
     const p = createParty(net, {
       code, host, name: typed() || t('golfPlayer'), anon: !typed(), saved, save: store,
-      length: lengths.find((n) => n === want) ?? lengths[0],
+      length: lengths.find((n) => n === want) ?? lengths[0], course: pickedCourse().id,
     });
     party = p;
     url(code);
@@ -292,17 +297,30 @@ export function createFriends(root: HTMLElement, actions: FriendsActions) {
 
       const own = rows.find((r) => r.me);
       const open = !!p.round && !!own && !own.finished;
-      const key = [p.leads, open, !!p.round, p.length, lead?.key].join();
+      const key = [p.leads, open, !!p.round, p.length, p.course, lead?.key].join();
       if (key === shown) return;
       shown = key;
-      const course = COURSES[0];
+      const course = nextCourse(p);
       if (p.leads) {
         const seg = segmented(t('golfHowMany'), LENGTHS.map((n) => [String(n), String(n)] as const), String(p.length), (v) => {
           writePref(LENGTH_KEY, v);
           p.setLength(Number(v));
         });
         seg.querySelectorAll('input').forEach((i, k) => (i.disabled = LENGTHS[k] > course.holes.length));
-        how.replaceChildren(h('span', '', t('golfHowMany')), seg);
+        const pick = h('div', 'gq-pick', ...PLAYABLE.map((c) => {
+          const img = h('img');
+          img.src = c.img;
+          img.alt = '';
+          const card = h('span', '', img, t(c.name));
+          card.style.setProperty('--back', c.back);
+          return h('label', '', radio('gq-course', c === course, () => {
+            pickCourse(c);
+            p.setCourse(c.id);
+          }), card);
+        }));
+        pick.setAttribute('role', 'radiogroup');
+        pick.setAttribute('aria-label', t('golfPickCourse'));
+        how.replaceChildren(pick, h('span', '', t('golfHowMany')), seg);
       } else how.replaceChildren();
       how.style.display = p.leads ? '' : 'none';
       const begin = (): void => {

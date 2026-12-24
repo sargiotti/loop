@@ -1,5 +1,5 @@
-// Partituras de la música del golf (G-04), para la playa. Puro: sin Web Audio. Composiciones originales.
-// Las tres son de la misma familia: un motivo corto que se repite (golpes en 0, 3 y 6) y vuelve con otro instrumento.
+// Partituras de la música del golf (G-04 y G-19). Puro: sin Web Audio. Composiciones originales.
+// Las tres de la playa son de la misma familia: un motivo corto que se repite (golpes en 0, 3 y 6) y vuelve con otro instrumento.
 import { rng } from '../audio/synth';
 
 export const STEPS = 16; // semicorcheas por compás
@@ -12,7 +12,7 @@ export interface Note {
   vel: number; // 0..1
   late: number; // s de atraso: nadie toca clavado a la grilla
 }
-export type PieceId = 'hamaca' | 'orilla' | 'marea';
+export type PieceId = 'hamaca' | 'orilla' | 'marea' | 'faroles';
 export interface Piece {
   bpm: number;
   swing: number; // cuánto se atrasa cada segunda semicorchea, en semicorcheas
@@ -209,6 +209,66 @@ function marea(i: number): Note[] {
   return p.out;
 }
 
+// ---- Faroles: sol mayor, casi toda en cinco notas. Atardecer en el cañón: guitarra punteada, flauta que pregunta y kalimba que contesta ----
+const F = {
+  a: [
+    [[36, 59, 62, 64, 67]], [[35, 57, 62, 66, 69]], [[40, 55, 59, 62, 67]], [[38, 57, 59, 64, 66]],
+    [[36, 59, 62, 64, 67]], [[35, 57, 62, 66, 69]], [[33, 55, 60, 64, 71]], [[38, 55, 60, 64, 69], [38, 54, 60, 64, 69]],
+  ] as Chord[][],
+  b: [
+    [[40, 55, 59, 62, 67]], [[37, 55, 59, 64, 69]], [[36, 55, 60, 64, 67]], [[35, 54, 57, 62, 66]],
+    [[33, 55, 60, 64, 67]], [[35, 57, 62, 66, 69]], [[36, 59, 62, 64, 67]], [[38, 55, 60, 64, 69], [38, 54, 60, 62, 69]],
+  ] as Chord[][],
+  tune: [
+    [[4, 71, 2], [6, 74, 2], [8, 76, 5], [14, 74, 2]], [[0, 78, 3], [3, 76, 3], [6, 74, 8]], [[4, 71, 2], [6, 74, 2], [8, 79, 5], [14, 78, 2]], [[0, 76, 3], [3, 74, 3], [6, 69, 8]],
+    [[4, 71, 2], [6, 74, 2], [8, 76, 3], [11, 79, 3], [14, 81, 2]], [[0, 83, 5], [6, 81, 2], [8, 78, 6]], [[0, 76, 3], [3, 79, 3], [6, 76, 2], [8, 74, 3], [12, 71, 3]], [[0, 72, 3], [3, 71, 3], [6, 69, 9]],
+  ] as Line[],
+  bridge: [
+    [[0, 79, 6], [6, 78, 2], [8, 76, 7]], [[0, 76, 4], [4, 73, 4], [8, 71, 7]], [[0, 74, 6], [6, 72, 2], [8, 71, 4], [12, 67, 4]], [[2, 69, 3], [6, 74, 9]],
+    [[0, 76, 6], [6, 74, 2], [8, 72, 4], [12, 76, 4]], [[0, 78, 6], [6, 76, 2], [8, 74, 7]], [[0, 79, 4], [4, 78, 4], [8, 76, 4], [12, 74, 4]], [[0, 76, 5], [6, 74, 2], [8, 72, 3], [12, 69, 4]],
+  ] as Line[],
+};
+const PLUCK = [[[0, 0], [3, 2], [6, 3], [8, 1], [11, 2], [14, 3]], [[0, 0], [2, 1], [5, 3], [8, 2], [10, 1], [13, 3]]] as const; // qué cuerda, en qué momento
+const FIVE = [74, 76, 81, 83, 86]; // las campanitas: siempre de la escala, nunca chocan
+function faroles(i: number): Note[] {
+  const p = writer(i + 1200);
+  const at = i % 8;
+  const part = ['intro', 'tune', 'bridge', 'tune2', 'rest', 'tune3', 'bridge', 'tune2'][Math.floor(i / 8) % 8];
+  const chords = (part === 'bridge' ? F.b : F.a)[at];
+  const chordAt = (s: number): Chord => chords[chords.length === 2 && s >= 8 ? 1 : 0];
+  const calm = part === 'intro' || part === 'rest';
+  // La guitarra puntea sola, como un koto; en el puente descansa y entra el piano eléctrico
+  if (part !== 'bridge') PLUCK[at % 2].forEach(([s, k], n) => p.add(s, 'guitar', chordAt(s)[k + 1] + (k === 3 && calm ? 12 : 0), n === 5 ? 3 : 5, n ? 0.44 : 0.62));
+  else chords.forEach((c, k) => p.strum(k * 8, 'keys', c.slice(1), chords.length === 2 ? 7 : 10, 0.52, 0.02));
+  if (part !== 'intro') for (const s of at % 2 ? [6] : [4, 12]) p.strum(s, 'keys', chordAt(s).slice(2), 3, part === 'bridge' ? 0.26 : 0.34, 0.012);
+  if (calm || part === 'bridge') chords.forEach((c, k) => p.strum(k * 8, 'pad', c.slice(1), 16 / chords.length, 0.46, 0));
+  if (part !== 'intro' || at >= 4) {
+    const [one, two] = [chords[0][0], chords[chords.length - 1][0]];
+    p.add(0, 'bass', one, 6, 0.8);
+    p.add(at % 2 ? 7 : 10, 'bass', at % 2 ? two : one + (one > 38 ? -5 : 7), at % 2 ? 7 : 5, 0.55);
+  }
+  if (part === 'tune') p.line('flute', F.tune[at], 0.56);
+  if (part === 'tune2') { // pregunta la flauta y contesta la kalimba, una octava más arriba de a ratos
+    p.line(at % 4 < 2 ? 'flute' : 'kalimba', F.tune[at], at % 4 < 2 ? 0.54 : 0.7);
+    if (at % 4 === 3) p.line('marimba', F.tune[at], 0.4, -12);
+  }
+  if (part === 'tune3') {
+    p.line('felt', F.tune[at], 0.62);
+    p.line('kalimba', F.tune[at].filter(([s]) => s >= 6), 0.3);
+  }
+  if (part === 'bridge') p.line(i < 32 ? 'felt' : 'flute', F.bridge[at], i < 32 ? 0.62 : 0.52);
+  // Campanitas sueltas, como los faroles que se van encendiendo
+  if (calm || at % 4 === 3) [2, 7, 11].forEach((s, k) => (i * 5 + k * 3) % 4 < (calm ? 3 : 1) && p.add(s, 'kalimba', FIVE[(i * 3 + k * 2) % 5], 4, 0.26));
+  if (!calm) {
+    p.hits('kick', at % 2 ? [0, 11] : [0, 6, 10], 0.68);
+    p.hits('rim', at === 7 ? [4, 12, 14] : [4, 12], 0.5, 0.012);
+    if (part !== 'bridge') p.hits('snare', [12], 0.24, 0.016);
+    p.hits('shaker', [0, 2, 4, 6, 8, 10, 12, 14], 0.3);
+    p.hits('hat', at % 2 ? [6, 14] : [14], 0.24);
+  } else if (at >= 4) p.hits('shaker', [2, 6, 10, 14], 0.24);
+  return p.out;
+}
+
 // Lo que toca una pieza, para no grabar instrumentos de más.
 export const instrumentsOf = (id: PieceId): Set<Inst> => new Set(Array.from({ length: PIECES[id].bars }, (_, i) => PIECES[id].bar(i)).flat().map((n) => n.inst));
 
@@ -216,4 +276,5 @@ export const PIECES: Record<PieceId, Piece> = {
   hamaca: { bpm: 78, swing: 0.3, bars: 64, bar: hamaca },
   orilla: { bpm: 92, swing: 0.1, bars: 40, bar: orilla },
   marea: { bpm: 72, swing: 0.12, bars: 32, bar: marea },
+  faroles: { bpm: 82, swing: 0.26, bars: 64, bar: faroles },
 };

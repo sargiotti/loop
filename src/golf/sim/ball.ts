@@ -11,6 +11,7 @@ const WIND = 1.5; // cuánto más que en la realidad se siente el viento
 const CURVE = 2.4; // m/s² de costado con el efecto a tope
 const POLE_R = 0.025;
 const POLE_H = 2.4;
+const ABYSS = 7; // m: en los Hoyos de mesetas, a esta altura ya no se la sigue
 
 // rebote, lo que conserva de velocidad al picar, y freno al rodar (en g)
 export const GROUND: Record<Surface, { bounce: number; keep: number; roll: number }> = {
@@ -27,7 +28,7 @@ export const GROUND: Record<Surface, { bounce: number; keep: number; roll: numbe
 };
 
 export type BallMode = 'air' | 'roll' | 'float' | 'rest' | 'holed' | 'lost';
-export type BallEvent = { kind: 'bounce'; speed: number; surface: Surface } | { kind: 'tree' | 'stone' | 'sand' | 'pole' | 'splash' | 'cup' | 'lip' | 'bank'; speed: number };
+export type BallEvent = { kind: 'bounce'; speed: number; surface: Surface } | { kind: 'tree' | 'stone' | 'sand' | 'pole' | 'splash' | 'cup' | 'lip' | 'bank' | 'abyss'; speed: number };
 export interface Ball {
   mode: BallMode;
   x: number; y: number; z: number;
@@ -144,6 +145,23 @@ function hitTrees(b: Ball, from: { x: number; y: number; z: number }, hole: Hole
   }
 }
 
+// Pared de una meseta: venía por el vacío y ahora está adentro de la piedra. Rebota hacia afuera y sigue cayendo.
+function hitCliff(b: Ball, from: { x: number; y: number; z: number }, hole: Hole, emit: (e: BallEvent) => void): void {
+  if (hole.field('land', b.x, b.z) > 0 || hole.field('land', from.x, from.z) <= 0 || b.y > hole.top(b.x, b.z) - 0.1) return;
+  const e = 0.6;
+  let nx = hole.field('land', from.x + e, from.z) - hole.field('land', from.x - e, from.z);
+  let nz = hole.field('land', from.x, from.z + e) - hole.field('land', from.x, from.z - e);
+  const l = Math.hypot(nx, nz) || 1;
+  [nx, nz] = [nx / l, nz / l];
+  const speed = Math.hypot(b.vx, b.vz);
+  const vn = Math.min(0, b.vx * nx + b.vz * nz);
+  [b.x, b.y, b.z] = [from.x, from.y, from.z];
+  b.vx = (b.vx - 1.45 * vn * nx) * 0.6 + nx * 0.4;
+  b.vz = (b.vz - 1.45 * vn * nz) * 0.6 + nz * 0.4;
+  b.vy *= 0.8;
+  if (speed > 0.3) emit({ kind: 'stone', speed });
+}
+
 function hitPole(b: Ball, from: { x: number; y: number; z: number }, hole: Hole, emit: (e: BallEvent) => void): void {
   if (Math.hypot(b.vx, b.vz) < 3) return; // despacio entra a la copa: el mástil no molesta
   const { x, y, z } = hole.pin;
@@ -163,14 +181,15 @@ export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) =
   if (b.mode === 'air') {
     [from.x, from.y, from.z] = [b.x, b.y, b.z];
     fly(b, wind);
+    if (hole.mesa) hitCliff(b, from, hole, emit);
     hitTrees(b, from, hole, emit);
     hitPole(b, from, hole, emit);
   }
   const s = hole.surface(b.x, b.z);
   const ground = hole.height(b.x, b.z);
-  if (s === 'water' && b.y < BALL_R) {
+  if (s === 'water' && b.y < (hole.mesa ? ABYSS : BALL_R)) {
     b.mode = 'lost';
-    emit({ kind: 'splash', speed: Math.hypot(b.vx, b.vy, b.vz) });
+    emit({ kind: hole.mesa ? 'abyss' : 'splash', speed: Math.hypot(b.vx, b.vy, b.vz) });
     return;
   }
   if (s === 'stream') {

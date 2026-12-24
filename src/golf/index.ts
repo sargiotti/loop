@@ -16,8 +16,10 @@ import { BALL_R, DT } from './sim/ball';
 import type { BallEvent } from './sim/ball';
 import { advance, lieAngle, lieOf, moving, headingTo, pinDistance, preview, reach, recover, scoreTerm, slopeAt, startHole, strike, suggest, zoneFor } from './sim/round';
 import type { PlayState, Preview } from './sim/round';
-import { BEACH_LOOK, buildWorld, createSky } from './render/world';
+import { buildWorld } from './render/world';
 import type { World } from './render/world';
+import { beachStage } from './render/beach/sky';
+import type { Stage } from './render/stage';
 import { createMarks } from './render/marks';
 import { createHoledFx } from './render/holed-fx';
 import { createClubView } from './render/club-view';
@@ -40,7 +42,7 @@ import { courseOf, createFriends, linkedRoom } from './ui/friends';
 import { createTable } from './ui/table';
 import { createScout } from './sim/flight';
 import type { Party, Progress } from './net/party';
-import { COURSES, parOf } from './courses';
+import { COURSES, parOf, pickedCourse } from './courses';
 import { saveRound, saveShots, shotsHit } from './records';
 import { holeName, lieName, termName } from './ui/text';
 
@@ -49,7 +51,6 @@ const INTRO = 4.2; // s del vuelo de la bandera a la salida
 const SETTLE = 1.15; // s entre que la pelota se queda quieta y el próximo Golpe
 const HOLED = 3.1; // s de festejo antes de la tarjeta
 const DROP = 0.2; // s que tarda la pelota en llegar al fondo del Hoyo
-const HAZE = 0xcdeef5; // aire del horizonte
 const HELP_SHOTS = 3; // la ayuda sale solo en los primeros Golpes de todos; después está en la pausa
 
 type Phase = 'club' | 'loading' | 'intro' | 'aim' | 'swing' | 'flight' | 'settle' | 'holed' | 'card';
@@ -64,30 +65,43 @@ export function startGolf(root: HTMLElement): void {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   root.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  const fog = new THREE.Fog(HAZE, 200, 1700);
+  const fog = new THREE.Fog(0xffffff);
   scene.fog = fog;
-  const sky = createSky();
-  scene.add(sky);
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.15, 3000);
   celLight();
   const ink = createInkPass(renderer, scene, camera, 0x2a1c3a, 1, { weight: 3, reach: 420 });
-  ink.toLight.set(-60, 95, 40).normalize();
-  ink.look = BEACH_LOOK;
-  scene.add(new THREE.HemisphereLight(0xcfe9ff, 0xf0e2c0, 1.45));
-  const sun = new THREE.DirectionalLight(0xfff0d4, 2.9);
+  const bounce = new THREE.HemisphereLight();
+  const sun = new THREE.DirectionalLight();
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(quality.level === 'low' ? 1024 : 2048);
   Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 260 });
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.05;
-  scene.add(sun, sun.target);
+  scene.add(bounce, sun, sun.target);
+  // Cada Pista trae su cielo, su sol y su aire.
+  let stage: Stage = beachStage();
+  const setStage = (next: Stage): void => {
+    scene.remove(stage.sky);
+    stage = next;
+    scene.add(stage.sky);
+    sun.color.set(stage.sunColor);
+    sun.intensity = stage.sunPower;
+    bounce.color.set(stage.skyLight);
+    bounce.groundColor.set(stage.groundLight);
+    bounce.intensity = stage.fill;
+    fog.color.set(stage.fog);
+    ink.look = stage.look;
+    ink.toLight.copy(stage.sun);
+    ink.tint.set(stage.ink);
+  };
+  setStage(stage);
 
   const marks = createMarks(scene);
   const fx = createHoledFx(scene);
   const golfer = createGolfer(scene, 'brian');
   const rivals = createRivals(scene, root);
   const cam = createGolfCamera(camera);
-  const audio = createGolfAudio('hamaca');
+  const audio = createGolfAudio(pickedCourse().tune);
   const loading = createHoleLoading(root);
   const card = createCard(root);
   const touch = touchEnabled();
@@ -176,6 +190,7 @@ export function startGolf(root: HTMLElement): void {
   let acc = 0;
   let fast = false;
   let lost = false;
+  let brink: [number, number, number] | null = null; // desde dónde se mira caer una pelota al barranco
   const prev = { x: 0, y: 0, z: 0 };
   const shown = { x: 0, y: 0, z: 0 };
   let holedCut = false;
@@ -393,6 +408,7 @@ export function startGolf(root: HTMLElement): void {
     if (shots < HELP_SHOTS) saveShots(++shots);
     if (party) scout = createScout(s);
     lost = holedCut = false;
+    brink = null;
     go('flight');
     if (world) marks.aim(meant, s.hole, world.ground, putt, true);
     hud.playing(false);
@@ -478,6 +494,9 @@ export function startGolf(root: HTMLElement): void {
     } else if (e.kind === 'splash') {
       audio.play('splash', 0.9);
       if (s.ball.mode === 'float') hud.pop(t('golfDrift'), '', false, 2);
+    } else if (e.kind === 'abyss') { // se va al barranco: un silbido que baja y, al rato, un golpecito allá lejos
+      audio.play('fly', 0.4, 0.7);
+      setTimeout(() => audio.play('thud', 0.14, 0.6), 1100);
     } else if (e.kind === 'tree') audio.play('leaves', 0.8);
     else if (e.kind === 'stone') {
       audio.play('thud', clamp(e.speed / 12, 0.4, 1));
@@ -505,7 +524,7 @@ export function startGolf(root: HTMLElement): void {
     }
     lost = ball.mode === 'lost';
     if (!lost) report();
-    if (lost) hud.pop(t('golfLost'), '', false, 1.6);
+    if (lost) hud.pop(t(s.hole.mesa ? 'golfLostAbyss' : 'golfLost'), '', false, 1.6);
     else if (!putting()) {
       const y = Math.hypot(ball.x - s.from.x, ball.z - s.from.z) / YARD;
       hud.pop(`${Math.round(y)} y`, lieName(lieOf(s)), false, 1.3);
@@ -607,6 +626,7 @@ export function startGolf(root: HTMLElement): void {
     index = i;
     const def = defs[i];
     go('loading');
+    audio.setTune(course.tune);
     loading.show(course, `${defs.length} ${t('golfHoles')} · ${t('golfPar')} ${parOf(defs)}`, `${t('golfHole')} ${of(i + 1, defs.length)}`, holeName(def.id));
     table.visible(false);
     const since = performance.now();
@@ -629,6 +649,8 @@ export function startGolf(root: HTMLElement): void {
     if (mine !== turn) return w.dispose();
     world = w;
     scene.add(w.group);
+    setStage(w.stage);
+    audio.setPlace(w.stage.place, w.stage.night);
     s = next;
     lost = false;
     w.setWind(s.wind.angle, s.wind.speed);
@@ -795,6 +817,13 @@ export function startGolf(root: HTMLElement): void {
       cam.update(dt, hole, 2.4, 5, 46);
       return;
     }
+    // Al barranco no se baja: la cámara se queda en lo alto y la mira caer.
+    if (hole.mesa && (brink || (hole.surface(b.x, b.z) === 'water' && b.y < Math.min(hole.height(s.from.x, s.from.z), hole.pin.y) - 1))) {
+      brink ??= [camera.position.x, camera.position.y, camera.position.z];
+      cam.want(brink, [b.x, brink[1] + (b.y - brink[1]) * 0.5, b.z]);
+      cam.update(dt, hole, 3, 6, 46);
+      return;
+    }
     const h = Math.max(0, b.y - ground);
     // Un poco al costado: así se ve la curva y cuánto falta para el piso.
     const [ox, oz] = f(heading, close ? -6 : -12, (close ? 1.5 : 6) - lag);
@@ -946,7 +975,7 @@ export function startGolf(root: HTMLElement): void {
     if (lift > 0.5) camera.setViewOffset(vw, vh, 0, lift, vw, vh);
     else if (camera.view?.enabled) camera.clearViewOffset();
     frameCamera(dt);
-    sky.position.copy(camera.position);
+    stage.sky.position.copy(camera.position);
     world.update(time, camera, s.ball);
     marks.update({ ball: s.ball, ...shown }, s.hole, world.ground, camera, time, putting());
     fx.update(dt, vh * renderer.getPixelRatio());
@@ -957,7 +986,7 @@ export function startGolf(root: HTMLElement): void {
     let fall: Label | null = null;
     if (eye > 0.9 && aim && !putting()) {
       pinAt.set(aim.x, aim.y, aim.z).project(camera);
-      if (Math.abs(pinAt.x) < 1 && Math.abs(pinAt.y) < 1) fall = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${Math.round(aim.d)} y · ${lieName(s.hole.surface(aim.x, aim.z))}` };
+      if (Math.abs(pinAt.x) < 1 && Math.abs(pinAt.y) < 1) fall = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${Math.round(aim.d)} y · ${lieName(s.hole.surface(aim.x, aim.z), !!s.hole.def.mesa)}` };
     }
     // Cartelito de la bandera: cuánto falta y si está más arriba o más abajo. Si la bandera se sale de la pantalla, queda en el borde.
     let flag: Label | null = null;
@@ -978,8 +1007,8 @@ export function startGolf(root: HTMLElement): void {
     rivals.update(dt, s.hole, world.ground, camera, phase === 'swing', taken);
     const focus = eye > 0.5 && aim ? (putting() ? s.hole.pin : aim) : phase === 'intro' ? { x: camera.position.x, y: 0, z: camera.position.z } : shown;
     // Desde arriba la bruma se corre: si no, un Hoyo largo se ve lavado.
-    fog.near = 200 + high * plan.h * 1.6;
-    fog.far = 1700 + high * plan.h * 5;
+    fog.near = stage.fogNear + high * plan.h * 1.6;
+    fog.far = stage.fogFar + high * plan.h * 5;
     // Desde arriba se ve mucho más terreno: la caja de las sombras crece con la altura.
     const wide = high > 0.3 ? clamp((plan.h * 0.62) / 45, 1, 6) : 1;
     if (Math.abs(wide - shadeWide) > 0.02) {
@@ -989,7 +1018,7 @@ export function startGolf(root: HTMLElement): void {
     }
     const [gx, gz] = eye > 0.5 ? (high > 0.3 ? [plan.x + pan.x, plan.z + pan.z] : [focus.x + pan.x, focus.z + pan.z]) : [focus.x, focus.z];
     sun.target.position.set(gx, focus.y, gz);
-    sun.position.set(gx - 60 * wide, focus.y + 95 * wide, gz + 40 * wide);
+    sun.position.copy(sun.target.position).addScaledVector(stage.sun, 119.4 * wide);
     clubView.show(club);
     clubView.frame(now, upright.matches);
     ink.render();
@@ -1015,6 +1044,8 @@ export function startGolf(root: HTMLElement): void {
   onBack(pause); // Escape en pleno juego; en el Club manda su propio "volver"
   // `?golf&hole=2` va derecho a ese Hoyo (solo en desarrollo).
   if (import.meta.env.DEV && params.has('hole')) {
+    course = COURSES.find((c) => c.id === params.get('course')) ?? course;
+    defs = course.holes;
     strokes = defs.map(() => null);
     seed = Math.floor(Math.random() * 1e6);
     void loadHole(clamp(Number(params.get('hole')) - 1, 0, defs.length - 1));

@@ -248,6 +248,7 @@ export interface InkPass {
   look: Look; // luz de pantalla de la Pista
   scale: number; // resolución de la escena contra la del canvas
   toLight: THREE.Vector3; // hacia el sol, para el trazo de cómic
+  tint: THREE.Color; // color de la línea
   render(): void;
 }
 
@@ -259,7 +260,7 @@ export function createInkPass(
   scale = quality.inkScale,
   comic?: { weight: number; reach: number }, // trazo de dibujo: px CSS de la línea de afuera en una pantalla de 720 de alto, y m hasta donde llega
 ): InkPass {
-  const pass: InkPass = { look: LOOKS.base, scale, toLight: new THREE.Vector3(0, 1, 0), render };
+  const pass: InkPass = { look: LOOKS.base, scale, toLight: new THREE.Vector3(0, 1, 0), tint: new THREE.Color(color), render };
   const size = new THREE.Vector2();
   renderer.getDrawingBufferSize(size);
   const scaled = (v: number): number => Math.max(1, Math.round(v * pass.scale));
@@ -323,7 +324,7 @@ export function createInkPass(
       fogRange: { value: new THREE.Vector2() },
       cameraNear: { value: camera.near },
       cameraFar: { value: camera.far },
-      inkColor: { value: new THREE.Color(color) },
+      inkColor: { value: pass.tint },
       intensity: { value: 1 },
       depthThreshold: { value: 1 },
       normalThreshold: { value: 1 },

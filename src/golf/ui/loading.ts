@@ -41,6 +41,7 @@ export function createHoleLoading(root: HTMLElement) {
     show(course: Course, note: string, over: string, title: string): void {
       el.innerHTML = CLOUD('left:5%;top:8%;width:15%') + CLOUD('right:6%;top:6%;width:19%') + CLOUD('right:3%;top:62%;width:11%') + CLOUD('left:2%;bottom:7%;width:13%');
       el.append(poster(course, note), text);
+      el.style.background = course.sky ?? '';
       top.textContent = over;
       name.textContent = title;
       chips.replaceChildren();

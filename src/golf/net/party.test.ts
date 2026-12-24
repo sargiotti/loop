@@ -24,6 +24,18 @@ const names = (p: Party): string[] => p.seats.map((s) => `${s.slot}:${s.name}${p
 const go = (p: Party, hole: number, done: number[], now = 0): void => p.report({ round: p.round!.id, hole, done, now, ball: [1, 2] });
 
 describe('Ronda con amigos', () => {
+  it('la Pista la elige el Anfitrión, todos la ven antes de empezar y la Ronda sale con esa', async () => {
+    const { host, enter } = setup();
+    const guest = enter('beto', { course: 'playa' });
+    await settle();
+    host.setCourse('canon');
+    guest.setCourse('playa'); // no manda
+    await settle();
+    expect([host.course, guest.course]).toEqual(['canon', 'canon']);
+    host.start(host.course);
+    await settle();
+    expect(guest.round?.course).toBe('canon');
+  });
   it('reparte 8 lugares, todos ven lo mismo y el noveno no entra', async () => {
     const { host, enter } = setup();
     const all = Array.from({ length: 7 }, (_, i) => enter(`p${i}`));

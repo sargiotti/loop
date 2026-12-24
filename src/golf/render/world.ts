@@ -13,14 +13,16 @@ import { layPlants, meadow, palms, plants } from './beach/plants';
 import { landmark, layProps, props } from './beach/props';
 import { sceneOf } from './beach/scenes';
 import { sign } from './beach/sign';
-import { volcano } from './beach/sky';
+import { beachStage, volcano } from './beach/sky';
 import { sea, stream } from './beach/water';
+import { canyon } from './canyon/build';
+import type { Stage } from './stage';
 
-export { BEACH_LOOK, createSky } from './beach/sky';
 export const CUP_DEPTH = 0.2;
 
 export interface World {
   group: THREE.Group;
+  stage: Stage; // cielo, sol y aire de esta Pista
   ground(x: number, z: number): number; // altura del suelo que se ve
   setGrid(ball: { x: number; z: number } | null): void; // caída del green alrededor del putt; null = apagada
   setWind(angle: number, speed: number): void;
@@ -144,10 +146,12 @@ const nextPaint = (): Promise<void> => new Promise((r) => (document.hidden ? set
 export async function buildWorld(hole: Hole, step: (k: number) => void): Promise<World> {
   const group = new THREE.Group();
   const scene = sceneOf(hole.def.id);
-  const kit = await loadKit();
-  const own = await landmark(hole, scene, kit);
+  const around = hole.mesa ? await canyon(hole) : null;
+  const stage = around?.stage ?? beachStage();
+  const kit = around?.kit ?? (await loadKit());
+  const own = around ? null : await landmark(hole, scene, kit);
   step(0.25);
-  const lay = layProps(hole, scene, hole.def.seed);
+  const lay = around ? { near: [], far: [], keep: around.keep } : layProps(hole, scene, hole.def.seed);
   const spots = layPlants(hole, hole.def.seed, lay.keep);
   const tex = fieldTextures(hole, [...spots, ...lay.keep]);
   step(0.45);
@@ -156,18 +160,22 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
   group.add(land.group);
   step(0.8);
   await nextPaint();
-  group.add(sea(hole, tex, kit));
   const river = stream(hole, kit);
   if (river) group.add(river);
   const field = meadow(hole, tex, kit);
-  const things = props(kit, lay);
-  const animals = life(hole, scene, kit, hole.def.seed);
-  group.add(...palms(kit, hole.trees, hole.def.seed), ...plants(hole, kit, spots), field.mesh, ...things, animals.group);
-  if (own) group.add(own.group);
-  const board = sign(hole, scene);
+  group.add(...plants(hole, kit, spots), field.mesh);
+  const things = around ? [] : props(kit, lay);
+  const animals = around ? null : life(hole, scene, kit, hole.def.seed);
+  if (around) group.add(around.group);
+  else {
+    // El volcán, lejos y solo de fondo: esta Pista es toda de playa.
+    group.add(sea(hole, tex, kit), ...palms(kit, hole.trees, hole.def.seed), ...things, animals!.group, volcano(hole.pin.x + 330, hole.pin.z - 1180));
+    if (own) group.add(own.group);
+  }
+  const post = scene.props.find((p) => p[0] === 'cartel');
+  const plank = around ? around.board : post && { x: post[1], y: post[2], turn: post[3], size: post[4] ?? 1 };
+  const board = plank ? sign(hole, plank) : null;
   if (board) group.add(board);
-  // El volcán, lejos y solo de fondo: esta Pista es toda de playa.
-  group.add(volcano(hole.pin.x + 330, hole.pin.z - 1180));
   const f = flag(hole, air.time, land.ground(hole.pin.x, hole.pin.z));
   group.add(f.root, f.cup);
   const grid = slopeGrid(hole, air.time);
@@ -175,6 +183,7 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
   step(0.95);
   return {
     group,
+    stage,
     ground: land.ground,
     setGrid(ball) {
       grid.group.visible = ball !== null;
@@ -188,7 +197,8 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
     update(t, camera, ball) {
       air.time.value = t;
       field.update(camera, ball);
-      animals.update(t, camera);
+      animals?.update(t, camera);
+      around?.update(t);
       // La utilería lejana no lleva línea de pantalla (ya la tiene pintada): se dibuja una sola vez.
       for (const m of things) if (m.name === 'utileria') m.userData.noInk = camera.position.distanceTo(m.geometry.boundingSphere!.center) - m.geometry.boundingSphere!.radius > 110;
       own?.update(t);
@@ -208,6 +218,10 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
         (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose();
       });
       group.clear();
+      if (!stage.sky.userData.shared) {
+        stage.sky.geometry.dispose();
+        (stage.sky.material as THREE.Material).dispose();
+      }
       if (board) (board.material as THREE.MeshLambertMaterial).map?.dispose();
       tex.a.dispose();
       tex.b.dispose();

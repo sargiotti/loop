@@ -1,15 +1,13 @@
 // Lo que dice el cartel de la salida: número y nombre del Hoyo, pintados sobre la tabla clara.
 import * as THREE from 'three';
+import { CANON_HOLES } from '../../sim/canon';
 import { ISLA_HOLES } from '../../sim/holes';
 import { YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import { holeName } from '../../ui/text';
-import type { Scene } from './scenes';
 
-export function sign(hole: Hole, scene: Scene): THREE.Mesh | null {
-  const at = scene.props.find((p) => p[0] === 'cartel');
-  if (!at) return null;
-  const [, px, py, turn, size = 1] = at;
+export function sign(hole: Hole, at: { x: number; y: number; turn: number; size: number }): THREE.Mesh {
+  const { x: px, y: py, turn, size } = at;
   const [W, H] = [512, 186];
   const canvas = document.createElement('canvas');
   [canvas.width, canvas.height] = [W, H];
@@ -29,7 +27,7 @@ export function sign(hole: Hole, scene: Scene): THREE.Mesh | null {
     g.stroke();
     g.font = '800 104px Golf, sans-serif';
     g.lineWidth = 12;
-    const n = String(ISLA_HOLES.findIndex((d) => d.id === hole.def.id) + 1);
+    const n = String((hole.mesa ? CANON_HOLES : ISLA_HOLES).findIndex((d) => d.id === hole.def.id) + 1);
     g.strokeText(n, 92, H / 2 + 8);
     g.fillStyle = '#fffaf0';
     g.fillText(n, 92, H / 2 + 8);

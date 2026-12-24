@@ -5,7 +5,7 @@ import { readPref, writePref } from '../../prefs';
 import brian from '../../ui/img/char-brian.webp';
 import wide from './img/club.webp';
 import tall from './img/club-alto.webp';
-import { COURSES, LENGTHS, parOf } from '../courses';
+import { COURSES, LENGTHS, parOf, pickCourse, pickedCourse } from '../courses';
 import type { Course, Length } from '../courses';
 import { bestRound } from '../records';
 import { poster } from './poster';
@@ -31,7 +31,9 @@ const CSS = `
 .gc-row{--big:min(340px,72vw,calc((100dvh - 226px)/1.5));position:absolute;left:0;right:0;top:calc(var(--t) + 52px);bottom:calc(var(--b) + 78px);display:flex;align-items:center;gap:20px;padding:0 var(--r) 0 var(--l);overflow:auto hidden;overscroll-behavior:contain;touch-action:pan-x;scroll-snap-type:x proximity;scrollbar-width:none}
 .gc-row::-webkit-scrollbar{display:none}
 .gc-row .gp{width:calc(var(--big)*.78);margin-top:calc(var(--big)*.17);scroll-snap-align:center}
-.gc-row .gp.on{width:var(--big)}
+.gc-row .gp{transition:width .22s ease-out}.gc-row button.gp:not(.on):hover{filter:brightness(1.04)}
+.gc-row .gp.on{width:var(--big)}.gc-row button.gp.on{box-shadow:inset 0 0 0 4px #fff,0 0 0 4px #ffc23d,var(--sh)}
+@media(prefers-reduced-motion:reduce){.gc-row .gp{transition:none}}
 .gc-row .gp:last-child::after{content:"";position:absolute;left:100%;width:var(--r);height:1px}
 .gc-next{position:absolute;right:calc(var(--r) - 6px);top:calc(50% - 40px)}
 .gc-play{position:absolute;left:50%;bottom:calc(var(--b) - 10px);transform:translateX(-50%);display:flex;align-items:center;gap:18px;padding:8px 8px 10px 24px;white-space:nowrap;font-size:19px;line-height:1.1}
@@ -72,7 +74,7 @@ export function createClub(root: HTMLElement, actions: ClubActions) {
   const el = h('main', 'gf gc off');
   el.tabIndex = -1;
   root.append(el);
-  const course = COURSES[0]; // por ahora la única con Hoyos hechos
+  let course = pickedCourse();
   const open = LENGTHS.filter((n) => n <= course.holes.length);
   let length: Length = open.find((n) => String(n) === readPref(KEY)) ?? open[0];
   let page: () => void = home;
@@ -93,6 +95,7 @@ export function createClub(root: HTMLElement, actions: ClubActions) {
 
   function home(): void {
     page = home;
+    course = pickedCourse();
     const best = bestRound(course.id, length);
     const face = h('img');
     face.src = brian;
@@ -112,15 +115,35 @@ export function createClub(root: HTMLElement, actions: ClubActions) {
   function pick(): void {
     page = pick;
     const note = (c: Course): string | null => (c.holes.length ? `${holes(length)} · ${t('golfPar')} ${parOf(c.holes.slice(0, length))}` : null);
-    const row = h('div', 'gc-row', ...COURSES.map((c) => poster(c, note(c))));
-    row.children[0].classList.add('on');
+    const row = h('div', 'gc-row');
+    const reach = (on: HTMLElement, smooth: boolean): void => row.scrollTo({ left: on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2, behavior: smooth ? 'smooth' : 'auto' });
+    const paint = (): HTMLElement => {
+      const cards = COURSES.map((c) => {
+        const el = poster(c, note(c), c.holes.length ? () => choose(c) : undefined);
+        if (c === course) el.classList.add('on');
+        if (c.holes.length) el.setAttribute('aria-pressed', String(c === course));
+        return el;
+      });
+      row.replaceChildren(...cards);
+      return cards[COURSES.indexOf(course)];
+    };
+    const choose = (c: Course): void => {
+      if (c === course) return play.focus({ preventScroll: true });
+      const left = row.scrollLeft;
+      pickCourse((course = c));
+      const on = paint();
+      row.scrollLeft = left;
+      reach(on, true);
+      on.focus({ preventScroll: true });
+    };
     // Con la rueda del mouse también se corre.
     row.addEventListener('wheel', (e) => row.scrollBy({ left: e.deltaY + e.deltaX }), { passive: true });
     const seg = segmented(t('golfHowMany'), LENGTHS.map((n) => [String(n), String(n)] as const), String(length), (v) => {
       length = Number(v) as Length;
       writePref(KEY, v);
-      row.replaceChild(poster(course, note(course)), row.children[0]);
-      row.children[0].classList.add('on');
+      const left = row.scrollLeft;
+      paint();
+      row.scrollLeft = left;
     });
     seg.querySelectorAll('input').forEach((i, k) => (i.disabled = LENGTHS[k] > course.holes.length));
     const ask = h('div', '', t('golfHowMany'), ...(open.length < LENGTHS.length ? [h('small', '', t('golfMoreSoon'))] : []));
@@ -129,6 +152,7 @@ export function createClub(root: HTMLElement, actions: ClubActions) {
     next.classList.add('gc-next');
     row.addEventListener('scroll', () => (next.style.visibility = row.scrollLeft + row.clientWidth > row.scrollWidth - 30 ? 'hidden' : ''), { passive: true });
     put(pick, 'pick', bar(t('golfPickCourse'), home), row, next, h('div', 'gf-panel gc-play', ask, seg, play));
+    reach(paint(), false);
     play.focus({ preventScroll: true });
   }
 

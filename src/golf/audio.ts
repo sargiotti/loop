@@ -119,6 +119,28 @@ export function strikeLayers(o: Strike): [name: GolfSound, gain: number, rate: n
   return out;
 }
 
+const breeze = (): Float32Array => {
+  const [r, f, g] = [rng(61), filter(SR), filter(SR)];
+  let t = 0;
+  return loopLevel(seamless(SR * 8, SR, () => {
+    t += 1 / SR;
+    const gust = 0.55 + 0.3 * Math.sin((TAU * t) / 8) + 0.15 * Math.sin((TAU * 3 * t) / 8 + 1);
+    const n = r();
+    return f(n, 260 + 210 * gust, 0.8).band * gust + g(n, 1500, 0.9).band * 0.12; // viento y, muy abajo, el río
+  }));
+};
+const crickets = (): Float32Array => {
+  const d = new Float32Array(SR * 7);
+  for (const [hz, every, at, amp] of [[4150, 1.4, 0.2, 1], [4620, 1.75, 0.9, 0.6], [3880, 3.5, 2.3, 0.45]]) {
+    for (let from = at; from < 7 - 0.4; from += every) for (let i = 0; i < SR * 0.34; i++) {
+      const t = i / SR;
+      const chirp = Math.max(0, Math.sin(TAU * 17 * t)) ** 1.5 * Math.sin((Math.PI * t) / 0.34);
+      d[Math.floor(from * SR) + i] += amp * chirp * Math.sin(TAU * hz * t);
+    }
+  }
+  return loopLevel(d);
+};
+
 const AHEAD = 1.5; // s de música agendados por adelantado
 const AHEAD_LOADING = 7; // mientras se arma el Hoyo el navegador se traba: la música ya quedó escrita
 const MUSIC_GAIN = 1.4;
@@ -143,7 +165,8 @@ export function createGolfAudio(tune: PieceId) {
     return loopLevel(seamless(SR * 6, SR, () => f(r(), 520, 0.6).low));
   };
   // La música: se graba al final, y empieza sola cuando está lista y ya hubo un toque.
-  const recording = recordings(tune);
+  let recording: ReturnType<typeof recordings> | null = recordings(tune);
+  const taped = new Map<PieceId, Sounds>();
   let sounds: Sounds | null = null;
   let music: GolfMusic | null = null;
   let mood: Mood = 'full';
@@ -155,16 +178,20 @@ export function createGolfAudio(tune: PieceId) {
     music.setMood(mood);
     music.start(tune);
     pump();
-    setInterval(pump, 250);
+    if (!ticking) ticking = setInterval(pump, 250);
   };
+  let ticking: ReturnType<typeof setInterval> | 0 = 0;
+  let preparing = true;
   const prepare = (): void => {
     const next = todo.shift();
     if (next) ready.set(next[0], next[1]());
     else if (!waves) waves = makeWaves();
     else {
-      const step = recording.next();
-      if (step.done) {
-        sounds = step.value;
+      const step = recording?.next();
+      if (!step || step.done) {
+        preparing = false;
+        recording = null;
+        if (step) taped.set(tune, (sounds = step.value));
         return startMusic();
       }
     }
@@ -183,6 +210,30 @@ export function createGolfAudio(tune: PieceId) {
     if (session) session.type = off() ? 'ambient' : 'playback'; // que el modo silencio del iPhone no calle el juego
     if (!off()) void ctx.resume().catch(() => {});
     else setTimeout(() => void (off() && ctx?.suspend().catch(() => {})), 250);
+  };
+
+  // Lo que se escucha de fondo en cada lugar: el mar en la playa; en el cañón, viento y agua lejos, y grillos cuando anochece.
+  let place: { at: 'beach' | 'canyon'; night: number } = { at: 'beach', night: 0 };
+  let air: { beach: GainNode; wind: GainNode | null; night: GainNode | null; load(d: Float32Array): AudioBuffer } | null = null;
+  const setAir = (): void => {
+    if (!ctx || !master || !air) return;
+    const canyon = place.at === 'canyon';
+    if (canyon && !air.wind) {
+      const loop = (d: Float32Array): GainNode => {
+        const [s, g] = [ctx!.createBufferSource(), ctx!.createGain()];
+        s.buffer = air!.load(d);
+        s.loop = true;
+        g.gain.value = 0;
+        s.connect(g).connect(master!);
+        s.start();
+        return g;
+      };
+      air.wind = loop(breeze());
+      air.night = loop(crickets());
+    }
+    air.beach.gain.setTargetAtTime(canyon ? 0 : 1, ctx.currentTime, 0.8);
+    air.wind?.gain.setTargetAtTime(canyon ? 0.075 : 0, ctx.currentTime, 0.8);
+    air.night?.gain.setTargetAtTime(canyon ? 0.05 * Math.max(0, Math.min(1, (place.night - 0.45) / 0.45)) : 0, ctx.currentTime, 0.8);
   };
 
   const start = (): void => {
@@ -219,9 +270,12 @@ export function createGolfAudio(tune: PieceId) {
       lfo.frequency.value = 0.11;
       depth.gain.value = 0.055;
       lfo.connect(depth).connect(g.gain);
-      sea.connect(g).connect(master);
+      const beach = c.createGain();
+      sea.connect(g).connect(beach).connect(master);
       sea.start();
       lfo.start();
+      air = { beach, wind: null, night: null, load: put };
+      setAir();
       apply();
       startMusic();
     } catch (e) {
@@ -246,6 +300,24 @@ export function createGolfAudio(tune: PieceId) {
     strike(o: Strike): void {
       music?.duck(o.kind === 'putt' ? 0.6 : 0.35);
       for (const l of strikeLayers(o)) this.play(...l, strikes);
+    },
+    // Cada Pista tiene su tema: si cambia, el que suena se apaga y entra el nuevo cuando está grabado.
+    setTune(id: PieceId): void {
+      if (id === tune) return;
+      tune = id;
+      music?.stop();
+      music = null;
+      sounds = taped.get(id) ?? null;
+      if (sounds) return startMusic();
+      recording = recordings(id);
+      if (!preparing) {
+        preparing = true;
+        setTimeout(prepare, 30);
+      }
+    },
+    setPlace(at: 'beach' | 'canyon', night = 0): void {
+      place = { at, night };
+      setAir();
     },
     // En qué anda el juego: suma o saca instrumentos.
     mood(m: Mood): void {

@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { LOOKS } from '../../../render/light-pass';
 import type { Look } from '../../../render/light-pass';
-import { loadKit, shared } from './kit';
+import type { Stage } from '../stage';
+import { loadKit, shared, SUN } from './kit';
 
 // Mediodía: claro, sombras celestes y sol apenas tibio.
 export const BEACH_LOOK: Look = {
@@ -32,6 +33,14 @@ export function createSky(): THREE.Mesh {
   sky.renderOrder = 1; // después de lo opaco: solo pinta donde quedó cielo a la vista
   sky.userData.noInk = true;
   return sky;
+}
+
+let sky: THREE.Mesh | null = null;
+export function beachStage(): Stage {
+  SUN.set(-60, 95, 40).normalize();
+  return {
+    sky: (sky ??= shared(createSky())), sun: SUN, sunColor: 0xfff0d4, sunPower: 2.9, skyLight: 0xcfe9ff, groundLight: 0xf0e2c0, fill: 1.45, fog: 0xcdeef5, fogNear: 200, fogFar: 1700, ink: 0x2a1c3a, look: BEACH_LOOK, place: 'beach', night: 0,
+  };
 }
 
 // El volcán, solo de fondo: laderas con quebradas en dos tonos, faldas de selva y la bruma del mar comiéndole la base.

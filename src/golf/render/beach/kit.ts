@@ -11,14 +11,21 @@ export const air = {
   time: { value: 0 },
   wind: { value: new THREE.Vector3(1, 0.4, 0) },
 };
-export const SUN = new THREE.Vector3(-60, 95, 40).normalize(); // hacia el sol, igual que la luz de la escena
+export const SUN = new THREE.Vector3(-60, 95, 40).normalize(); // hacia el sol, igual que la luz de la escena; cada Pista pone el suyo antes de armar el Hoyo
 
 export const shared = <T extends { userData: Record<string, unknown> }>(o: T): T => {
   o.userData.shared = true;
   return o;
 };
 
+// Colores del suelo de una Pista. `sand` es lo que queda pelado en el borde: arena en la playa, tierra roja en el cañón.
+export interface Palette { rough: number; semi: number; fairway: number; green: number; fringe: number; sand: number; bunker: number; bed: number; tee: number }
+export const BEACH_PALETTE: Palette = {
+  rough: 0x5cb068, semi: 0x74c173, fairway: 0x98d98c, green: 0xb6e8a8, fringe: 0x82ca80, sand: 0xf5f3f1, bunker: 0xfcfaf7, bed: 0x9fe0cf, tee: 0xa8de9b,
+};
 export interface Kit {
+  palette: Palette;
+  through: THREE.Color; // color de la luz que atraviesa las hojas
   leaves: THREE.Texture; // atlas de hojas y matas
   grass: THREE.Texture;
   sand: THREE.Texture;
@@ -31,6 +38,7 @@ export interface Kit {
 const CELLS = {
   palma: [4, 4, 376, 1016], hibisco: [388, 4, 312, 312], redonda: [708, 4, 312, 312], duna: [388, 324, 312, 312], espigas: [708, 324, 312, 312],
   pasto: [388, 644, 312, 184], flores: [708, 644, 312, 184], penca: [388, 836, 312, 184], guia: [708, 836, 312, 184],
+  copa: [4, 4, 376, 376], copa2: [4, 388, 376, 376], tuna: [4, 768, 376, 252], // solo en el atlas del cañón
 } as const;
 export type Cell = keyof typeof CELLS;
 export const cell = (name: Cell): [u: number, v: number, w: number, h: number] => {
@@ -39,7 +47,7 @@ export const cell = (name: Cell): [u: number, v: number, w: number, h: number] =
 };
 
 const loader = new THREE.TextureLoader();
-function texture(file: string, color: boolean, plain: readonly [number, number, number, number]): Promise<THREE.Texture> {
+export function texture(file: string, color: boolean, plain: readonly [number, number, number, number]): Promise<THREE.Texture> {
   const setup = (t: THREE.Texture): THREE.Texture => {
     if (color) t.colorSpace = THREE.SRGBColorSpace;
     else t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -104,7 +112,7 @@ export function loadKit(): Promise<Kit> {
     texture('arena.webp', false, [128, 128, 128, 255]), texture('espuma.webp', false, [40, 0, 128, 255]), model('playa'),
   ]).then(([leaves, grass, sand, foam, playa]) => {
     if (!playa) kit = null;
-    return { leaves, grass, sand, foam, pieces: playa?.pieces ?? new Map(), solid: playa?.material ?? shared(new THREE.MeshLambertMaterial()) };
+    return { palette: BEACH_PALETTE, through: new THREE.Color().setRGB(0.55, 0.62, 0.16, THREE.LinearSRGBColorSpace), leaves, grass, sand, foam, pieces: playa?.pieces ?? new Map(), solid: playa?.material ?? shared(new THREE.MeshLambertMaterial()) };
   }));
 }
 

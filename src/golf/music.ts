@@ -182,6 +182,7 @@ export function createGolfMusic(ctx: BaseAudioContext, to: AudioNode, sounds: So
     b.connect(dest);
     return b;
   };
+  const stops: (() => void)[] = []; // lo que suena siempre, para poder apagarlo
   // Cinta: satura apenas, pierde los agudos y la velocidad tiembla un poquito.
   const loud = gain(to, volume);
   const out = gain(loud, 1); // le hace lugar al golpe
@@ -194,6 +195,7 @@ export function createGolfMusic(ctx: BaseAudioContext, to: AudioNode, sounds: So
       o.frequency.value = f;
       o.connect(gain(wow.delayTime as unknown as AudioNode, depth));
       o.start();
+      stops.push(() => o.stop());
     }
   }
   const tape = ctx.createWaveShaper();
@@ -245,6 +247,7 @@ export function createGolfMusic(ctx: BaseAudioContext, to: AudioNode, sounds: So
         o.frequency.value = 3.4;
         o.connect(gain(t.gain as unknown as AudioNode, 0.12));
         o.start();
+        stops.push(() => o.stop());
         s = t;
       }
       strips.set(inst, s);
@@ -256,6 +259,7 @@ export function createGolfMusic(ctx: BaseAudioContext, to: AudioNode, sounds: So
   hiss.loop = true;
   hiss.connect(gain(wow, 0.5));
   hiss.start();
+  stops.push(() => hiss.stop());
 
   const live = new Set<AudioBufferSourceNode>();
   function play(n: Note, at: number, stepTime: number): void {
@@ -324,6 +328,16 @@ export function createGolfMusic(ctx: BaseAudioContext, to: AudioNode, sounds: So
         const swing = step % 2 ? piece.swing * stepTime : 0;
         for (const n of notes) if (n.step === step) play(n, time + swing + n.late, stepTime);
       });
+    },
+    // Se apaga de a poco y suelta todo: entra la de otra Pista.
+    stop(): void {
+      seq = null;
+      loud.gain.setTargetAtTime(0, ctx.currentTime, 0.35);
+      setTimeout(() => {
+        for (const s of live) s.stop();
+        for (const s of stops) s();
+        loud.disconnect();
+      }, 2200);
     },
     get voices(): number {
       return live.size;

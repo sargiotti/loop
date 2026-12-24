@@ -6,8 +6,7 @@ import { quality } from '../../../render/quality';
 import { random, SEMI, YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import type { Fields } from './ground';
-import { PALETTE } from './ground';
-import { air, cell, MOVE, shared } from './kit';
+import { air, cell, MOVE, shared, SUN } from './kit';
 import type { Cell, Kit } from './kit';
 
 const low = quality.level === 'low';
@@ -30,7 +29,7 @@ const FLAT_FACE = THREE.ShaderChunk.normal_fragment_begin.replace(/float faceDir
 
 interface LeafOptions { cells?: boolean; near: readonly [number, number] } // `cells`: cada mata elige su dibujo; `near`: se deshace cerca de la cámara
 // Hojas: tarjetas curvas con su contorno de tinta ya pintado. A contraluz dejan pasar el sol.
-function leafMaterial(kit: Kit, o: LeafOptions): THREE.MeshLambertMaterial {
+export function leafMaterial(kit: Kit, o: LeafOptions): THREE.MeshLambertMaterial {
   const place = (sh: { vertexShader: string; uniforms: Record<string, THREE.IUniform> }): void => {
     Object.assign(sh.uniforms, { uTime: air.time, uWind: air.wind });
     sh.vertexShader = `${SWAY}\n${o.cells ? 'attribute vec4 cell;\n' : ''}` + sh.vertexShader
@@ -42,14 +41,15 @@ function leafMaterial(kit: Kit, o: LeafOptions): THREE.MeshLambertMaterial {
   mat.customProgramCacheKey = () => `golf-leaf-${o.cells}-${from}`;
   mat.onBeforeCompile = (sh) => {
     place(sh);
+    Object.assign(sh.uniforms, { uSun: { value: SUN }, uThrough: { value: kit.through } });
     sh.vertexShader = 'varying float vFar; varying vec3 vLeaf;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvFar = length(mvPosition.xyz); vLeaf = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'varying float vFar; varying vec3 vLeaf;\n' + sh.fragmentShader
+    sh.fragmentShader = 'varying float vFar; varying vec3 vLeaf; uniform vec3 uSun, uThrough;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
   { vec2 q = vMapUv * 1024.0; float lod = log2(max(max(length(dFdx(q)), length(dFdy(q))), 1.0)); diffuseColor.a *= 1.0 + lod * 0.28; diffuseColor.rgb *= 1.0 + 0.75 * smoothstep(1.0, 4.0, lod); } // de lejos la hoja no se afina
   if (smoothstep(${from.toFixed(1)}, ${to.toFixed(1)}, vFar) < ${DITHER} + 0.01) discard;`)
       .replace('#include <normal_fragment_begin>', FLAT_FACE)
-      .replace('#include <opaque_fragment>', `{ float back = max(dot(normalize(vLeaf - cameraPosition), normalize(vec3(-0.5, 0.55, 0.34))), 0.0);
-  outgoingLight += diffuseColor.rgb * vec3(0.55, 0.62, 0.16) * (0.16 + 0.75 * back * back); }
+      .replace('#include <opaque_fragment>', `{ float back = max(dot(normalize(vLeaf - cameraPosition), uSun), 0.0);
+  outgoingLight += diffuseColor.rgb * uThrough * (0.16 + 0.75 * back * back); }
 #include <opaque_fragment>`);
   };
   mat.userData.inkNormal = shared(new THREE.ShaderMaterial({
@@ -103,7 +103,7 @@ function frond(name: Cell, len: number, width: number, rise: number, droop: numb
   g.normalizeNormals();
   return g.rotateY(yaw);
 }
-const fill = (g: THREE.BufferGeometry, name: string, size: number, f: (vertex: number, k: number) => number): void => {
+export const fill = (g: THREE.BufferGeometry, name: string, size: number, f: (vertex: number, k: number) => number): void => {
   const n = g.attributes.position.count;
   g.setAttribute(name, new THREE.Float32BufferAttribute(Float32Array.from({ length: n * size }, (_, i) => f(Math.floor(i / size), i % size)), size));
 };
@@ -177,9 +177,10 @@ function bushShape(): THREE.BufferGeometry {
 }
 
 interface Shapes { trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry; bush: THREE.BufferGeometry; agave: THREE.BufferGeometry; wood: THREE.MeshLambertMaterial; palm: THREE.MeshLambertMaterial; leaf: THREE.MeshLambertMaterial; plain: THREE.MeshLambertMaterial }
-let shapes: Shapes | null = null;
+const made = new Map<THREE.Texture, Shapes>(); // uno por atlas de hojas
 function getShapes(kit: Kit): Shapes {
-  if (shapes) return shapes;
+  const old = made.get(kit.leaves);
+  if (old) return old;
   const count = low ? 8 : 13;
   const agave = mergeGeometries(Array.from({ length: count }, (_, i) => frond('penca', 0.95 + 0.12 * (i % 3), 0.3, 1.25 - 0.32 * (i % 3), 0.7, i * 2.4, { fold: -0.5, rows: 3, tone: 0.88 + 0.12 * (i % 3), across: true })));
   const wood = new THREE.MeshLambertMaterial({ color: 0xc2a078 });
@@ -190,15 +191,16 @@ function getShapes(kit: Kit): Shapes {
   float ring = fract(vT.y * 2.6 + 0.12 * sin(vT.x * 9.0)); // anillos de las hojas que cayeron
   diffuseColor.rgb *= mix(0.60, 1.08, smoothstep(0.02, 0.20, ring)) * mix(1.12, 0.88, ring) * mix(0.72, 1.0, smoothstep(0.0, 0.10, vT.z)) * mix(1.0, 0.62, smoothstep(0.90, 1.0, vT.z));`);
   };
-  shapes = {
+  const shapes: Shapes = {
     trunk: shared(trunkShape()), crown: shared(crownShape()), bush: shared(bushShape()), agave: shared(agave),
     wood: shared(wood), palm: leafMaterial(kit, { near: [5, 9] }), leaf: leafMaterial(kit, { cells: true, near: [1.2, 2.6] }), plain: leafMaterial(kit, { near: [1.2, 2.6] }),
   };
+  made.set(kit.leaves, shapes);
   return shapes;
 }
 
 // En PC van de a manzanas: lo que queda fuera de cámara o de la sombra no se dibuja. En celular, todo junto: pesa más cada dibujo.
-function blocks<T extends { x: number; z: number }>(list: readonly T[]): T[][] {
+export function blocks<T extends { x: number; z: number }>(list: readonly T[]): T[][] {
   if (low) return list.length ? [[...list]] : [];
   const out = new Map<string, T[]>();
   for (const s of list) {
@@ -390,7 +392,7 @@ export function meadow(hole: Hole, tex: Fields, kit: Kit): { mesh: THREE.Mesh; u
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
       uA: { value: tex.a }, uB: { value: tex.b }, uBox: { value: tex.box }, uFoam: { value: kit.foam }, uTime: air.time, uWind: air.wind,
-      uBall: { value: ball }, uMid: { value: mid }, uTeeAt: { value: new THREE.Vector2(hole.tee.x, hole.tee.z) }, uRough: { value: new THREE.Color(PALETTE.rough) },
+      uBall: { value: ball }, uMid: { value: mid }, uTeeAt: { value: new THREE.Vector2(hole.tee.x, hole.tee.z) }, uRough: { value: new THREE.Color(kit.palette.rough) },
       uBlade: { value: new THREE.Vector4(...cell('pasto')) }, uBloom: { value: new THREE.Vector4(...cell('flores')) },
     });
     sh.vertexShader = `attribute vec4 spot; uniform sampler2D uA, uB, uFoam; uniform vec4 uBox, uBlade, uBloom; uniform float uTime; uniform vec3 uWind; uniform vec2 uTeeAt, uBall, uMid; varying vec4 vG; varying vec3 vTone;\n` + sh.vertexShader
@@ -403,7 +405,7 @@ export function meadow(hole: Hole, tex: Fields, kit: Kit): { mesh: THREE.Mesh; u
   float n = texture2D(uFoam, q * 0.019).b, n2 = texture2D(uFoam, q.yx * 0.0061 + 0.3).b;
   vTone = mix(vec3(0.80, 0.93, 0.80), vec3(1.16, 1.06, 0.74), smoothstep(0.28, 0.72, n * 0.6 + n2 * 0.4));
   float eye = length(w - cameraPosition.xz);
-  float k = smoothstep(-18.0, -19.4, F.x) * smoothstep(${SEMI.toFixed(1)}, ${(SEMI + 1).toFixed(1)}, F.y) * smoothstep(2.9, 4.4, F.z) * smoothstep(0.5, 1.2, F.w) * smoothstep(0.6, 1.8, S.r) * smoothstep(4.4, 5.4, length(w - uTeeAt));
+  float k = smoothstep(${(-hole.beach - 1).toFixed(1)}, ${(-hole.beach - 2.4).toFixed(1)}, F.x) * smoothstep(${SEMI.toFixed(1)}, ${(SEMI + 1).toFixed(1)}, F.y) * smoothstep(2.9, 4.4, F.z) * smoothstep(0.5, 1.2, F.w) * smoothstep(0.6, 1.8, S.r) * smoothstep(4.4, 5.4, length(w - uTeeAt));
   k *= (1.0 - smoothstep(${(R * 0.7).toFixed(1)}, ${R.toFixed(1)}, length(w - uMid))) * smoothstep(0.8, 1.8, eye) * mix(0.12, 1.0, smoothstep(0.35, 2.2, length(w - uBall)));
   float tall = (0.13 + 0.13 * spot.z * spot.z) * (flower ? 1.35 : 1.0) * k;
   float a = spot.z * 40.0;

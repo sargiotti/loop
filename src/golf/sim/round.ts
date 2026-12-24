@@ -53,16 +53,24 @@ export function suggest(s: PlayState): { heading: number; club: number; distance
   const { hole, ball } = s;
   const lie = lieOf(s);
   const pin = pinDistance(s);
+  // Yardas de barra para picar en un punto que está a esa altura. En los Hoyos de mesetas el desnivel es grande y pesa según el palo:
+  // el que sale bajo pierde (o gana) mucho más que el que cae parado.
+  const need = (club: number, d: number, x: number, z: number): number => {
+    const m = hole.height(x, z) - (ball.y - BALL_R);
+    if (!hole.mesa) return d + (m / YARD) * 0.9; // cuesta arriba pide más palo
+    const k = 0.42 + 0.5 / Math.tan((CLUBS[club].loft * Math.PI) / 180);
+    return d + (m > 0 ? (m * k) / Math.max(0.4, 1 - 0.021 * m) : (m * k) / (1 - 0.0125 * m));
+  };
   if (lie === 'green' || (lie === 'fringe' && pin < 30)) return { heading: headingTo(s, hole.pin.x, hole.pin.z), club: PUTTER, distance: pin };
   const longest = lie === 'tee' || lie === 'fairway' ? 0 : 2; // fuera de la calle, sin las maderas largas
   let [tx, tz, distance] = [hole.pin.x, hole.pin.z, pin];
-  if (pin > reach(s, longest) * 1.04) {
+  if (hole.mesa ? need(longest, pin, tx, tz) > reach(s, longest) * 0.95 : pin > reach(s, longest) * 1.04) {
     // Punto de la ruta más adelantado al que se llega
     for (const [x, y] of hole.def.route) {
       const [wx, wz] = [x * YARD, -y * YARD];
       const d = Math.hypot(wx - ball.x, wz - ball.z) / YARD;
       const left = Math.hypot(wx - hole.pin.x, wz - hole.pin.z) / YARD;
-      if (d > 45 && d < reach(s, longest) && left < pin - 25) [tx, tz, distance] = [wx, wz, d];
+      if (d > 45 && (hole.mesa ? need(longest, d, wx, wz) : d) < reach(s, longest) && left < pin - 25) [tx, tz, distance] = [wx, wz, d];
     }
     // Quedó cerca de ese punto (un Golpe corto): si más adelante hay dónde picar, conviene avanzar en vez de dar un pasito.
     if (distance < reach(s, longest) * 0.6) {
@@ -77,11 +85,9 @@ export function suggest(s: PlayState): { heading: number; club: number; distance
       }
     }
   }
-  const lift = (hole.height(tx, tz) - (ball.y - BALL_R)) / YARD;
-  const need = distance + lift * 0.9; // cuesta arriba pide más palo
   let club = longest;
-  for (let i = longest; i < PUTTER; i++) if (reach(s, i) >= need) club = i;
-  return { heading: headingTo(s, tx, tz), club, distance: need };
+  for (let i = longest; i < PUTTER; i++) if (reach(s, i) >= need(i, distance, tx, tz)) club = i;
+  return { heading: headingTo(s, tx, tz), club, distance: need(club, distance, tx, tz) };
 }
 
 // Grados que se abre la pelota por el desnivel (+ = derecha): se va para abajo.
