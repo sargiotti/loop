@@ -1,4 +1,4 @@
-// Las piezas propias de los Hoyos 4 a 6 (G-10): el pueblito sobre el agua, el faro y la ballena con su cría.
+// Las piezas propias de cada Hoyo: el pueblito sobre el agua, el faro y la ballena con su cría (G-10); los puentes, las ruinas y la feria (G-12).
 import * as THREE from 'three';
 import { smooth, YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
@@ -9,6 +9,97 @@ import { foamRings } from './water';
 
 export interface Wonder { group: THREE.Group; update(t: number): void }
 const rad = Math.PI / 180;
+
+// Piezas quietas de un mismo archivo en una sola malla, con espuma en las que tocan el agua.
+export function cluster(name: string, list: readonly Placed[], m: Model, kit: Kit): Wonder {
+  const mat = m.material.clone();
+  mat.userData = {};
+  mat.vertexColors = true;
+  const body = new THREE.Mesh(assemble(m.pieces, list)!, mat);
+  body.name = name;
+  body.castShadow = body.receiveShadow = true;
+  const group = new THREE.Group();
+  group.add(body);
+  for (const [piece, g] of m.pieces) {
+    const wet = list.filter((p) => p.piece === piece && p.y < 0.2);
+    if (wet.length) group.add(foamRings(kit, wet, g));
+  }
+  return { group, update: () => undefined };
+}
+
+// Puentes de tramos que cuelgan entre torres: cada punta apoya en el pasto y las torres del medio van paradas en el agua.
+const SPAN = 14; // m que mide un tramo
+const DECK = 2.6; // m del piso sobre el mar
+export function bridges(hole: Hole, l: Landmark, m: Model, kit: Kit): Wonder {
+  const list: Placed[] = [];
+  for (const [x0, y0, x1, y1] of l.spans ?? []) {
+    const [ax, az, bx, bz] = [x0 * YARD, -y0 * YARD, x1 * YARD, -y1 * YARD];
+    const long = Math.hypot(bx - ax, bz - az);
+    const n = Math.max(2, Math.round(long / SPAN));
+    const turn = Math.atan2(bx - ax, bz - az);
+    const at = (i: number): [number, number, number] => {
+      const [x, z] = [ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n];
+      return [x, i === 0 || i === n ? hole.height(x, z) + 0.12 : Math.max(DECK, hole.height(x, z) + 0.8), z];
+    };
+    for (let i = 0; i <= n; i++) {
+      const [x, y, z] = at(i);
+      list.push({ piece: 'torre', x, y, z, turn, size: 1 });
+      if (i === n) break;
+      const [u, v, w] = at(i + 1);
+      const run = Math.hypot(u - x, w - z);
+      list.push({ piece: 'tramo', x: (x + u) / 2, y: (y + v) / 2, z: (z + w) / 2, turn, tilt: -Math.atan2(v - y, run), size: Math.hypot(run, v - y) / SPAN });
+    }
+  }
+  const own = cluster('puente', list, m, kit);
+  // La espuma, solo en las torres que están en el agua.
+  own.group.add(foamRings(kit, list.filter((p) => p.piece === 'torre' && hole.field('land', p.x, p.z) > 0), m.pieces.get('torre')!));
+  return own;
+}
+
+// La feria: una noria que da una vuelta cada 80 s, con las cabinas siempre derechas, y los puestos alrededor.
+const CABINS = [0xff7a6c, 0xffd25e, 0x4fd0cf, 0xb79bf0, 0xfff6ea];
+export function fair(hole: Hole, l: Landmark, m: Model, kit: Kit): Wonder {
+  const stalls = (l.parts ?? []).map(([piece, x, y, turn, size = 1]): Placed => ({ piece, x: x * YARD, y: hole.height(x * YARD, -y * YARD) - 0.05, z: -y * YARD, turn: turn * rad, size }));
+  const { group } = cluster('puestos', stalls, m, kit);
+  const root = new THREE.Group();
+  const [x, z] = [l.x * YARD, -l.y * YARD];
+  // Apoya en el punto más alto de su lugar; hacia abajo sigue un zócalo de piedra.
+  const [wide, deep] = [0.255 * 36, 0.15 * 36];
+  let y = -Infinity;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) y = Math.max(y, hole.height(x + i * wide * l.size, z + j * deep * l.size));
+  root.position.set(x, y - l.sink, z);
+  root.rotation.y = l.turn * rad;
+  root.scale.setScalar(l.size);
+  const base = new THREE.Mesh(m.pieces.get('pie'), m.material);
+  const wheel = new THREE.Mesh(m.pieces.get('rueda'), m.material);
+  const cabins = new THREE.InstancedMesh(m.pieces.get('gondola')!, m.material, 10);
+  const hub = 0.52 * 36;
+  const ring = 0.4 * 36;
+  wheel.position.y = hub;
+  cabins.frustumCulled = false;
+  const tint = new THREE.Color();
+  for (let i = 0; i < 10; i++) cabins.setColorAt(i, tint.set(CABINS[i % 5]));
+  for (const o of [base, wheel, cabins]) o.castShadow = o.receiveShadow = true;
+  const foot = new THREE.Mesh(new THREE.BoxGeometry(wide * 2 + 0.7, 4, deep * 2 + 0.7).translate(0, -2.05, 0), new THREE.MeshLambertMaterial({ color: 0xe9dcc4 }));
+  foot.receiveShadow = true;
+  root.add(foot, base, wheel, cabins);
+  group.add(root);
+  const [mat, spin] = [new THREE.Matrix4(), new THREE.Quaternion()];
+  const [pos, size, axis] = [new THREE.Vector3(), new THREE.Vector3(1.12, 1.12, 0.78), new THREE.Vector3(0, 0, 1)];
+  return {
+    group,
+    update(t) {
+      const a = (reduced ? 0 : t) * ((2 * Math.PI) / 80);
+      wheel.rotation.z = -a;
+      for (let i = 0; i < 10; i++) {
+        const b = a + (i * Math.PI) / 5;
+        spin.setFromAxisAngle(axis, 0.05 * Math.sin(t * 0.9 + i * 1.7) * MOVE); // se hamacan apenas
+        cabins.setMatrixAt(i, mat.compose(pos.set(Math.sin(b) * ring, hub + Math.cos(b) * ring, 0), spin, size));
+      }
+      cabins.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
 
 // Cabañas iguales en una sola malla; cada techo con su tono de paja.
 export function village(l: Landmark, m: Model, kit: Kit): Wonder {

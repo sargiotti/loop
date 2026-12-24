@@ -35,9 +35,9 @@ describe('hoyos', () => {
   });
   it('al mar: un Golpe más y se repite; al arroyo: la corriente la deja en el banco de arena', () => {
     const at = (s: PlayState, x: number, y: number): void => void Object.assign(s.ball, { mode: 'air', x: x * YARD, z: -y * YARD, y: 12, vx: 0, vy: 0, vz: 0 });
-    const sea = startHole(holes[1], 1);
+    const sea = startHole(holes[5], 1);
     strike(sea, { heading: 0, club: 5, power: 1, top: 0, side: 0, impact: perfect });
-    at(sea, 95, 285);
+    at(sea, 108, 108);
     run(sea);
     expect(sea.ball.mode).toBe('lost');
     recover(sea);
@@ -50,6 +50,15 @@ describe('hoyos', () => {
     expect(river.ball.mode).toBe('rest');
     expect(Math.hypot(river.ball.x - 220 * YARD, river.ball.z + 221 * YARD)).toBeLessThan(1);
     expect(river.strokes).toBe(1);
+  });
+  it('una columna de piedra devuelve la pelota', () => {
+    const s = startHole(holes[7], 1);
+    const p = s.hole.pillars[0];
+    Object.assign(s.ball, { mode: 'air', x: p.x, z: p.z + 4, y: p.y + 4, vx: 0, vz: -30, vy: 0, t: 1 });
+    let hit = false;
+    for (let i = 0; i < 30; i++) advance(s, 1 / 120, (e) => (hit ||= e.kind === 'stone'));
+    expect(hit).toBe(true);
+    expect(s.ball.z).toBeGreaterThan(p.z);
   });
   it('una pelota rápida no atraviesa el mástil', () => {
     const s = startHole(holes[0], 1);

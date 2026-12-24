@@ -5,7 +5,7 @@ import { random, YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import { air, assemble, model, MOVE } from './kit';
 import type { Kit, Placed } from './kit';
-import { lighthouse, village, whales } from './wonders';
+import { bridges, cluster, fair, lighthouse, village, whales } from './wonders';
 import type { Wonder } from './wonders';
 import { VARYING_W } from './ground';
 import { palms, toLine } from './plants';
@@ -28,6 +28,10 @@ export function layProps(hole: Hole, scene: Scene, seed: number): Layout {
     keep.push({ x, z, r: (ROOM[piece] ?? 2) * size });
   }
   if (scene.landmark?.file === 'faro') keep.push({ x: (scene.landmark.x + 4) * YARD, z: -(scene.landmark.y - 4) * YARD, r: 13 * scene.landmark.size }); // la torre y la casita
+  if (scene.landmark?.file === 'feria') keep.push({ x: scene.landmark.x * YARD, z: -scene.landmark.y * YARD, r: 12 * scene.landmark.size });
+  for (const [piece, x, y, , size = 1] of scene.landmark?.parts ?? []) keep.push({ x: x * YARD, z: -y * YARD, r: (piece === 'anillo' ? 12 : piece === 'carpa' ? 4.5 : 2.5) * size });
+  for (const p of hole.pillars) keep.push({ x: p.x, z: p.z, r: 2.6 });
+  for (const [x0, y0, x1, y1] of scene.landmark?.spans ?? []) for (let k = 0; k <= 12; k++) keep.push({ x: (x0 + ((x1 - x0) * k) / 12) * YARD, z: -(y0 + ((y1 - y0) * k) / 12) * YARD, r: 3 });
   // Piedras en la rompiente, de a dos o tres: siempre en el agua o al filo, donde la pelota ya se perdió.
   const r = random(seed + 31);
   const groups = low ? 5 : 9;
@@ -101,6 +105,13 @@ export async function landmark(hole: Hole, scene: Scene, kit: Kit): Promise<Wond
   if (!l || !m) return null;
   if (l.file === 'palafito') return village(l, m, kit);
   if (l.file === 'ballena') return whales(l, m, kit);
+  if (l.file === 'puente') return bridges(hole, l, m, kit);
+  if (l.file === 'ruinas') {
+    const at = (l.parts ?? []).map(([piece, x, y, turn, size = 1]): Placed => ({ piece, x: x * YARD, z: -y * YARD, y: Math.max(-0.2, hole.height(x * YARD, -y * YARD)) - l.sink, turn: turn * rad, size }));
+    const avenue = hole.pillars.map((p, i): Placed => ({ piece: p.h > 7 ? 'columna' : 'columna_rota', x: p.x, y: p.y - 0.25, z: p.z, turn: i * 2.4, size: 1.15 }));
+    return cluster('ruinas', [...at, ...avenue].map((p, i) => ({ ...p, tint: [0xffffff, 0xf6f0ff, 0xfff6e6][i % 3] })), m, kit);
+  }
+  if (l.file === 'feria') return fair(hole, l, m, kit);
   const group = new THREE.Group();
   group.name = l.file;
   group.position.set(l.x * YARD, -l.sink, -l.y * YARD);

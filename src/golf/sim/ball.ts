@@ -27,7 +27,7 @@ export const GROUND: Record<Surface, { bounce: number; keep: number; roll: numbe
 };
 
 export type BallMode = 'air' | 'roll' | 'float' | 'rest' | 'holed' | 'lost';
-export type BallEvent = { kind: 'bounce'; speed: number; surface: Surface } | { kind: 'tree' | 'pole' | 'splash' | 'cup' | 'lip' | 'bank'; speed: number };
+export type BallEvent = { kind: 'bounce'; speed: number; surface: Surface } | { kind: 'tree' | 'stone' | 'pole' | 'splash' | 'cup' | 'lip' | 'bank'; speed: number };
 export interface Ball {
   mode: BallMode;
   x: number; y: number; z: number;
@@ -100,7 +100,13 @@ function hitPost(b: Ball, from: { x: number; y: number; z: number }, x: number, 
 }
 
 const SEEN_R = 0.045; // la pelota se dibuja un poco más grande que la real: los choques usan la que se ve
+const PILLAR_R = 1.05; // m del fuste de una columna
 function hitTrees(b: Ball, from: { x: number; y: number; z: number }, hole: Hole, emit: (e: BallEvent) => void): void {
+  for (const p of hole.pillars) {
+    if (Math.hypot(b.x - p.x, b.z - p.z) > 4) continue;
+    const hit = hitPost(b, from, p.x, p.z, PILLAR_R + SEEN_R, p.y, p.y + p.h, 0.6);
+    if (hit > 0.3) emit({ kind: 'stone', speed: hit });
+  }
   for (const t of hole.trees) {
     const d = Math.hypot(b.x - t.x, b.z - t.z);
     if (d > t.r + 0.8) continue;

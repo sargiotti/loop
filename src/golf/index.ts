@@ -449,7 +449,10 @@ export function startGolf(root: HTMLElement): void {
       audio.play('splash', 0.9);
       if (s.ball.mode === 'float') hud.pop(t('golfDrift'), '', false, 2);
     } else if (e.kind === 'tree') audio.play('leaves', 0.8);
-    else if (e.kind === 'pole') audio.play('pole', clamp(e.speed / 14, 0.3, 1));
+    else if (e.kind === 'stone') {
+      audio.play('thud', clamp(e.speed / 12, 0.4, 1));
+      audio.play('pole', clamp(e.speed / 18, 0.2, 0.7), 0.5);
+    } else if (e.kind === 'pole') audio.play('pole', clamp(e.speed / 14, 0.3, 1));
     else if (e.kind === 'lip') audio.play('pole', 0.3, 0.7);
     else if (e.kind === 'cup') audio.play('cup', 1);
   }

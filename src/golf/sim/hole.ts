@@ -24,6 +24,7 @@ export interface HoleDef {
   rise: number; // m: altura media tierra adentro
   bumps: readonly (readonly [x: number, y: number, r: number, h: number])[]; // lomas y hoyas
   trees: readonly (readonly [x: number, y: number, count: number, spread: number])[];
+  pillars?: readonly (readonly [x: number, y: number, h: number])[]; // columnas de piedra, h en metros: la pelota rebota
 }
 export interface Tree { x: number; z: number; y: number; h: number; r: number; turn: number } // r: radio de la copa
 export interface Hole {
@@ -35,6 +36,7 @@ export interface Hole {
   tee: { x: number; y: number; z: number };
   pin: { x: number; y: number; z: number };
   trees: Tree[];
+  pillars: { x: number; y: number; z: number; h: number }[];
   streamPath: { x: number; y: number; z: number; r: number }[]; // de arriba hacia el mar, a nivel del agua
   height(x: number, z: number): number;
   normal(x: number, z: number, out: { x: number; y: number; z: number }): { x: number; y: number; z: number };
@@ -229,6 +231,7 @@ export function buildHole(def: HoleDef): Hole {
     tee: { x: tx, y: height(tx, tz), z: tz },
     pin: { x: px, y: height(px, pz), z: pz },
     trees: [],
+    pillars: (def.pillars ?? []).map(([x, y, h]) => ({ x: x * YARD, y: height(x * YARD, -y * YARD), z: -y * YARD, h })),
     streamPath: stream ? stream.map((p, i) => ({ ...p, y: streamLevel(i / (stream.length - 1)) })) : [],
     normal(x, z, out) {
       const e = 0.35;
@@ -260,6 +263,7 @@ export function buildHole(def: HoleDef): Hole {
       const x = (cx + gauss() * spread * 1.4) * YARD;
       const z = -(cy + gauss() * spread * 2) * YARD;
       if (field('land', x, z) > -6 || field('fairway', x, z) < 3.5 || field('green', x, z) < 7 || field('bunker', x, z) < 3 || field('stream', x, z) < 4 || Math.hypot(x - tx, z - tz) < 14) continue;
+      if (hole.pillars.some((p) => Math.hypot(p.x - x, p.z - z) < 7)) continue;
       if (hole.trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.2)) continue;
       hole.trees.push({ x, z, y: height(x, z), h: 8.5 + r() * 4.5, r: 2.5 + r() * 0.7, turn: r() * Math.PI * 2 });
       n++;
