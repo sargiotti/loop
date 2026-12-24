@@ -1,7 +1,7 @@
 // Palos del golf, armados por código con las formas de los de verdad. Espacio del palo: +y del puño a la cabeza, origen entre las dos manos,
 // la cara mira a -z. Las cabezas se piensan apoyadas en el piso: x hacia la punta, y arriba, z hacia atrás; la vara apunta al origen.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { CLUBS, PUTTER } from '../sim/clubs';
 
@@ -108,7 +108,7 @@ function wood(k: number, lie: number): Head {
       band(0.1, 0.9, 0.022, 0.29, 0.0007, SATIN),
       ...lines,
       paint(neck, LACQUER),
-      paint(new THREE.CylinderGeometry(0.013, 0.013, 0.004, 18).translate(0.056, 0.0115 * low, 0.082), CHROME),
+      paint(new THREE.CylinderGeometry(0.0105, 0.0105, 0.004, 24).rotateX(-Math.atan(0.48 * low)).translate(0.056, 0.0094 * low, 0.0812), CHROME), // la medalla, acostada sobre la curva de la suela
     ].map((g) => g.scale(size, size, size)),
   };
 }
@@ -234,6 +234,58 @@ export function clubGeometry(club: number, length: number, lie: number): THREE.B
     tube(head.r + 0.0002, head.r + 0.0002, end - 0.0085, end - 0.0055, CHROME),
     ...head.parts.map((h) => h.applyMatrix4(flat)),
   ]);
+}
+
+// La cáscara del contorno: el mismo palo con los cantos soldados, para que al inflarse no se abra en las aristas.
+export function clubShell(club: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = mergeVertices(new THREE.BufferGeometry().setAttribute('position', club.attributes.position.clone()), 1e-4);
+  g.computeVertexNormals();
+  return g;
+}
+
+export const CLUB_INK = 0x2f2340;
+const LINE = 1.5; // px CSS de la línea del palo en una pantalla de 720 de alto
+const THICKEST = 0.009; // m: de lejos la línea se afina en vez de comerse la vara
+// Contorno del palo que lleva el jugador. El pase de tinta trabaja por píxeles enteros y a algo así de fino le dejaba una línea escalonada,
+// despegada y más gorda que la vara: el palo trae la suya, dibujada con la geometría, y le avisa al pase que no la toque (alfa 0,75).
+export function outlineClub(club: THREE.Mesh<THREE.BufferGeometry, THREE.Material>): void {
+  const pixel = { value: 0 }; // m por px, a 1 m de la cámara
+  const inflate = (m: THREE.Material): void => {
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uPixel = pixel;
+      sh.vertexShader = 'uniform float uPixel;\n' + sh.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+	mvPosition.xyz += normalize( normalMatrix * normal ) * min( - mvPosition.z * uPixel, ${THICKEST} );
+	mvPosition.z -= 0.016; // que no asome por los escalones de la vara
+	gl_Position = projectionMatrix * mvPosition;`,
+      );
+    };
+  };
+  const mark = (side: THREE.Side): THREE.Material => new THREE.ShaderMaterial({
+    side,
+    transparent: true, // con las plantas y el piso, que van últimos: si no, le escriben encima
+    blending: THREE.NoBlending,
+    depthWrite: false, // la línea de lo que está detrás no cambia porque pase el palo
+    vertexShader: '#include <common>\nvoid main() {\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <project_vertex>\n}',
+    fragmentShader: 'void main() { gl_FragColor = vec4( 0.5, 0.5, 1.0, 0.75 ); }',
+  });
+  const line = new THREE.MeshBasicMaterial({ color: CLUB_INK, side: THREE.BackSide });
+  const lineMark = mark(THREE.BackSide);
+  inflate(line);
+  inflate(lineMark);
+  line.userData.inkNormal = lineMark;
+  club.material.userData.inkNormal ??= mark(THREE.FrontSide);
+  const hull = new THREE.Mesh(clubShell(club.geometry), line);
+  hull.frustumCulled = false;
+  hull.onBeforeRender = (renderer, _, camera) => {
+    const target = renderer.getRenderTarget();
+    const [w, h] = [target?.width ?? renderer.domElement.width, target?.height ?? renderer.domElement.height];
+    const small = THREE.MathUtils.clamp(Math.min(w, h) / renderer.getPixelRatio() / 720, 0.68, 1.25);
+    pixel.value = (LINE * small * renderer.getPixelRatio() * 2) / (h * camera.projectionMatrix.elements[5]);
+  };
+  club.renderOrder = hull.renderOrder = 1; // después de todo lo que lo puede tapar
+  club.add(hull);
 }
 
 // Reflejo dibujado, con cielo, horizonte y piso: el metal se lee como metal sin depender de un entorno. `level` = cuánta luz hay en la escena.

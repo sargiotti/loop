@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { loadModel } from '../../render/models';
 import { PUTTER } from '../sim/clubs';
-import { clubGeometry, clubMaterial, kindOf } from './club-models';
+import { clubGeometry, clubMaterial, kindOf, outlineClub } from './club-models';
 import type { ClubKind } from './club-models';
 
 export type Mood = 'great' | 'good' | 'bad';
@@ -147,6 +147,7 @@ function build(model: THREE.Group, root: THREE.Group) {
     mesh.castShadow = true;
     mesh.frustumCulled = false;
     mesh.visible = false;
+    outlineClub(mesh);
     root.add(mesh);
     setups[kind] = { stance: st, mesh, length, pivot, D, T, N, r, e, g: Math.asin(shaft.dot(N) / length) };
   }

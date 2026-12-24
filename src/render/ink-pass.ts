@@ -97,9 +97,11 @@ void main() {
   float zc = viewZ(uvC);
   float wc = 1.0 / zc;
   vec4 here = texture2D(tNormal, uvC);
+  float seam = 0.0; // cuánto baja de golpe: este punto es el borde de lo que está adelante
+  bool own = here.a > 0.6 && here.a < 0.9; // trae su propia línea (alfa 0,75, ver club-models)
   float edge = 0.0;
   vec3 ink = inkColor;
-  if (zc < fadeDistance || zc > cameraFar * 0.99) {
+  if (!own && (zc < fadeDistance || zc > cameraFar * 0.99)) {
     float reach = weight * mix(1.0, 0.34, smoothstep(8.0, 110.0, zc));
     vec2 from = vec2(0.0);
     for (int i = 0; i < 4; i++) {
@@ -119,6 +121,7 @@ void main() {
         float sb = (wb - wc) / lb;
         float graze = sa * sb > 0.0 ? min(abs(sa), abs(sb)) : 0.0;
         float rise = (sb - sa - graze) * min(la, lb) * zc; // positivo: algo más cerca de un lado
+        seam = min(seam, rise);
         // En el texel de más afuera el trazo queda a medias y el borde no se ve escalonado.
         float e = smoothstep(0.05, 0.11, rise) * (k == 2 ? 0.45 : 1.0);
         if (e > edge) {
@@ -130,7 +133,7 @@ void main() {
     // Una loma contra otra no lleva línea: solo las cosas (el terreno va marcado con alfa 0).
     // Y la orilla contra el agua, apenas insinuada.
     if (edge > 0.0 && textureLod(tNormal, uvC + from / inkSize, 0.0).a < 0.5) edge *= here.a < 0.5 ? 0.0 : 0.35;
-    vec3 own = edge > 0.0 ? textureLod(tColor, uvC + from * 1.35 / inkSize, 0.0).rgb : col.rgb;
+    vec3 tone = edge > 0.0 ? textureLod(tColor, uvC + from * 1.35 / inkSize, 0.0).rgb : col.rgb;
     // Los pliegues de adentro: finos y solo donde el quiebre es fuerte, para que el trazo termine en punta.
     if (zc < 42.0 && edge < 0.8 && here.a > 0.5) {
       vec3 nc = here.xyz * 2.0 - 1.0;
@@ -139,14 +142,39 @@ void main() {
       float inner = smoothstep(normalThreshold * 1.15, normalThreshold * 2.6, bent) * (1.0 - smoothstep(18.0, 42.0, zc)) * 0.8;
       if (inner > edge) {
         edge = inner;
-        own = col.rgb;
+        tone = col.rgb;
       }
     }
     // Tinta de color: un tono muy oscuro de lo que dibuja, no negro.
-    ink = mix(inkColor, own * own / max(max(own.r, max(own.g, own.b)), 1e-3) * 0.22, 0.6);
+    ink = mix(inkColor, tone * tone / max(max(tone.r, max(tone.g, tone.b)), 1e-3) * 0.22, 0.6);
+    // El color viene suavizado y la profundidad no: en el borde quedaba un hilo del fondo entre la cosa y su línea, y el borde escalonado.
+    // Se mira cuánto de la cosa hay en este punto, y el resto es tinta en vez de fondo.
+    // Solo de cerca: a lo lejos lo delgado mide un par de píxeles y no hay de dónde sacar el color.
+    if (zc < 14.0 && (edge > 0.5 || (seam < -0.04 && here.a > 0.5))) {
+      vec2 px = 1.0 / inkSize;
+      vec4 w = vec4(nearness(uvC - vec2(px.x, 0.0)), nearness(uvC + vec2(px.x, 0.0)), nearness(uvC - vec2(0.0, px.y)), nearness(uvC + vec2(0.0, px.y))) * zc - 1.0;
+      vec4 up = step(vec4(0.035), w); // vecinos más cerca
+      vec4 down = step(w, vec4(-0.035)); // vecinos más lejos
+      bool outside = edge > 0.5;
+      vec4 k = outside ? up : -down;
+      vec2 toward = vec2(k.y - k.x, k.w - k.z); // hacia adentro de la cosa
+      if (dot(toward, toward) > 0.0) {
+        toward = sign(toward) * px;
+        vec3 inner = textureLod(tColor, uvC + toward * (outside ? 2.0 : 1.0), 0.0).rgb;
+        vec3 outer = textureLod(tColor, uvC - toward * (outside ? 1.0 : 2.0), 0.0).rgb;
+        vec3 span3 = inner - outer;
+        float apart = dot(span3, span3);
+        if (apart > 0.004) { // del mismo color no se puede saber, ni se nota
+          ink = mix(inkColor, inner * inner / max(max(inner.r, max(inner.g, inner.b)), 1e-3) * 0.22, 0.6);
+          edge = 1.0 - clamp(dot(col.rgb - outer, span3) / apart, 0.0, 1.0);
+          col.rgb = inner;
+        }
+      }
+    }
   }
   #else
 
+  const bool own = false;
   float zc = viewZ(uvC);
   float zl = viewZ(uvL);
   float zr = viewZ(uvR);
@@ -188,7 +216,7 @@ void main() {
   col.rgb = mix(col.rgb, ink, clamp(edge * intensity, 0.0, 1.0));
 
   // Aire iluminado: mirando hacia la luz, lo lejano se llena de su color.
-  if (zc < cameraFar * 0.99) {
+  if (zc < cameraFar * 0.99 && !own) {
     vec3 ray = normalize(vec3((vUv * 2.0 - 1.0) / focal, -1.0));
     float toward = max(dot(ray, hazeDir.xyz), 0.0);
     col.rgb += haze * (toward * toward * toward) * (1.0 - exp(-max(0.0, zc - 8.0) / hazeDir.w));

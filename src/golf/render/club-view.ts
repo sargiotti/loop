@@ -1,12 +1,10 @@
 // La punta del palo elegido, en 3D, para el menú de palo: el modelo de verdad dibujado aparte en un canvas chico, a la densidad de la pantalla.
 // Solo trabaja al cambiar de palo, mientras gira hasta quedar de frente; después es una imagen quieta.
 import * as THREE from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { clubGeometry, clubMaterial, kindOf } from './club-models';
+import { CLUB_INK, clubGeometry, clubMaterial, clubShell, kindOf } from './club-models';
 
 const TURN = 0.34; // s de giro
 const LENGTH = 0.62; // largo de la vara: se ve solo la punta
-const INK = 0x2f2340;
 const INKED = 0.0026; // grosor de la tinta
 // Cómo se muestra cada tipo: inclinación, giro y corrimiento al costado (asomando hacia arriba y hacia la derecha).
 const POSE = { wood: [-0.42, 0.3, -0.022, 0.012], iron: [-0.4, 0.12, -0.016, 0.018], putter: [-0.5, 0.3, -0.014, 0.012] } as const;
@@ -30,7 +28,12 @@ export function createClubView(renderer: THREE.WebGLRenderer) {
     return m;
   };
   const metal = direct(clubMaterial(1));
-  const line = direct(new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide }));
+  const ink = new THREE.MeshBasicMaterial({ color: CLUB_INK, side: THREE.BackSide });
+  ink.onBeforeCompile = (s) => {
+    // Un poco más atrás que el palo: solo asoma por afuera, no por las uniones.
+    s.vertexShader = s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n\tgl_Position.z += 0.004 * gl_Position.w;');
+  };
+  const line = direct(ink);
   const roll = new THREE.Group(); // hacia dónde asoma
   const spin = new THREE.Group(); // gira sobre la vara
   scene.add(roll.add(spin));
@@ -39,9 +42,7 @@ export function createClubView(renderer: THREE.WebGLRenderer) {
     let c = made.get(i);
     if (!c) {
       const geo = clubGeometry(i, LENGTH, 0.98);
-      const shell = new THREE.BufferGeometry().setAttribute('position', geo.attributes.position.clone());
-      const smooth = mergeVertices(shell, 1e-4);
-      smooth.computeVertexNormals();
+      const smooth = clubShell(geo);
       const [p, n] = [smooth.attributes.position, smooth.attributes.normal];
       for (let v = 0; v < p.count; v++) p.setXYZ(v, p.getX(v) + n.getX(v) * INKED, p.getY(v) + n.getY(v) * INKED, p.getZ(v) + n.getZ(v) * INKED);
       c = new THREE.Group().add(new THREE.Mesh(geo, metal), new THREE.Mesh(smooth, line));
@@ -59,7 +60,7 @@ export function createClubView(renderer: THREE.WebGLRenderer) {
   const clear = new THREE.Color();
 
   function draw(): void {
-    const size = Math.min(420, Math.round(canvas.clientWidth * Math.min(3, window.devicePixelRatio)));
+    const size = Math.min(420, Math.round(canvas.clientWidth * Math.max(2, Math.min(3, window.devicePixelRatio)))); // en PC, al doble: la pantalla lo achica y el borde queda liso
     if (!size) return;
     if (target?.width !== size) {
       target?.dispose();
