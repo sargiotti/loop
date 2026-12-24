@@ -307,9 +307,9 @@ export function createGolfMusic(ctx: BaseAudioContext, to: AudioNode, sounds: So
       mood = m;
       for (const [inst, g] of faders) g.gain.setTargetAtTime(levelOf(inst), ctx.currentTime, slow);
     },
-    duck(at = ctx.currentTime): void {
+    duck(to = 0.6, at = ctx.currentTime): void {
       out.gain.cancelScheduledValues(at);
-      out.gain.setTargetAtTime(0.6, at, 0.012);
+      out.gain.setTargetAtTime(to, at, 0.012);
       out.gain.setTargetAtTime(1, at + 0.22, 0.25);
     },
     start(id: PieceId, at = ctx.currentTime): void {

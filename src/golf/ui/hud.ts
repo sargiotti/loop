@@ -4,6 +4,7 @@ import { addCss, h } from '../../ui/theme';
 import { gfRound, golfStyle, ICON } from './style';
 import { clubName, lieName, toPar } from './text';
 import { createBar } from './bar';
+import { pangyaCss, pangyaSvg } from './pangya';
 import type { BarView } from './bar';
 import { createWind } from './wind';
 import type { Surface } from '../sim/hole';
@@ -106,7 +107,7 @@ const CSS = `
   .gh-lies{left:0;bottom:-46px}.gh-lies .gf-chip{padding:0 7px;font-size:13px}.gh-slope{position:absolute;left:0;bottom:186px}
 }
 @media(max-width:380px) and (orientation:portrait){.touch .gh-hit{width:84px;height:84px;font-size:20px}.gh-turn.less{left:100px}.gh-turn.more{left:calc(100vw - var(--r) - 144px)}.gh-name{left:142px;width:calc(100vw - var(--r) - 284px)}.gh-name b{font-size:14px}}
-`;
+${pangyaCss}`;
 const ARROW = '<svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M0-17 12 1H5v15H-5V1h-7z" fill="#3f93e4" stroke="#54425c" stroke-width="3" stroke-linejoin="round"/></svg>';
 
 // `head`: canvas con la punta del palo elegido, que dibuja render/club-view.ts.
@@ -187,6 +188,10 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
   const bar = createBar(actions.tap);
   const tip = h('p', 'gf-chip gh-tip');
   const pop = h('div', 'gh-pop');
+  const pangya = h('div', 'gh-pangya');
+  pangya.innerHTML = pangyaSvg;
+  pangya.setAttribute('role', 'img');
+  pangya.setAttribute('aria-label', t('golfNailed'));
   const tag = h('div', 'gh-tag');
   const land = h('div', 'gh-tag land');
   // Los cartelitos van adonde apuntan, pero sin salirse ni taparse con lo que está fijo ni entre ellos.
@@ -213,7 +218,7 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
     e.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`;
   };
   const title = h('div', 'gf gh-title');
-  el.append(top, view, above, wind.el, bar.canvas, left, tip, hit, pop, tag, land);
+  el.append(top, view, above, wind.el, bar.canvas, left, tip, hit, pop, pangya, tag, land);
   root.append(el, title);
   for (const b of el.querySelectorAll('button')) b.tabIndex = -1; // el teclado juega; no roba el Espacio
 
@@ -263,7 +268,14 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
       tip.textContent = text;
       room = null;
     },
+    nailed(): void {
+      pop.className = 'gh-pop';
+      pangya.className = 'gh-pangya';
+      void pangya.offsetWidth; // vuelve a empezar la animación
+      pangya.className = 'gh-pangya on';
+    },
     pop(text: string, small = '', gold = false, seconds = 1.5, high = false): void {
+      pangya.className = 'gh-pangya';
       pop.replaceChildren(text, ...(small ? [h('small', '', small)] : []));
       pop.style.setProperty('--d', `${seconds}s`);
       pop.className = 'gh-pop';

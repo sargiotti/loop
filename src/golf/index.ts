@@ -383,7 +383,7 @@ export function startGolf(root: HTMLElement): void {
     const from = lieOf(s);
     strike(s, { heading, club, power, top: putt ? 0 : top, side: putt ? 0 : side, impact: j });
     audio.strike({ kind: putt ? 'putt' : /W$/.test(CLUBS[club].id) && club < 3 ? 'wood' : 'iron', quality: j.quality, power, sand: from === 'bunker' || from === 'sand', deep: from === 'rough' });
-    if (j.quality === 'perfect' && !putt) hud.pop(t('golfNailed'), '', true, 1.2);
+    if (j.quality === 'perfect' && !putt) hud.nailed();
     freeze = j.quality === 'perfect' && !putt ? 0.09 : 0;
     marks.clearTrail(j.quality === 'perfect');
     Object.assign(prev, { x: s.ball.x, y: s.ball.y, z: s.ball.z });
