@@ -40,7 +40,7 @@ const CSS = `
 .gw{position:absolute;top:var(--t);right:var(--r);width:136px;height:136px}
 .gh-eye,.gh-above{position:absolute;top:calc(var(--t) + 150px);right:var(--r)}.gh-above{right:calc(var(--r) + 60px)}
 .touch .gh-eye,.touch .gh-above{top:var(--t)}.touch .gh-above{right:calc(var(--r) + 52px)}
-.gw svg{display:block;width:100%;height:100%;overflow:visible}.gw text{font:800 20px var(--gf)}.gw.long text{font-size:16px}.gw.long tspan+tspan{font-size:11px}
+.gw svg{display:block;width:100%;height:100%;overflow:visible}.gw text{font:800 20px var(--gf)}
 /* El palo y la barra son una sola pieza: la pelota en el círculo, la punta del palo asomando por detrás y la barra que sale del costado. */
 .gh-left{position:absolute;left:var(--l);bottom:var(--b);width:var(--c);height:var(--c);isolation:isolate}
 .gh-head{position:absolute;z-index:-1;left:calc(var(--c) * -.08);bottom:calc(var(--c) * .72);width:calc(var(--c) * 1.2);height:calc(var(--c) * 1.2)}
@@ -195,10 +195,15 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
   const tag = h('div', 'gh-tag');
   const land = h('div', 'gh-tag land');
   // Los cartelitos van adonde apuntan, pero sin salirse ni taparse con lo que está fijo ni entre ellos.
-  let room: { top: number; floor: number; wind: DOMRect } | null = null; // lugar libre; se mide de nuevo si cambia la pantalla
+  let room: { top: number; floor: number; corner: { left: number; top: number; bottom: number } } | null = null; // lugar libre; se mide de nuevo si cambia la pantalla
   window.addEventListener('resize', () => (room = null));
   const TAG = 30; // alto
   const GAP = 6;
+  // El rincón de la derecha: el viento y los botones de la vista
+  const corner = (): { left: number; top: number; bottom: number } => {
+    const r = [wind.el, view, above].filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect());
+    return { left: Math.min(...r.map((q) => q.left)), top: Math.min(...r.map((q) => q.top)), bottom: Math.max(...r.map((q) => q.bottom)) };
+  };
   const wide = new Map<HTMLElement, { text: string; w: number }>(); // ancho de cada cartelito: medirlo en cada cuadro frena
   const fit = (e: HTMLElement, p: Label): { x: number; y: number; w: number } => {
     e.style.display = '';
@@ -206,11 +211,11 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
       e.textContent = p.text;
       wide.set(e, { text: p.text, w: e.offsetWidth });
     }
-    room ??= { top: Math.max(top.getBoundingClientRect().bottom, tip.getBoundingClientRect().bottom) + GAP * 2 + TAG, floor: Math.min(bar.canvas.getBoundingClientRect().top + 8, hit.offsetParent ? hit.getBoundingClientRect().top - GAP : Infinity), wind: wind.el.getBoundingClientRect() };
+    room ??= { top: Math.max(top.getBoundingClientRect().bottom, tip.getBoundingClientRect().bottom) + GAP * 2 + TAG, floor: Math.min(bar.canvas.getBoundingClientRect().top + 8, hit.offsetParent ? hit.getBoundingClientRect().top - GAP : Infinity), corner: corner() };
     const { w } = wide.get(e)!;
     const x = Math.min(window.innerWidth - w / 2 - GAP, Math.max(w / 2 + GAP, p.x));
     let y = Math.min(room.floor, Math.max(room.top, p.y));
-    const { left: l, top: t0, bottom: b0 } = room.wind;
+    const { left: l, top: t0, bottom: b0 } = room.corner;
     if (x + w / 2 > l - GAP && y > t0 - GAP && y - TAG < b0 + GAP) y = t0 < window.innerHeight / 2 ? b0 + GAP + TAG : t0 - GAP;
     return { x, y, w };
   };
@@ -241,6 +246,7 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
     slope.classList.toggle('low', v.grade >= 4);
     view.setAttribute('aria-pressed', String(v.overhead));
     above.setAttribute('aria-pressed', String(v.above));
+    if ((above.style.display === '') !== v.overhead) room = null;
     above.style.display = v.overhead ? '' : 'none';
   };
   onLangChange(() => {

@@ -23,10 +23,10 @@ export interface PlayState {
   penalty: boolean; // el último Golpe se perdió
 }
 
+export const WIND_MAX = 9; // m/s
 export function startHole(hole: Hole, seed: number): PlayState {
   const r = random(seed * 7919 + hole.def.seed);
-  const [lo, hi] = hole.def.wind;
-  const speed = Math.round((lo + r() * (hi - lo)) * 2) / 2;
+  const speed = 1 + Math.floor(r() * WIND_MAX); // en cualquier Hoyo, de 1 a 9 y para cualquier lado
   const angle = r() * Math.PI * 2 - Math.PI;
   const { x, y, z } = hole.tee;
   return {
@@ -63,14 +63,22 @@ export function suggest(s: PlayState): { heading: number; club: number; distance
   };
   if (lie === 'green' || (lie === 'fringe' && pin < 30)) return { heading: headingTo(s, hole.pin.x, hole.pin.z), club: PUTTER, distance: pin };
   const longest = lie === 'tee' || lie === 'fairway' ? 0 : 2; // fuera de la calle, sin las maderas largas
+  // Lo que se llega con el viento en contra: para no proponer un cruce que hoy no da. Cuánto corregir lo decide el Jugador.
+  const far = (x: number, z: number): number => {
+    const a = headingTo(s, x, z);
+    return reach(s, longest) * (1 + 0.02 * Math.min(0, s.wind.x * Math.sin(a) - s.wind.z * Math.cos(a)));
+  };
   let [tx, tz, distance] = [hole.pin.x, hole.pin.z, pin];
-  if (hole.mesa ? need(longest, pin, tx, tz) > reach(s, longest) * 0.95 : pin > reach(s, longest) * 1.04) {
-    // Punto de la ruta más adelantado al que se llega
-    for (const [x, y] of hole.def.route) {
-      const [wx, wz] = [x * YARD, -y * YARD];
-      const d = Math.hypot(wx - ball.x, wz - ball.z) / YARD;
-      const left = Math.hypot(wx - hole.pin.x, wz - hole.pin.z) / YARD;
-      if (d > 45 && (hole.mesa ? need(longest, d, wx, wz) : d) < reach(s, longest) && left < pin - 25) [tx, tz, distance] = [wx, wz, d];
+  if (hole.mesa ? need(longest, pin, tx, tz) > far(tx, tz) * 0.95 : pin > far(tx, tz) * 1.04) {
+    // Punto de la ruta más adelantado al que se llega; si con este viento no se llega a ninguno, el que se alcanzaría sin viento
+    for (const windy of [true, false]) {
+      for (const [x, y] of hole.def.route) {
+        const [wx, wz] = [x * YARD, -y * YARD];
+        const d = Math.hypot(wx - ball.x, wz - ball.z) / YARD;
+        const left = Math.hypot(wx - hole.pin.x, wz - hole.pin.z) / YARD;
+        if (d > 45 && (hole.mesa ? need(longest, d, wx, wz) : d) < (windy ? far(wx, wz) : reach(s, longest)) && left < pin - 25) [tx, tz, distance] = [wx, wz, d];
+      }
+      if (distance !== pin) break;
     }
     // Quedó cerca de ese punto (un Golpe corto): si más adelante hay dónde picar, conviene avanzar en vez de dar un pasito.
     if (distance < reach(s, longest) * 0.6) {
@@ -87,7 +95,15 @@ export function suggest(s: PlayState): { heading: number; club: number; distance
   }
   let club = longest;
   for (let i = longest; i < PUTTER; i++) if (reach(s, i) >= need(i, distance, tx, tz)) club = i;
-  return { heading: headingTo(s, tx, tz), club, distance: need(club, distance, tx, tz) };
+  // Al pie de una loma o de una pared, el palo justo pega contra ella: se pasa a uno que salga más parado.
+  const heading = headingTo(s, tx, tz);
+  const blocked = (c: number): boolean => preview(s, heading, c, Math.min(1, need(c, distance, tx, tz) / reach(s, c))).d < Math.min(distance, reach(s, c)) * 0.4;
+  if (distance > 25) for (let i = club; i < PUTTER; i++) {
+    if (blocked(i)) continue;
+    club = i;
+    break;
+  }
+  return { heading, club, distance: need(club, distance, tx, tz) };
 }
 
 // Grados que se abre la pelota por el desnivel (+ = derecha): se va para abajo.

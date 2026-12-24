@@ -191,8 +191,8 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
     },
     setWind(angle, speed) {
       f.cloth.rotation.y = Math.PI / 2 - angle; // la tela (eje +x) mira hacia donde sopla
-      f.breeze.value = clamp(speed / 5, 0.12, 1);
-      air.wind.value.set(Math.sin(angle), 0.35 + speed * 0.13, -Math.cos(angle)); // las hojas se inclinan para el mismo lado
+      f.breeze.value = clamp(speed / 9, 0.12, 1);
+      air.wind.value.set(Math.sin(angle), 0.4 + speed * 0.08, -Math.cos(angle)); // las hojas se inclinan para el mismo lado
     },
     update(t, camera, ball) {
       air.time.value = t;

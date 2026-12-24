@@ -5,7 +5,7 @@ import type { HoleDef } from './hole';
 export const CANON_HOLES: readonly HoleDef[] = [
   {
     // Salida alta, calle abajo a la izquierda, y el green arriba del todo. Atajo: el islote.
-    id: 'mirador', par: 4, seed: 404, tee: [100, 20], teeRise: 38, pin: [207, 301], route: [[95, 184]], wind: [0, 2],
+    id: 'mirador', par: 4, seed: 404, tee: [100, 20], teeRise: 38, pin: [207, 301], route: [[95, 184]],
     land: [
       { tube: [[96, -8, 26], [99, 10, 27]] },
       { tube: [[92, 108, 24], [90, 168, 31], [112, 226, 29], [146, 250, 21]] },
@@ -21,7 +21,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // El primer salto: un solo vacío y un green grande.
-    id: 'te', par: 3, seed: 71, tee: [100, 20], teeRise: 33, pin: [114, 174], route: [], wind: [0, 3],
+    id: 'te', par: 3, seed: 71, tee: [100, 20], teeRise: 33, pin: [114, 174], route: [],
     land: [{ tube: [[98, -10, 26], [101, 8, 27]] }, { tube: [[92, 138, 22], [112, 172, 35], [136, 198, 27]] }],
     mesa: [33, 26],
     fairway: [{ tube: [[95, 136, 9], [101, 148, 10]] }],
@@ -32,7 +32,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Una sola meseta en S. Atajo: del primer codo al green, por arriba del vacío.
-    id: 'serpiente', par: 5, seed: 88, tee: [70, 20], teeRise: 30, pin: [127, 398], route: [[80, 210], [228, 288]], wind: [1, 3],
+    id: 'serpiente', par: 5, seed: 88, tee: [70, 20], teeRise: 30, pin: [127, 398], route: [[80, 210], [228, 288]],
     land: [{ tube: [[70, -8, 24], [70, 30, 25], [71, 110, 28], [84, 205, 34], [150, 244, 30], [222, 268, 33], [248, 322, 31], [200, 378, 28], [132, 398, 33], [106, 402, 28]] }],
     mesa: [[[70, 20, 30], [80, 205, 26], [150, 244, 27], [225, 280, 31], [200, 376, 35], [127, 398, 38]]],
     fairway: [{ tube: [[71, 96, 13], [75, 165, 18], [92, 218, 20], [150, 245, 15], [214, 268, 19], [236, 312, 17], [204, 362, 13]] }],
@@ -43,7 +43,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Las dos puntas de una herradura: rodearla, pasar por el islote del medio o ir de punta a punta.
-    id: 'herradura', par: 4, seed: 131, tee: [50, 30], teeRise: 31, pin: [233, 172], route: [[77, 210]], wind: [1, 4],
+    id: 'herradura', par: 4, seed: 131, tee: [50, 30], teeRise: 31, pin: [233, 172], route: [[77, 210]],
     land: [{ tube: [[50, 2, 24], [51, 50, 23], [55, 120, 26], [74, 205, 32], [130, 258, 30], [195, 250, 28], [230, 202, 28], [236, 166, 29]] }, { oval: [148, 150, 18, 14, 35] }],
     mesa: [[[50, 30, 31], [74, 205, 27], [130, 258, 26], [195, 250, 25], [234, 170, 23]], 27],
     fairway: [{ tube: [[53, 108, 12], [62, 170, 17], [84, 218, 18], [130, 253, 15], [188, 246, 13]] }, { oval: [148, 150, 9, 7, 35] }],
@@ -54,7 +54,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Una meseta ancha llena de chimeneas de piedra. Por la izquierda es fácil llegar pero tapan el green; por el medio, no.
-    id: 'chimeneas', par: 4, seed: 152, tee: [110, 20], teeRise: 33, pin: [152, 356], route: [[92, 214]], wind: [1, 4],
+    id: 'chimeneas', par: 4, seed: 152, tee: [110, 20], teeRise: 33, pin: [152, 356], route: [[92, 214]],
     land: [{ tube: [[110, -8, 26], [112, 40, 30], [118, 120, 50], [122, 215, 60], [130, 300, 52], [146, 356, 40]] }],
     mesa: [[[110, 20, 33], [118, 200, 28], [130, 300, 27], [150, 356, 29]]],
     fairway: [{ tube: [[108, 108, 13], [94, 175, 19], [90, 230, 20], [106, 290, 17], [126, 326, 13]] }, { oval: [146, 236, 11, 15, 0] }],
@@ -69,7 +69,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Para arriba: el green es un nido en la punta de una columna. El que duda, primero al descanso.
-    id: 'nido', par: 3, seed: 173, tee: [120, 20], teeRise: 18, pin: [92, 154], route: [], wind: [0, 3],
+    id: 'nido', par: 3, seed: 173, tee: [120, 20], teeRise: 18, pin: [92, 154], route: [],
     land: [{ tube: [[122, -10, 25], [120, 8, 27]] }, { oval: [136, 122, 17, 14, 20] }, { tube: [[98, 148, 26], [84, 168, 27]] }],
     mesa: [18, 27, 34],
     fairway: [{ oval: [136, 122, 9, 7, 20] }],
@@ -80,7 +80,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Un reloj de arena: quedarse antes del cuello, o volarlo entero hasta la otra mitad, que está más abajo.
-    id: 'reloj', par: 4, seed: 194, tee: [100, 20], teeRise: 38, pin: [127, 354], route: [[98, 170]], wind: [1, 4],
+    id: 'reloj', par: 4, seed: 194, tee: [100, 20], teeRise: 38, pin: [127, 354], route: [[98, 170]],
     land: [{ tube: [[100, -8, 25], [100, 40, 28], [97, 110, 35], [98, 168, 34], [108, 210, 17], [113, 230, 13], [117, 250, 17], [123, 292, 33], [127, 344, 36], [127, 366, 32]] }],
     mesa: [[[100, 20, 38], [98, 168, 31], [113, 230, 24], [122, 292, 16], [127, 354, 16]]],
     fairway: [{ tube: [[99, 92, 14], [96, 140, 20], [98, 180, 18], [109, 212, 8], [114, 234, 6], [118, 256, 11], [122, 285, 19], [126, 322, 16]] }],
@@ -91,7 +91,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // La calle da la vuelta alrededor de una columna y sube. En la punta de la columna está el green: se ve desde la salida.
-    id: 'espiral', par: 4, seed: 215, tee: [140, 10], teeRise: 20, pin: [186, 216], route: [[266, 138]], wind: [1, 4],
+    id: 'espiral', par: 4, seed: 215, tee: [140, 10], teeRise: 20, pin: [186, 216], route: [[266, 138]],
     land: [{ tube: [[126, -8, 25], [168, 20, 24], [226, 66, 25], [266, 122, 30], [282, 186, 30], [258, 254, 28], [204, 288, 24], [146, 278, 21], [112, 238, 19], [110, 192, 17]] }, { oval: [186, 214, 28, 25, 0] }],
     mesa: [[[140, 10, 20], [226, 66, 23], [270, 130, 27], [282, 186, 31], [258, 254, 35], [204, 288, 38], [146, 278, 40], [110, 192, 43]], 44],
     fairway: [{ tube: [[222, 62, 11], [258, 112, 17], [272, 160, 18], [272, 210, 16], [246, 256, 13], [206, 280, 9]] }],
@@ -102,7 +102,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Tres mesetas en fila con dos tajos: por el primero pasa el tren. Con una salida larga, el green se alcanza en dos.
-    id: 'tren', par: 5, seed: 236, tee: [150, 20], teeRise: 35, pin: [196, 470], route: [[152, 212], [172, 352]], wind: [2, 4],
+    id: 'tren', par: 5, seed: 236, tee: [150, 20], teeRise: 35, pin: [196, 470], route: [[152, 212], [172, 352]],
     land: [{ tube: [[150, -8, 26], [150, 50, 29], [152, 140, 36], [154, 212, 35]] }, { tube: [[164, 322, 31], [176, 370, 33]] }, { tube: [[190, 466, 32], [206, 474, 33]] }],
     mesa: [[[150, 20, 35], [154, 212, 31]], 30, 21],
     fairway: [{ tube: [[150, 100, 14], [153, 160, 20], [153, 228, 19]] }, { tube: [[166, 316, 17], [175, 376, 18]] }],
@@ -113,7 +113,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Para abajo: 50 metros de caída, con la cascada al lado del green.
-    id: 'cascada', par: 3, seed: 257, tee: [90, 20], teeRise: 62, pin: [124, 203], route: [], wind: [1, 4],
+    id: 'cascada', par: 3, seed: 257, tee: [90, 20], teeRise: 62, pin: [124, 203], route: [],
     land: [{ tube: [[88, -12, 23], [90, 5, 25]] }, { tube: [[100, 178, 25], [124, 202, 33], [150, 214, 26]] }],
     mesa: [62, 13],
     fairway: [{ tube: [[98, 178, 9], [106, 186, 10]] }],
@@ -124,7 +124,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Piedras para cruzar el río: cuanto más lejos, más chica.
-    id: 'pasos', par: 4, seed: 278, tee: [60, 20], teeRise: 33, pin: [152, 332], route: [[100, 196]], wind: [1, 4],
+    id: 'pasos', par: 4, seed: 278, tee: [60, 20], teeRise: 33, pin: [152, 332], route: [[100, 196]],
     land: [{ tube: [[58, -10, 25], [61, 8, 27]] }, { oval: [78, 130, 26, 21, 10] }, { oval: [100, 196, 24, 21, -10] }, { oval: [124, 252, 17, 15, 0] }, { tube: [[144, 326, 28], [164, 338, 30]] }],
     mesa: [33, 28, 30, 32, 36],
     fairway: [{ oval: [78, 130, 17, 13, 10] }, { oval: [100, 196, 15, 13, -10] }, { oval: [124, 252, 9, 8, 0] }],
@@ -135,7 +135,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Terrazas que suben a los costados. Atajo: desde el fondo de la primera, saltar la del medio.
-    id: 'escalera', par: 5, seed: 299, tee: [190, 20], teeRise: 14, pin: [186, 424], route: [[186, 200], [88, 320]], wind: [1, 4],
+    id: 'escalera', par: 5, seed: 299, tee: [190, 20], teeRise: 14, pin: [186, 424], route: [[186, 200], [88, 320]],
     land: [{ tube: [[190, -8, 25], [192, 60, 26], [189, 150, 33], [184, 218, 32]] }, { tube: [[122, 264, 26], [88, 312, 33], [82, 346, 31]] }, { oval: [178, 316, 17, 14, 10] }, { tube: [[172, 416, 30], [200, 430, 32]] }],
     mesa: [[[190, 20, 14], [184, 218, 18]], 30, 32, 45],
     fairway: [{ tube: [[191, 100, 13], [189, 160, 19], [184, 230, 18]] }, { tube: [[118, 268, 12], [90, 308, 19], [84, 348, 18]] }, { oval: [178, 316, 9, 7, 10] }],
@@ -146,7 +146,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // La calle va por el fondo, entre dos paredes, y dobla. Atajo: por arriba de la meseta que tapa el green.
-    id: 'canadon', par: 4, seed: 320, tee: [80, 20], teeRise: 54, pin: [240, 276], route: [[90, 196]], wind: [1, 4],
+    id: 'canadon', par: 4, seed: 320, tee: [80, 20], teeRise: 54, pin: [240, 276], route: [[90, 196]],
     land: [{ tube: [[80, -12, 24], [80, 6, 26]] }, { tube: [[82, 104, 25], [88, 190, 31], [126, 256, 29], [190, 280, 29], [240, 276, 33]] }, { oval: [186, 170, 47, 38, 15] }, { tube: [[12, 90, 24], [8, 170, 30], [22, 250, 26]] }],
     mesa: [54, [[82, 104, 13], [90, 196, 14], [190, 280, 16], [240, 276, 18]], 42, 50],
     fairway: [{ tube: [[84, 118, 13], [88, 180, 19], [108, 232, 18], [160, 268, 15], [206, 276, 12]] }],
@@ -157,7 +157,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Un anillo: por la izquierda, ancho y abajo; por la derecha, angosto y a la altura del green; o al islote del medio.
-    id: 'anillo', par: 4, seed: 341, tee: [170, 20], teeRise: 40, pin: [172, 354], route: [[75, 208]], wind: [2, 4],
+    id: 'anillo', par: 4, seed: 341, tee: [170, 20], teeRise: 40, pin: [172, 354], route: [[75, 208]],
     land: [
       { tube: [[170, -10, 26], [170, 8, 27]] }, { tube: [[146, 58, 17], [106, 98, 22], [76, 160, 31], [74, 230, 32], [104, 298, 26], [130, 332, 20]] },
       { tube: [[194, 58, 15], [232, 98, 18], [256, 160, 22], [254, 232, 23], [230, 298, 20], [206, 332, 18]] }, { oval: [168, 200, 17, 15, 0] }, { tube: [[152, 352, 28], [172, 356, 32], [194, 352, 27]] },
@@ -171,7 +171,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // El green está en el fondo de una olla: el borde lo tapa, pero todo lo que cae adentro rueda hacia la bandera.
-    id: 'olla', par: 3, seed: 362, tee: [100, 20], teeRise: 40, pin: [114, 206], route: [], wind: [2, 4],
+    id: 'olla', par: 3, seed: 362, tee: [100, 20], teeRise: 40, pin: [114, 206], route: [],
     land: [{ tube: [[98, -10, 25], [100, 7, 27]] }, { oval: [114, 206, 39, 35, 0] }],
     mesa: [40, 29],
     fairway: [],
@@ -182,7 +182,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // La calle cruza en diagonal: cuanto más se corta por el vacío, más cerca queda la bandera. Enfrente, el pueblo en la pared.
-    id: 'pueblo', par: 4, seed: 383, tee: [250, 20], teeRise: 39, pin: [90, 364], route: [[198, 206]], wind: [2, 5],
+    id: 'pueblo', par: 4, seed: 383, tee: [250, 20], teeRise: 39, pin: [90, 364], route: [[198, 206]],
     land: [{ tube: [[252, -10, 25], [251, 7, 27]] }, { tube: [[250, 128, 25], [212, 192, 34], [150, 246, 34], [102, 306, 32], [88, 362, 34]] }],
     mesa: [39, [[250, 128, 32], [212, 192, 30], [150, 246, 28], [102, 306, 30], [88, 362, 33]]],
     fairway: [{ tube: [[240, 142, 12], [206, 194, 19], [152, 240, 18], [112, 288, 16], [98, 328, 12]] }],
@@ -193,7 +193,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // Un tobogán de pasto: a la izquierda, el balcón seguro; a la derecha, la pendiente que baja la pelota sola hasta el green.
-    id: 'tobogan', par: 4, seed: 404, tee: [180, 20], teeRise: 62, pin: [150, 350], route: [[128, 200]], wind: [2, 5],
+    id: 'tobogan', par: 4, seed: 404, tee: [180, 20], teeRise: 62, pin: [150, 350], route: [[128, 200]],
     land: [{ tube: [[180, -8, 27], [180, 40, 32], [170, 130, 50], [164, 210, 60], [160, 292, 52], [150, 350, 38]] }],
     mesa: [[[180, 20, 62], [174, 110, 58], [124, 180, 55], [124, 222, 54], [206, 176, 51], [208, 212, 42], [204, 250, 30], [190, 292, 22], [150, 350, 20], [118, 288, 28]]],
     fairway: [{ oval: [128, 202, 20, 26, 0] }, { tube: [[202, 158, 11], [208, 212, 13], [204, 254, 14], [188, 298, 14], [170, 326, 11]] }],
@@ -204,7 +204,7 @@ export const CANON_HOLES: readonly HoleDef[] = [
   },
   {
     // La vuelta termina bajando de la meseta más alta a la isla del río, siempre hacia la izquierda. Con una salida larga, de ahí al green.
-    id: 'faroles', par: 5, seed: 425, tee: [300, 20], teeRise: 64, pin: [86, 400], route: [[287, 204], [194, 360]], wind: [2, 5],
+    id: 'faroles', par: 5, seed: 425, tee: [300, 20], teeRise: 64, pin: [86, 400], route: [[287, 204], [194, 360]],
     land: [{ tube: [[300, -10, 28], [300, 6, 29]] }, { tube: [[298, 112, 28], [288, 190, 36], [270, 238, 33]] }, { oval: [176, 272, 17, 14, 30] }, { tube: [[232, 316, 30], [192, 362, 34], [160, 382, 29]] }, { tube: [[94, 396, 36], [72, 406, 36]] }],
     mesa: [64, [[298, 112, 52], [270, 238, 48]], 37, 33, 17],
     fairway: [{ tube: [[296, 118, 14], [288, 186, 20], [274, 236, 18]] }, { oval: [176, 272, 9, 7, 30] }, { tube: [[226, 320, 15], [192, 358, 19], [164, 376, 15]] }],

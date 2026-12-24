@@ -6,6 +6,7 @@ import { BALL_R, CUP_R } from '../sim/ball';
 import { CUP_DEPTH } from './world';
 import { px } from './resolution';
 import type { Preview } from '../sim/round';
+import { createPuttLine } from './putt-line';
 import { createTrail } from './trail';
 
 // Pelota blanca con puntos negros, como los hoyuelos de una de verdad: pocos y grandes, así de lejos se ve que gira.
@@ -85,7 +86,8 @@ export function createMarks(scene: THREE.Scene) {
   dots.frustumCulled = false;
 
   const trail = createTrail(220);
-  group.add(ball, shade, target, dots, trail.mesh);
+  const rolled = createPuttLine();
+  group.add(ball, shade, target, dots, trail.mesh, rolled.mesh);
 
   const up = new THREE.Vector3(0, 0, 1);
   const n = new THREE.Vector3();
@@ -154,8 +156,10 @@ export function createMarks(scene: THREE.Scene) {
   return {
     group,
     ball,
-    clearTrail(perfect: boolean): void {
+    // `keep`: el trazo del putt anterior queda de fondo mientras se prepara el que sigue.
+    clearTrail(perfect: boolean, keep = false): void {
       trail.clear();
+      keep ? rolled.dim() : rolled.clear();
       trail.color.set(perfect ? 0xffd45c : 0xffffff);
     },
     // Después de pegar queda solo el anillo donde se apuntó: se ve cuánto se abrió la pelota.
@@ -197,7 +201,10 @@ export function createMarks(scene: THREE.Scene) {
         last.copy(ball.position);
         ball.visible = s.ball.mode !== 'lost';
       }
-      spin(Math.min(0.05, time - lastTime), s.ball, ball.scale.x);
+      const dt = Math.min(0.05, time - lastTime);
+      spin(dt, s.ball, ball.scale.x);
+      if (putting && s.ball.mode === 'roll') rolled.roll(s.x, ground(s.x, s.z), s.z, hole.normal(s.x, s.z, n));
+      rolled.update(dt);
       lastTime = time;
       shade.visible = ball.visible && s.ball.mode !== 'holed';
       lay(shade, hole, ground, s.x, s.z, 0.02);

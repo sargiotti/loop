@@ -13,7 +13,6 @@ export interface HoleDef {
   teeRise: number; // m del lugar de salida sobre el mar
   pin: readonly [x: number, y: number];
   route: readonly (readonly [x: number, y: number])[]; // dónde conviene que pique la pelota, en orden (sin la bandera)
-  wind: readonly [min: number, max: number]; // m/s
   land: readonly Shape[];
   mesa?: readonly (number | readonly (readonly [x: number, y: number, h: number])[])[]; // Hoyos de mesetas: altura de cada forma de `land` (o por puntos). Sin playa ni mar: el borde es un precipicio
   fairway: readonly Shape[];

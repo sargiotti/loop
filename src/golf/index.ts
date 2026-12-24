@@ -20,6 +20,7 @@ import { buildWorld } from './render/world';
 import type { World } from './render/world';
 import { beachStage } from './render/beach/sky';
 import type { Stage } from './render/stage';
+import { createGusts } from './render/gusts';
 import { createMarks } from './render/marks';
 import { createHoledFx } from './render/holed-fx';
 import { createClubView } from './render/club-view';
@@ -48,6 +49,7 @@ import { holeName, lieName, termName } from './ui/text';
 
 const MIN_LOADING = 1700; // ms: que se alcance a leer
 const INTRO = 4.2; // s del vuelo de la bandera a la salida
+const CATCH_UP = 1.1; // s que tarda la cámara en alcanzar la pelota después de verla salir
 const SETTLE = 1.15; // s entre que la pelota se queda quieta y el próximo Golpe
 const HOLED = 3.1; // s de festejo antes de la tarjeta
 const DROP = 0.2; // s que tarda la pelota en llegar al fondo del Hoyo
@@ -97,6 +99,7 @@ export function startGolf(root: HTMLElement): void {
   setStage(stage);
 
   const marks = createMarks(scene);
+  const gusts = createGusts(scene);
   const fx = createHoledFx(scene);
   const golfer = createGolfer(scene, 'brian');
   const rivals = createRivals(scene, root);
@@ -190,6 +193,7 @@ export function startGolf(root: HTMLElement): void {
   let acc = 0;
   let fast = false;
   let lost = false;
+  let watch = 0; // s que la cámara se queda mirando salir la pelota
   let brink: [number, number, number] | null = null; // desde dónde se mira caer una pelota al barranco
   const prev = { x: 0, y: 0, z: 0 };
   const shown = { x: 0, y: 0, z: 0 };
@@ -243,7 +247,7 @@ export function startGolf(root: HTMLElement): void {
     club0 = 0;
     fast = false;
     Object.assign(shown, { x: s.ball.x, y: s.ball.y, z: s.ball.z });
-    marks.clearTrail(false);
+    marks.clearTrail(false, putting());
     go('aim');
     hud.playing(true);
     hud.party(false);
@@ -399,6 +403,7 @@ export function startGolf(root: HTMLElement): void {
     const putt = putting();
     const from = lieOf(s);
     strike(s, { heading, club, power, top: putt ? 0 : top, side: putt ? 0 : side, impact: j });
+    watch = clamp((s.ball.vy / 9.8) * 0.8, 0.45, 1.8); // casi hasta lo más alto; en un golpe corto, menos
     audio.strike({ kind: putt ? 'putt' : /W$/.test(CLUBS[club].id) && club < 3 ? 'wood' : 'iron', quality: j.quality, power, sand: from === 'bunker' || from === 'sand', deep: from === 'rough' });
     if (j.quality === 'perfect' && !putt) hud.nailed();
     freeze = j.quality === 'perfect' && !putt ? 0.09 : 0;
@@ -654,6 +659,7 @@ export function startGolf(root: HTMLElement): void {
     s = next;
     lost = false;
     w.setWind(s.wind.angle, s.wind.speed);
+    gusts.set(s.wind.angle, s.wind.speed);
     Object.assign(shown, { x: s.ball.x, y: s.ball.y, z: s.ball.z });
     const a = suggest(s);
     ({ heading, club } = a);
@@ -786,16 +792,23 @@ export function startGolf(root: HTMLElement): void {
       }
       return;
     }
-    // Vuelo: se queda mirando salir la pelota, la persigue desde atrás y baja con ella.
+    // Vuelo: se queda atrás de quien pegó mirando salir la pelota, después sale a buscarla y baja con ella.
     // Mira siempre hacia donde se apuntó, sin girar con la pelota: si sale torcida, se la ve irse para ese lado.
     const { ball } = s;
     const out = (b.x - s.from.x) * Math.cos(heading) + (b.z - s.from.z) * Math.sin(heading); // m de desvío, + = derecha
     const lag = clamp(out * 0.4, -2.8, 2.8) * Math.min(1, camera.aspect);
     const close = putting() || phase === 'holed' || (ball.mode !== 'air' && Math.hypot(ball.vx, ball.vz) < 14);
-    if (phase === 'flight' && ball.t < 0.7 && !putting()) {
-      const [ox, oz] = f(heading, -5.6, 0.9);
-      cam.want([s.from.x + ox, hole.height(s.from.x, s.from.z) + 2, s.from.z + oz], [b.x - Math.cos(heading) * out * 0.6, b.y - 4 * smooth(0.1, 0.7, ball.t), b.z - Math.sin(heading) * out * 0.6]);
-      cam.update(dt, hole, 6, 6, 50);
+    const chase = phase === 'flight' && !putting() && ball.mode === 'air' ? smooth(watch, watch + CATCH_UP, ball.t) : 1;
+    // Bajita y casi quieta: quien pegó termina el movimiento abajo y la pelota se va achicando arriba.
+    const tall = camera.aspect < 1;
+    const [ox0, oz0] = f(heading, tall ? -7.4 : -6.6, tall ? 0.2 : 0.8);
+    const stood = [s.from.x + ox0, hole.height(s.from.x, s.from.z) + 1.75, s.from.z + oz0] as const;
+    const away = Math.hypot(b.x - stood[0], b.z - stood[2]);
+    const turned = out * (tall ? 0.85 : 0.6); // si sale torcida gira un poco, pero sin perder de vista a quien pegó
+    const seen = [b.x - Math.cos(heading) * turned, b.y - away * (tall ? 0.15 : 0.17) * smooth(0, 0.6, ball.t), b.z - Math.sin(heading) * turned] as const;
+    if (chase === 0) {
+      cam.want(stood, seen);
+      cam.update(dt, hole, 2.6, 7, 46);
       return;
     }
     if (phase === 'holed' && clock > 0.75) {
@@ -829,8 +842,12 @@ export function startGolf(root: HTMLElement): void {
     const [ox, oz] = f(heading, close ? -6 : -12, (close ? 1.5 : 6) - lag);
     const [lx, lz] = f(heading, close ? 2 : 8, (close ? 0 : 1) - lag);
     const down = ball.vy < 0 ? smooth(0, 18, -ball.vy) : 0;
-    cam.want([b.x + ox, b.y + (close ? 2.6 : 2.2 + 2.2 * down), b.z + oz], [b.x + lx, b.y - Math.min(h, 5) * down * 0.8, b.z + lz]);
-    cam.update(dt, hole, close ? 3 : 4.2, 7, 52);
+    const to = [b.x + ox, b.y + (close ? 2.6 : 2.2 + 2.2 * down), b.z + oz] as const;
+    const at = [b.x + lx, b.y - Math.min(h, 5) * down * 0.8, b.z + lz] as const;
+    const mix = (p: readonly [number, number, number], q: readonly [number, number, number]): [number, number, number] => [p[0] + (q[0] - p[0]) * chase, p[1] + (q[1] - p[1]) * chase, p[2] + (q[2] - p[2]) * chase];
+    const [x, y, z] = mix(stood, to);
+    cam.want([x, y + 8 * Math.sin(Math.PI * chase ** 0.6), z], mix(seen, at)); // sale por arriba: derecho se llevaba puestos los árboles y postes de la salida
+    cam.update(dt, hole, close ? 3 : 10 - 5.8 * chase, 7, 52);
   }
 
   // ---- un cuadro ---------------------------------------------------------------------------------------------
@@ -926,9 +943,6 @@ export function startGolf(root: HTMLElement): void {
         shown.y = prev.y + (s.ball.y - prev.y) * k;
         shown.z = prev.z + (s.ball.z - prev.z) * k;
         if (!moving(s.ball)) landed();
-        else if (Math.floor(time * 12) !== Math.floor((time - dt) * 12)) {
-          refreshHud();
-        }
       }
     } else if (phase === 'settle' && clock > SETTLE) {
       if (lost) {
@@ -978,6 +992,9 @@ export function startGolf(root: HTMLElement): void {
     stage.sky.position.copy(camera.position);
     world.update(time, camera, s.ball);
     marks.update({ ball: s.ball, ...shown }, s.hole, world.ground, camera, time, putting());
+    // El viento se ve al apuntar y, más tenue, con la pelota en el aire. En el green no cuenta, y durante el swing no nacen trazos: distraerían.
+    const airy = !putting() && phase !== 'holed' && phase !== 'card';
+    gusts.update(dt, time, camera, world.ground, airy && phase !== 'swing' && phase !== 'settle', !airy ? 0 : phase === 'flight' ? 0.5 : 1);
     fx.update(dt, vh * renderer.getPixelRatio());
     if (party) {
       table.visible(phase !== 'intro' && phase !== 'card' && phase !== 'holed' && !(overhead && upright.matches));
@@ -1036,6 +1053,7 @@ export function startGolf(root: HTMLElement): void {
   if (import.meta.env.DEV) {
     (window as unknown as { __golf: unknown }).__golf = {
       get s() { return s; }, get phase() { return phase; }, get aim() { return aim; }, get pan() { return pan; }, get shots() { return s?.strokes; }, ballAt: marks.ball.position, audio, scene, camera, renderer, ink, rivals, tap,
+      wind(speed: number, angle: number) { if (s && world) { s.wind = { speed, angle, x: Math.sin(angle) * speed, z: -Math.cos(angle) * speed }; world.setWind(angle, speed); gusts.set(angle, speed); refreshHud(); } },
       place(x: number, z: number) { if (s) { Object.assign(s.ball, { x, z, y: s.hole.height(x, z) + BALL_R, mode: 'rest' }); nextShot(true); } },
     };
   }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildHole, YARD } from './hole';
 import { CANON_HOLES } from './canon';
 import { ISLA_HOLES } from './holes';
-import { advance, preview, reach, recover, startHole, strike, suggest, zoneFor } from './round';
+import { advance, lieOf, preview, reach, recover, startHole, strike, suggest, zoneFor } from './round';
 import { PUTTER } from './clubs';
 import { cursorAt, judge, swingConfig } from './swing';
 import type { PlayState } from './round';
@@ -141,18 +141,68 @@ describe('hoyos', () => {
     Object.assign(s.ball, { x: s.hole.tee.x + 14 }); // pasto alto
     expect(zoneFor(s, 4, 0.8).white).toBeLessThan(tee);
   });
-  // Un Jugador que sigue la sugerencia y clava todo tiene que andar cerca del Par, con cualquier viento.
-  it.each([...holes, ...canyon].map((h) => [h.def.id, h] as const))('%s: se juega siguiendo la sugerencia', (_, h) => {
-    for (let seed = 1; seed <= 6; seed++) {
-      const s = startHole(h, seed);
-      while (s.ball.mode !== 'holed' && s.strokes < 12) {
-        const a = suggest(s);
-        const power = Math.min(1, a.distance / reach(s, a.club) + (a.club === PUTTER ? 0.06 : 0));
-        strike(s, { heading: a.heading, club: a.club, power, top: 0, side: 0, impact: perfect });
-        run(s);
-        recover(s);
+  it('el viento sale entero, de 1 a 9 y para cualquier lado', () => {
+    const winds = Array.from({ length: 900 }, (_, i) => startHole(holes[i % 18], 1000 + i).wind);
+    const count = (key: (w: (typeof winds)[number]) => number): number[] => {
+      const n: number[] = [];
+      for (const w of winds) n[key(w)] = (n[key(w)] ?? 0) + 1;
+      return n;
+    };
+    const speeds = count((w) => w.speed);
+    expect(speeds.length).toBe(10);
+    for (let v = 1; v <= 9; v++) expect(speeds[v]).toBeGreaterThan(60); // parejo: 100 de cada uno
+    for (const n of count((w) => Math.floor(((w.angle + Math.PI) / (Math.PI * 2)) * 8))) expect(n).toBeGreaterThan(70);
+  });
+  const hit = (s: PlayState, heading: number, club: number, power: number): void => strike(s, { heading, club, power, top: 0, side: 0, impact: perfect });
+  // Prueba el tiro, mira cuánto lo corrió el viento y corrige mira, fuerza y palo. Si ahí no llega, apunta más corto.
+  const correct = (s: PlayState, a: ReturnType<typeof suggest>): [number, number, number] => {
+    const strongest = ['tee', 'fairway'].includes(lieOf(s)) ? 0 : 2;
+    let best: [number, number, number] = [a.heading, a.club, Math.min(1, a.distance / reach(s, a.club))];
+    for (const part of [1, 0.85, 0.7, 0.55]) {
+      const goal = preview(s, a.heading, a.club, Math.min(1, a.distance / reach(s, a.club)) * part);
+      let [heading, club, power] = [a.heading, a.club, Math.min(1, a.distance / reach(s, a.club)) * part];
+      for (let i = 0; i < 8; i++) {
+        const trial: PlayState = { ...s, ball: { ...s.ball } };
+        hit(trial, heading, club, power);
+        let landed = false;
+        for (let k = 0; k < 2400 && !landed; k++) if (!advance(trial, 1 / 120, () => (landed = true))) break;
+        const [dx, dz] = [goal.x - trial.ball.x, goal.z - trial.ball.z];
+        const [short, right] = [dx * Math.sin(heading) - dz * Math.cos(heading), dx * Math.cos(heading) + dz * Math.sin(heading)];
+        if (Math.hypot(short, right) < 1.5) {
+          run(trial);
+          if (trial.ball.mode !== 'lost') return [heading, club, power];
+          break;
+        }
+        heading += Math.atan2(right, goal.d * YARD);
+        const yards = power * reach(s, club) + (short / YARD) * 0.9;
+        while (club > strongest && yards > reach(s, club)) club--;
+        power = Math.min(1, Math.max(0.05, yards / reach(s, club)));
+        best = [heading, club, power];
       }
-      expect(s.strokes).toBeLessThanOrEqual(h.def.par + 1);
+    }
+    return best;
+  };
+  const play = (h: (typeof holes)[number], speed: number, angle: number): number => {
+    const s = startHole(h, 1);
+    s.wind = { speed, angle, x: Math.sin(angle) * speed, z: -Math.cos(angle) * speed };
+    while (s.ball.mode !== 'holed' && s.strokes < 12) {
+      const a = suggest(s);
+      if (a.club === PUTTER) hit(s, a.heading, PUTTER, Math.min(1, a.distance / reach(s, PUTTER) + 0.06));
+      else if (speed) hit(s, ...correct(s, a));
+      else hit(s, a.heading, a.club, Math.min(1, a.distance / reach(s, a.club)));
+      run(s);
+      recover(s);
+    }
+    return s.strokes;
+  };
+  // Un Jugador que sigue la sugerencia y clava todo tiene que andar cerca del Par.
+  it.each([...holes, ...canyon].map((h) => [h.def.id, h] as const))('%s: se juega siguiendo la sugerencia', (_, h) => {
+    expect(play(h, 0, 0)).toBeLessThanOrEqual(h.def.par + 1);
+  });
+  it('con 9 de viento la sugerencia no propone un cruce imposible ni un palo que pega contra la loma', () => {
+    for (const h of [canyon[3], holes[11]]) {
+      const ahead = Math.atan2(h.pin.x - h.tee.x, h.tee.z - h.pin.z);
+      for (const angle of [ahead + Math.PI, ahead + Math.PI / 2]) expect(play(h, 9, angle)).toBeLessThanOrEqual(h.def.par + 2);
     }
   });
 });

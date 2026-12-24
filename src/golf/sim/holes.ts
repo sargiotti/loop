@@ -3,7 +3,7 @@ import type { HoleDef } from './hole';
 // Bahía Tortuga ★, los 18 Hoyos (plano: tools/golf/mapa.py). Yardas, vistos de arriba.
 export const ISLA_HOLES: readonly HoleDef[] = [
   {
-    id: 'orilla', par: 4, seed: 3, tee: [108, 32], teeRise: 4.2, pin: [94, 414], route: [[104, 232]], wind: [1, 3],
+    id: 'orilla', par: 4, seed: 3, tee: [108, 32], teeRise: 4.2, pin: [94, 414], route: [[104, 232]],
     land: [{ tube: [[95, -10, 88], [92, 120, 92], [80, 260, 90], [88, 400, 82], [95, 440, 70]] }],
     fairway: [{ tube: [[105, 95, 26], [112, 170, 36], [98, 250, 36], [86, 320, 30], [92, 370, 24]] }],
     green: { oval: [92, 412, 17, 14, 20] }, greenRise: 3.6, greenTilt: [0.008, 0.02],
@@ -13,7 +13,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Por la costa y en bajada: el mar queda siempre a la izquierda y un banco de arena largo espera al que se queda corto.
-    id: 'galeon', par: 3, seed: 37, tee: [104, 196], teeRise: 12, pin: [116, 366], route: [], wind: [1, 4],
+    id: 'galeon', par: 3, seed: 37, tee: [104, 196], teeRise: 12, pin: [116, 366], route: [],
     land: [{ tube: [[108, 156, 60], [122, 220, 60], [136, 290, 62], [140, 366, 66], [146, 424, 58]] }],
     fairway: [{ tube: [[122, 332, 9], [119, 344, 12]] }],
     green: { oval: [116, 366, 23, 15, 20] }, greenRise: 3.2, greenTilt: [-0.01, 0.014],
@@ -22,7 +22,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
     trees: [[136, 158, 7, 9], [164, 262, 9, 11], [172, 334, 9, 10], [158, 410, 9, 11], [112, 408, 4, 6]],
   },
   {
-    id: 'arroyo', par: 5, seed: 23, tee: [76, 24], teeRise: 4.5, pin: [234, 416], route: [[92, 200], [216, 296]], wind: [2, 5],
+    id: 'arroyo', par: 5, seed: 23, tee: [76, 24], teeRise: 4.5, pin: [234, 416], route: [[92, 200], [216, 296]],
     land: [{ tube: [[75, 0, 72], [80, 120, 85], [110, 230, 95], [190, 330, 100], [230, 420, 85]] }, { oval: [60, 330, 60, 70, 0] }],
     fairway: [{ tube: [[84, 90, 24], [84, 150, 32], [98, 200, 33], [110, 240, 13]] }, { tube: [[196, 270, 24], [222, 310, 32], [238, 362, 25]] }],
     green: { oval: [232, 412, 20, 16, 30] }, greenRise: 5.2, greenTilt: [0.012, 0.022],
@@ -33,7 +33,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Se dobla alrededor de una laguna: rodearla, o cortar por arriba del agua y quedar a un hierro corto.
-    id: 'palafitos', par: 4, seed: 41, tee: [70, 26], teeRise: 4.4, pin: [210, 302], route: [[42, 206]], wind: [1, 4],
+    id: 'palafitos', par: 4, seed: 41, tee: [70, 26], teeRise: 4.4, pin: [210, 302], route: [[42, 206]],
     land: [
       { tube: [[60, -14, 76], [42, 90, 62], [26, 178, 59], [64, 272, 74], [136, 314, 76], [214, 316, 70]] },
       { tube: [[92, -6, 40], [156, 4, 27], [208, 36, 22], [246, 92, 21], [260, 164, 22], [256, 232, 32], [240, 288, 48]] },
@@ -46,7 +46,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Una lengua de tierra entre dos mares, con el faro al fondo: cuanto más largo el primer Golpe, más angosta la calle.
-    id: 'faro', par: 4, seed: 57, tee: [96, 22], teeRise: 5, pin: [128, 392], route: [[84, 208]], wind: [2, 5],
+    id: 'faro', par: 4, seed: 57, tee: [96, 22], teeRise: 5, pin: [128, 392], route: [[84, 208]],
     land: [{ tube: [[100, -18, 80], [96, 50, 66], [82, 130, 57], [82, 210, 54], [104, 290, 50], [130, 360, 56], [140, 420, 66]] }],
     fairway: [{ tube: [[88, 78, 20], [80, 140, 28], [83, 205, 30], [92, 248, 21], [108, 296, 17], [120, 336, 20]] }],
     green: { oval: [128, 390, 17, 16, 0] }, greenRise: 5.4, greenTilt: [0.016, 0.02],
@@ -56,7 +56,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Primer green en isla: todo aire hasta la arena, que rodea la isla y perdona.
-    id: 'ballena', par: 3, seed: 71, tee: [92, 34], teeRise: 6.5, pin: [124, 176], route: [], wind: [2, 5],
+    id: 'ballena', par: 3, seed: 71, tee: [92, 34], teeRise: 6.5, pin: [124, 176], route: [],
     land: [{ tube: [[70, -34, 70], [92, 2, 52], [94, 32, 32]] }, { tube: [[108, 180, 44], [128, 186, 46], [146, 198, 38]] }],
     fairway: [{ tube: [[112, 158, 6], [117, 163, 7]] }],
     green: { oval: [122, 182, 19, 15, 25] }, greenRise: 2.6, greenTilt: [0.01, 0.022],
@@ -66,7 +66,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // De isla en isla: caer en la primera y saltar a la segunda. Más largo deja menos, pero la isla se angosta.
-    id: 'puente', par: 4, seed: 83, tee: [92, 22], teeRise: 5, pin: [166, 356], route: [[82, 204]], wind: [2, 5],
+    id: 'puente', par: 4, seed: 83, tee: [92, 22], teeRise: 5, pin: [166, 356], route: [[82, 204]],
     land: [{ tube: [[104, -20, 58], [92, 14, 46]] }, { tube: [[76, 160, 42], [80, 200, 45], [92, 232, 42]] }, { tube: [[152, 340, 47], [174, 364, 50]] }],
     fairway: [{ tube: [[77, 162, 18], [81, 196, 25], [91, 228, 18]] }, { tube: [[146, 326, 9], [152, 334, 11]] }],
     green: { oval: [165, 354, 19, 16, 35] }, greenRise: 3.4, greenTilt: [0.012, 0.02],
@@ -76,7 +76,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Mirador alto y todo recto: corto y cómodo a la calle, o la Madera 1 por arriba de la arena hasta el green, entre las columnas.
-    id: 'ruinas', par: 4, seed: 121, tee: [120, 28], teeRise: 22, pin: [108, 284], route: [[125, 168]], wind: [1, 4],
+    id: 'ruinas', par: 4, seed: 121, tee: [120, 28], teeRise: 22, pin: [108, 284], route: [[125, 168]],
     land: [{ tube: [[120, -12, 58], [120, 50, 54], [120, 120, 76], [117, 176, 74], [111, 232, 50], [107, 284, 48]] }],
     fairway: [{ tube: [[120, 104, 18], [121, 146, 38], [116, 190, 32], [111, 236, 18], [109, 260, 11]] }],
     green: { oval: [107, 284, 19, 17, 0] }, greenRise: 3.2, greenTilt: [-0.006, 0.01],
@@ -89,7 +89,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Un cruce obligado, y después se elige: rodear la bahía por la derecha o cruzarla entera hacia la noria.
-    id: 'feria', par: 5, seed: 123, tee: [62, 20], teeRise: 5.5, pin: [112, 470], route: [[94, 230], [172, 352]], wind: [2, 6],
+    id: 'feria', par: 5, seed: 123, tee: [62, 20], teeRise: 5.5, pin: [112, 470], route: [[94, 230], [172, 352]],
     land: [{ tube: [[56, -16, 72], [74, 90, 74], [92, 180, 70], [98, 226, 60]] }, { tube: [[178, 330, 54], [186, 380, 60], [158, 440, 66], [112, 476, 68], [84, 490, 62]] }],
     fairway: [{ tube: [[70, 84, 22], [82, 140, 30], [94, 200, 32], [98, 238, 24]] }, { tube: [[172, 326, 18], [180, 356, 26], [174, 396, 24], [150, 434, 18]] }],
     green: { oval: [112, 470, 21, 16, -20] }, greenRise: 4.2, greenTilt: [0.01, 0.014],
@@ -99,7 +99,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Calle partida por un castillo de arena: a la izquierda ancha, a la derecha angosta y junto al mar pero más larga, o la Madera 1 por arriba.
-    id: 'castillo', par: 4, seed: 131, tee: [120, 22], teeRise: 6, pin: [112, 384], route: [[71, 204]], wind: [2, 5],
+    id: 'castillo', par: 4, seed: 131, tee: [120, 22], teeRise: 6, pin: [112, 384], route: [[71, 204]],
     land: [{ tube: [[120, -14, 66], [120, 60, 88], [121, 160, 110], [118, 270, 98], [112, 384, 66], [112, 408, 58]] }],
     fairway: [
       { tube: [[112, 84, 14], [84, 122, 20], [60, 168, 27], [58, 210, 28], [70, 250, 17]] },
@@ -119,7 +119,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Largo y directo: la pelota baja por adentro del arco de roca y la hoya la junta hacia el green.
-    id: 'arco', par: 3, seed: 149, tee: [100, 24], teeRise: 8, pin: [128, 216], route: [], wind: [1, 4],
+    id: 'arco', par: 3, seed: 149, tee: [100, 24], teeRise: 8, pin: [128, 216], route: [],
     land: [{ tube: [[90, -14, 56], [97, 40, 60], [104, 100, 60], [114, 150, 46], [123, 186, 34], [128, 214, 60], [131, 226, 62]] }],
     fairway: [{ tube: [[118, 168, 8], [123, 186, 11]] }, { oval: [129, 217, 33, 31, 0] }],
     green: { oval: [129, 217, 19, 17, 0] }, greenRise: 2.4, greenTilt: [0.012, 0.012],
@@ -135,7 +135,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Doble curva cuesta arriba, de terraza en terraza, hasta el molino. Desde la primera, la bandera queda derecho por arriba de la bahía.
-    id: 'molino', par: 5, seed: 151, tee: [150, 20], teeRise: 6, pin: [126, 446], route: [[172, 210], [58, 314]], wind: [3, 6],
+    id: 'molino', par: 5, seed: 151, tee: [150, 20], teeRise: 6, pin: [126, 446], route: [[172, 210], [58, 314]],
     land: [{ tube: [[146, -16, 66], [158, 60, 70], [170, 150, 74], [158, 218, 74], [104, 274, 72], [62, 330, 65], [74, 390, 64], [112, 446, 80], [120, 470, 76]] }],
     fairway: [{ tube: [[156, 82, 19], [168, 146, 27], [168, 210, 29], [124, 260, 22], [76, 296, 26], [55, 330, 25], [72, 384, 18], [101, 420, 13]] }],
     green: { oval: [126, 446, 21, 17, 20] }, greenRise: 25, greenTilt: [-0.006, 0.022],
@@ -149,7 +149,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Codo cerrado alrededor de un palmeral: por la calle, o cortar por arriba de las palmeras, al lado del árbol gigante.
-    id: 'casa', par: 4, seed: 163, tee: [180, 22], teeRise: 6, pin: [30, 300], route: [[157, 214]], wind: [2, 5],
+    id: 'casa', par: 4, seed: 163, tee: [180, 22], teeRise: 6, pin: [30, 300], route: [[157, 214]],
     land: [{ tube: [[184, -16, 74], [182, 90, 84], [172, 186, 96], [112, 262, 92], [44, 296, 80], [14, 312, 68]] }],
     fairway: [{ tube: [[180, 84, 18], [182, 146, 25], [172, 206, 31], [134, 248, 27], [92, 274, 23], [60, 288, 15]] }],
     green: { oval: [30, 300, 19, 16, 10] }, greenRise: 4.4, greenTilt: [0.014, 0.012],
@@ -163,7 +163,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // La isla es toda arena: el green es el único pasto. Corto perdona poco y las dunas lo rodean.
-    id: 'caracola', par: 3, seed: 173, tee: [92, 24], teeRise: 7, pin: [112, 172], route: [], wind: [2, 6],
+    id: 'caracola', par: 3, seed: 173, tee: [92, 24], teeRise: 7, pin: [112, 172], route: [],
     land: [{ tube: [[66, -10, 58], [92, 40, 74], [120, 120, 88], [104, 196, 84], [74, 224, 60]] }],
     fairway: [{ oval: [92, 24, 11, 11, 0] }, { oval: [111, 173, 27, 23, 20] }],
     green: { oval: [111, 173, 19, 15, 20] }, greenRise: 4.6, greenTilt: [-0.006, 0.008],
@@ -176,7 +176,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Un cañón de dos pisos: el valle, ancho y largo, o la cornisa de la izquierda, angosta y arriba, desde donde se llega en dos.
-    id: 'fosil', par: 5, seed: 181, tee: [122, 20], teeRise: 7, pin: [94, 490], route: [[171, 216], [160, 346]], wind: [2, 6],
+    id: 'fosil', par: 5, seed: 181, tee: [122, 20], teeRise: 7, pin: [94, 490], route: [[171, 216], [160, 346]],
     land: [{ tube: [[120, -22, 80], [128, 70, 108], [134, 170, 134], [134, 270, 136], [122, 370, 116], [100, 482, 92], [95, 514, 76]] }],
     fairway: [
       { tube: [[132, 80, 17], [158, 140, 26], [176, 206, 30], [172, 270, 25], [160, 340, 28], [134, 400, 21], [106, 452, 12]] },
@@ -199,7 +199,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Forma de anzuelo: en dos por la orilla, o de una por arriba de la bahía y los tentáculos hasta el green.
-    id: 'pulpo', par: 4, seed: 191, tee: [60, 22], teeRise: 10, pin: [222, 200], route: [[71, 206]], wind: [2, 6],
+    id: 'pulpo', par: 4, seed: 191, tee: [60, 22], teeRise: 10, pin: [222, 200], route: [[71, 206]],
     land: [{ tube: [[62, -18, 58], [50, 60, 50], [46, 140, 50], [58, 218, 54], [118, 274, 56], [188, 270, 58], [226, 204, 54]] }],
     fairway: [{ tube: [[52, 86, 16], [48, 140, 20], [60, 200, 24], [92, 248, 22], [140, 272, 18], [180, 262, 15]] }],
     green: { oval: [222, 202, 20, 17, 0] }, greenRise: 3.8, greenTilt: [0.012, -0.014],
@@ -209,7 +209,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // Desde lo alto del acantilado, todo para abajo: el green está en una loma y lo que se va de costado sigue rodando.
-    id: 'globos', par: 3, seed: 199, tee: [128, 24], teeRise: 36, pin: [122, 200], route: [], wind: [2, 6],
+    id: 'globos', par: 3, seed: 199, tee: [128, 24], teeRise: 36, pin: [122, 200], route: [],
     land: [{ tube: [[128, -26, 66], [128, 40, 62], [126, 110, 46], [126, 180, 48]] }, { tube: [[22, 214, 40], [70, 204, 50], [126, 208, 58], [182, 204, 50], [230, 214, 40]] }],
     fairway: [{ tube: [[126, 164, 8], [124, 176, 12]] }],
     green: { oval: [122, 201, 20, 17, 0] }, greenRise: 6.6, greenTilt: [0.012, 0.012],
@@ -219,7 +219,7 @@ export const ISLA_HOLES: readonly HoleDef[] = [
   },
   {
     // La isla es la tortuga: de la cola al caparazón, de placa en placa, y por el cuello angosto hasta la cabeza.
-    id: 'tortuga', par: 5, seed: 211, tee: [150, 10], teeRise: 10, pin: [150, 486], route: [[150, 218], [150, 372]], wind: [2, 6],
+    id: 'tortuga', par: 5, seed: 211, tee: [150, 10], teeRise: 10, pin: [150, 486], route: [[150, 218], [150, 372]],
     land: [
       { oval: [150, 220, 116, 152, 0] }, { tube: [[150, -12, 40], [150, 30, 40], [150, 80, 60]] }, { tube: [[150, 340, 60], [150, 398, 42], [150, 440, 46]] }, { oval: [150, 496, 66, 72, 0] },
       { tube: [[226, 300, 40], [282, 330, 36], [322, 372, 27], [340, 410, 17]] }, { tube: [[74, 300, 40], [18, 330, 36], [-22, 372, 27], [-40, 410, 17]] },
