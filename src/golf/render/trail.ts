@@ -1,6 +1,9 @@
 // Estela de una pelota: cinta que mira a la cámara, fina atrás y ancha adelante.
 import * as THREE from 'three';
 
+// Cuánto se achica en pantalla lo que se aleja volando. De verdad se perdería a los 40 m, y con tamaño fijo parece que no se va: queda en el medio.
+export const recede = (d: number): number => Math.max(0.28, Math.min(1, (10.7 / d) ** 0.55));
+
 export function createTrail(size: number) {
   const geo = new THREE.BufferGeometry();
   const pos = new THREE.BufferAttribute(new Float32Array(size * 2 * 3), 3);
@@ -33,7 +36,8 @@ export function createTrail(size: number) {
     },
     fade: (): void => void pts.splice(0, 4),
     clear: (): void => void (pts.length = 0),
-    update(camera: THREE.Camera): void {
+    // `receding`: se afina con la distancia, como la pelota propia. Las ajenas son un marcador y se ven parejas.
+    update(camera: THREE.Camera, receding = false): void {
       const count = pts.length;
       mesh.visible = count > 1;
       if (!mesh.visible) return;
@@ -43,7 +47,7 @@ export function createTrail(size: number) {
         b.copy(camera.position).sub(p);
         const dist = b.length();
         const k = i / (count - 1);
-        a.cross(b).normalize().multiplyScalar(Math.max(0.015, dist * 0.0026) * k);
+        a.cross(b).normalize().multiplyScalar(Math.max(0.015, dist * 0.0026 * (receding ? recede(dist) : 1)) * k);
         pos.setXYZ(i * 2, p.x + a.x, p.y + a.y, p.z + a.z);
         pos.setXYZ(i * 2 + 1, p.x - a.x, p.y - a.y, p.z - a.z);
         alpha.setX(i * 2, k * 0.75);

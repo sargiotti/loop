@@ -7,7 +7,7 @@ import { CUP_DEPTH } from './world';
 import { px } from './resolution';
 import type { Preview } from '../sim/round';
 import { createPuttLine } from './putt-line';
-import { createTrail } from './trail';
+import { createTrail, recede } from './trail';
 
 // Pelota blanca con puntos negros, como los hoyuelos de una de verdad: pocos y grandes, así de lejos se ve que gira.
 const DIMPLES = 62;
@@ -104,6 +104,7 @@ export function createMarks(scene: THREE.Scene) {
   const last = new THREE.Vector3();
   const vel = new THREE.Vector3();
   let lastTime = 0;
+  let away = 0; // 1 = la pelota se mueve
   let inCup = false;
   function rattle(dt: number, x: number, y: number, z: number, r: number): void {
     for (let left = Math.min(dt, 0.05); left > 0; left -= 1 / 240) {
@@ -183,7 +184,10 @@ export function createMarks(scene: THREE.Scene) {
       const seen = (ground(s.x, s.z) - real) * (1 - Math.min(1, Math.max(0, s.y - real - 0.3) / 1.7));
       ball.position.set(s.x, s.y + (s.ball.mode === 'float' ? 0 : seen), s.z);
       const d = camera.position.distanceTo(ball.position);
-      const r = Math.max(0.045, d * 0.0042);
+      // Quieta se ve siempre del mismo tamaño, así se la encuentra desde el ojo de águila; en movimiento se achica al alejarse.
+      const still = s.ball.mode === 'rest' || s.ball.mode === 'holed';
+      away = still ? away * Math.exp(-6 * Math.max(0, time - lastTime)) : 1;
+      const r = Math.max(0.045, d * 0.0042 * (1 + (recede(d) - 1) * away));
       ball.scale.setScalar(r);
       ball.position.y += r - BALL_R;
       if (s.ball.mode === 'holed') {
@@ -216,7 +220,7 @@ export function createMarks(scene: THREE.Scene) {
 
       if (s.ball.mode === 'air' || (s.ball.mode === 'roll' && trail.length)) trail.push(s.x, ball.position.y, s.z);
       else trail.fade();
-      trail.update(camera);
+      trail.update(camera, true);
     },
   };
 }
