@@ -65,7 +65,10 @@ export function createMarks(scene: THREE.Scene) {
   const ring = flat(new THREE.RingGeometry(0.78, 1, 40), 0xffffff, 0.95);
   const core = flat(new THREE.CircleGeometry(0.18, 20), 0xffffff, 0.95);
   const target = new THREE.Group();
-  target.add(ring, core);
+  const edge = flat(new THREE.RingGeometry(0.68, 1.1, 40), 0x1a2b6b, 0.8); // el mismo borde azul de los puntitos: sobre el pasto claro el blanco solo no se veía
+  const dot = flat(new THREE.CircleGeometry(0.28, 20), 0x1a2b6b, 0.8);
+  edge.renderOrder = dot.renderOrder = 2;
+  target.add(edge, dot, ring, core);
 
   // Puntitos del recorrido
   const dotGeo = new THREE.BufferGeometry();
@@ -202,7 +205,7 @@ export function createMarks(scene: THREE.Scene) {
       shade.scale.setScalar(r * (1.15 + Math.min(2.2, h * 0.08)));
       (shade.material as THREE.MeshBasicMaterial).opacity = 0.55 / (1 + h * 0.02);
       const td = camera.position.distanceTo(target.position);
-      target.scale.setScalar(putting ? 0.12 : Math.max(0.6, td * 0.024) * (1 + 0.07 * Math.sin(time * 4)));
+      target.scale.setScalar(putting ? 0.12 : Math.max(0.6, td * 0.03) * (1 + 0.07 * Math.sin(time * 4)));
 
       if (s.ball.mode === 'air' || (s.ball.mode === 'roll' && trail.length)) trail.push(s.x, ball.position.y, s.z);
       else trail.fade();

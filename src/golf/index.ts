@@ -162,6 +162,7 @@ export function startGolf(root: HTMLElement): void {
   let above = false; // y dentro de esa vista, desde arriba del todo
   let high = 0; // 0 = ojo de águila, 1 = desde arriba
   const pan = { x: 0, z: 0, vx: 0, vz: 0 }; // cuánto se corrió la vista de su lugar, en metros
+  const gaze = { north: 0, far: 1 }; // hacia dónde y de qué tan lejos mira el ojo de águila: fijo mientras se apunta
   const plan = { x: 0, z: 0, h: 60, north: 0 }; // encuadre desde arriba: la pelota abajo y la bandera arriba
   let whooshed = false; // ya sonó el palo bajando en este Golpe
   let aim: Preview | null = null;
@@ -191,7 +192,9 @@ export function startGolf(root: HTMLElement): void {
 
   function refreshAim(): void {
     if (!s) return;
+    const was = overhead && aim ? { x: viewBase().x + pan.x, z: viewBase().z + pan.z } : null;
     aim = preview(s, heading, club, 1);
+    if (was) holdView(was.x, was.z);
     if (world) marks.aim(aim, s.hole, world.ground, putting());
     refreshHud();
     showGrid();
@@ -210,7 +213,7 @@ export function startGolf(root: HTMLElement): void {
     const played = strokes.reduce<number>((a, v, i) => a + (v === null ? 0 : v - defs[i].par), 0);
     hud.set({
       hole: index + 1, par: s.hole.def.par, length: s.hole.length, stroke: s.strokes + (phase === 'aim' || phase === 'swing' || phase === 'intro' ? 1 : 0), versus: played, above,
-      wind: s.wind.speed, windAngle: s.wind.angle - (above ? plan.north : heading),
+      wind: s.wind.speed, windAngle: s.wind.angle - viewNorth(),
       club, reach: reach(s, club), lie, power: putting() ? 1 : liePower(lie, club), top, side, overhead,
       grade: putting() ? 0 : (Math.atan(tilt.grade) * 180) / Math.PI, down: tilt.down,
     });
@@ -264,25 +267,47 @@ export function startGolf(root: HTMLElement): void {
     if (phase !== 'aim' || !s) return;
     const next = clamp(club + d, 0, PUTTER);
     if (next === club) return;
+    const green = putting();
     club = next;
     audio.mood(moodOf(phase));
     audio.play('club', 0.5);
-    centerView();
     refreshAim();
-    if (above) framePlan();
+    if (overhead && green !== putting()) openView(); // del putt al golpe por el aire (o al revés) se mira otra cosa
   };
   const setSpin = (a: number, b: number): void => {
     if (phase !== 'aim' || paused) return;
     [top, side] = [clamp(a, -1, 1), clamp(b, -1, 1)];
     refreshHud();
   };
-  const centerView = (): void => void Object.assign(pan, { x: 0, z: 0, vx: 0, vz: 0 });
+  const viewBase = (): { x: number; z: number } => (above || !aim ? plan : putting() ? s!.hole.pin : aim);
+  // m del ojo de águila: cuánto atrás, cuánto arriba y cuánto adelante mira. En PC, más atrás: así entra un cambio de palo sin correr la vista.
+  const viewFrom = (): number[] => (camera.aspect < 1 ? [44.5, 23, 12] : [45, 20, 4.5]).map((v) => v * gaze.far);
+  const viewNorth = (): number => (above ? plan.north : overhead ? gaze.north : heading);
+  function openView(): void {
+    Object.assign(pan, { x: 0, z: 0, vx: 0, vz: 0 });
+    Object.assign(gaze, { north: heading, far: clamp((aim?.d ?? 90) / 90, 0.45, 1) }); // golpe corto: más cerca
+    if (above) framePlan();
+  }
+  // Al apuntar se mueve el punto donde cae, no la cámara: la vista sigue en (x, z) y solo acompaña si el punto está por salirse.
+  function holdView(x: number, z: number): void {
+    if (!aim) return;
+    const base = viewBase();
+    [pan.x, pan.z] = [x - base.x, z - base.z];
+    if (putting() && !above) return;
+    const a = viewNorth();
+    const [dx, dz] = [aim.x - x, aim.z - z];
+    const size = above ? plan.h : Math.hypot(viewFrom()[0], viewFrom()[1]);
+    const [near, deep] = above ? [size * 0.33, size * 0.36] : [size * (camera.aspect < 1 ? 0.2 : 0.32), size * 0.9];
+    const past = (v: number, lo: number, hi: number): number => v - clamp(v, lo, hi);
+    const ahead = dx * Math.sin(a) - dz * Math.cos(a);
+    const wide = (size + (above ? 0 : clamp(ahead, -near, deep))) * 0.466 * camera.aspect * 0.7; // más cerca de la cámara entra menos a lo ancho
+    movePan(past(dx * Math.cos(a) + dz * Math.sin(a), -wide, wide), past(ahead, -near, deep));
+  }
   function look(on: boolean, top: boolean): void {
     if (phase !== 'aim' || paused) return;
     audio.play('swing', 0.22, on && (top || !overhead) ? 1.3 : 1);
     [overhead, above] = [on, top];
-    centerView();
-    if (top) framePlan();
+    if (on) openView();
     refreshHud();
     showGrid();
   }
@@ -303,8 +328,8 @@ export function startGolf(root: HTMLElement): void {
   // Corre la vista `right` y `forward` metros según cómo se la está mirando, sin salirse del Hoyo.
   function movePan(right: number, forward: number): void {
     if (!s || !aim) return;
-    const a = above ? plan.north : heading;
-    const base = above ? plan : putting() ? s.hole.pin : aim;
+    const a = viewNorth();
+    const base = viewBase();
     const { x0, z0, nx, nz } = s.hole;
     const x = base.x + pan.x + Math.cos(a) * right + Math.sin(a) * forward;
     const z = base.z + pan.z + Math.sin(a) * right - Math.cos(a) * forward;
@@ -386,10 +411,11 @@ export function startGolf(root: HTMLElement): void {
       else if (k === 'KeyM') audio.toggle();
       else if (k === 'KeyP') pause();
     }
-    if (overhead) return; // acá las flechas y W A S D mueven la vista
-    if (k === 'ArrowUp') pickClub(-1);
-    else if (k === 'ArrowDown') pickClub(1);
-    else if (k === 'KeyW') setSpin(top + 0.25, side);
+    const step = k === 'ArrowUp' ? -1 : k === 'ArrowDown' ? 1 : 0;
+    // Con el ojo de águila acercan o alejan el punto, sin saltar del palo al putter.
+    if (step) return overhead && (club + step === PUTTER || putting()) ? undefined : pickClub(step);
+    if (overhead) return; // acá W A S D mueve la vista
+    if (k === 'KeyW') setSpin(top + 0.25, side);
     else if (k === 'KeyS') setSpin(top - 0.25, side);
     else if (k === 'KeyA') setSpin(top, side - 0.25);
     else if (k === 'KeyD') setSpin(top, side + 0.25);
@@ -421,12 +447,13 @@ export function startGolf(root: HTMLElement): void {
     if (drag.view && overhead) {
       const m = ((above ? plan.h : viewSpan() * 1.15) * 0.93) / innerHeight; // metros por píxel
       movePan(-dx * m, dy * m * (above ? 1 : 1.7));
-    } else if (above && s) {
-      // Desde arriba el punto va con el dedo.
+    } else if (overhead && s && (above || !putting())) {
+      // El punto donde cae va con el dedo.
       probe.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2, 0.5).unproject(camera).sub(camera.position);
+      if (probe.y > -0.01 * probe.length()) return; // el dedo está en el cielo
       const k = -(camera.position.y - (aim?.y ?? 0)) / probe.y;
-      heading = Math.atan2(camera.position.x + probe.x * k - s.ball.x, -(camera.position.z + probe.z * k - s.ball.z));
-      refreshAim();
+      const to = Math.atan2(camera.position.x + probe.x * k - s.ball.x, -(camera.position.z + probe.z * k - s.ball.z));
+      turnAim(Math.atan2(Math.sin(to - heading), Math.cos(to - heading)));
     } else turnAim(dx * (putting() ? 0.0011 : 0.0022) * (overhead ? 0.5 : 1));
     [drag.x, drag.y] = [e.clientX, e.clientY];
   });
@@ -704,10 +731,11 @@ export function startGolf(root: HTMLElement): void {
         }
         const floor = Math.max(0, hole.height(x, z));
         y = Math.max(y, floor);
-        const far = clamp(aim.d / 90, 0.45, 1) * (camera.aspect < 1 ? 1.35 : 1); // golpe corto: más cerca
-        const [ox, oz] = f(heading, -(putt ? m(3.6, 2.6) : m(5.6, 33 * far)), m(putt ? 1.05 : 0.7, 0));
-        const [lx, lz] = f(heading, putt ? m(3, 0.1) : m(14, 9 * far), 0);
-        // Corrida con las flechas o el dedo: sigue el suelo. Desde arriba, un plano del Hoyo.
+        const [behind, up, ahead] = viewFrom();
+        const face = m(heading, gaze.north);
+        const [ox, oz] = f(face, -(putt ? m(3.6, 2.6) : m(5.6, behind)), m(putt ? 1.05 : 0.7, 0));
+        const [lx, lz] = f(face, putt ? m(3, 0.1) : m(14, ahead), 0);
+        // Corrida con W A S D o el dedo: sigue el suelo. Desde arriba, un plano del Hoyo.
         const [px, pz] = [pan.x * u, pan.z * u];
         const step = Math.max(0, hole.height(x + px, z + pz)) - floor;
         const w = smooth(0, 1, high);
@@ -715,7 +743,7 @@ export function startGolf(root: HTMLElement): void {
         const [cx, cz] = [plan.x + pan.x, plan.z + pan.z];
         const back = plan.h * 0.02;
         cam.want(
-          [n(x + ox + px, cx - Math.sin(plan.north) * back), n(y + step + (putt ? m(1.75, 4.2) : m(2.5, 17 * far)), hole.pin.y + plan.h), n(z + oz + pz, cz + Math.cos(plan.north) * back)],
+          [n(x + ox + px, cx - Math.sin(plan.north) * back), n(y + step + (putt ? m(1.75, 4.2) : m(2.5, up)), hole.pin.y + plan.h), n(z + oz + pz, cz + Math.cos(plan.north) * back)],
           [n(x + lx + px, cx), n(m(y, floor) + step, hole.pin.y), n(z + lz + pz, cz)],
         );
         cam.update(dt, hole, 13, 13, 50);
@@ -797,19 +825,20 @@ export function startGolf(root: HTMLElement): void {
       hud.title(null);
     }
     if (phase === 'aim') {
-      const key = (...k: string[]): number => (k.some((c) => held.has(c)) ? 1 : 0);
-      const turn = overhead ? 0 : key('ArrowRight') - key('ArrowLeft');
+      const key = (k: string): number => (held.has(k) ? 1 : 0);
+      const turn = key('ArrowRight') - key('ArrowLeft');
       if (overhead) {
         // La vista arranca y frena suave.
         const pace = viewSpan() * 1.1;
         const k = 1 - Math.exp(-9 * dt);
-        pan.vx += ((key('ArrowRight', 'KeyD') - key('ArrowLeft', 'KeyA')) * pace - pan.vx) * k;
-        pan.vz += ((key('ArrowUp', 'KeyW') - key('ArrowDown', 'KeyS')) * pace - pan.vz) * k;
+        pan.vx += ((key('KeyD') - key('KeyA')) * pace - pan.vx) * k;
+        pan.vz += ((key('KeyW') - key('KeyS')) * pace - pan.vz) * k;
         if (Math.hypot(pan.vx, pan.vz) > 0.01) movePan(pan.vx * dt, pan.vz * dt);
       }
       aimHold = turn ? aimHold + dt : 0;
       const pace = (putting() ? 0.07 : 0.1) + Math.min(1, aimHold / 0.9) ** 2 * (putting() ? 0.35 : 0.75); // toque corto = ajuste fino
-      if (turn) turnAim(turn * pace * dt * (held.has('ShiftLeft') || held.has('ShiftRight') ? 0.35 : 1));
+      const close = overhead && !above && !putting() ? 0.45 : 1; // mirando de cerca donde cae, el punto va más despacio
+      if (turn) turnAim(turn * pace * close * dt * (held.has('ShiftLeft') || held.has('ShiftRight') ? 0.35 : 1));
       hud.tip(shots >= HELP_SHOTS ? '' : overhead ? t(touch ? 'golfViewHelpTouch' : 'golfViewHelp') : t(touch ? 'golfHelpTouch' : 'golfHelp'));
     }
     let x: number | null = null;
