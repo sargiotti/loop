@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildHole, YARD } from './hole';
 import { ISLA_HOLES } from './holes';
-import { advance, reach, recover, startHole, strike, suggest, zoneFor } from './round';
+import { advance, preview, reach, recover, startHole, strike, suggest, zoneFor } from './round';
 import { PUTTER } from './clubs';
 import { cursorAt, judge, swingConfig } from './swing';
 import type { PlayState } from './round';
@@ -86,6 +86,22 @@ describe('hoyos', () => {
     expect(kinds).toContain('tree');
     const { hole } = startHole(holes[13], 1);
     for (const [x, y] of [[100, 90], [70, 120], [135, 140]]) expect(hole.surface(x * YARD, -y * YARD)).toBe('sand');
+  });
+  it('la mira muestra el efecto: pica donde va a picar el Golpe', () => {
+    for (const club of [0, 6, 9]) for (const [top, side] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [-0.7, 0.7]]) {
+      const s = startHole(holes[0], 1);
+      const { heading } = suggest(s);
+      Object.assign(s.wind, { x: 0, z: 0 });
+      const [plain, seen] = [preview(s, heading, club, 0.9), preview(s, heading, club, 0.9, top, side)];
+      const high = (p: typeof seen): number => Math.max(...p.path.map((v) => v[1]));
+      if (top) expect(Math.sign(high(plain) - high(seen))).toBe(Math.sign(top));
+      const right = (seen.x - plain.x) * Math.cos(heading) + (seen.z - plain.z) * Math.sin(heading);
+      if (side) expect(right * Math.sign(side)).toBeGreaterThan(3);
+      strike(s, { heading, club, power: 0.9, top, side, impact: perfect });
+      let landed = false;
+      for (let i = 0; i < 2400 && !landed; i++) advance(s, 1 / 120, () => (landed = true));
+      expect(Math.hypot(s.ball.x - seen.x, s.ball.z - seen.z)).toBeLessThan(0.05);
+    }
   });
   it('una pelota rápida no atraviesa el mástil', () => {
     const s = startHole(holes[0], 1);

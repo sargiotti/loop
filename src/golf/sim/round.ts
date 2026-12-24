@@ -114,6 +114,17 @@ export function zoneFor(s: PlayState, club: number, power: number): Zone {
   return { white, pink: clamp(0.5 + 0.5 * white, 0.75, 1.15) };
 }
 
+// Sale por el aire hacia `a` (rad). La usan el Golpe y la mira: así la línea de puntitos muestra el mismo vuelo que va a hacer la pelota.
+// El efecto hacia adelante sale más bajo y el de atrás más alto; los dos pican a la misma distancia sin viento.
+function launch(b: Ball, a: number, yards: number, club: number, top: number, side: number, duff = 0): void {
+  const loft = ((CLUBS[club].loft - top * 6 - duff) * Math.PI) / 180;
+  const v = launchSpeed(Math.max(2, yards) * YARD, Math.max(0.12, loft));
+  Object.assign(b, {
+    mode: 'air', y: b.y + 0.02, vx: Math.sin(a) * v * Math.cos(loft), vz: -Math.cos(a) * v * Math.cos(loft), vy: v * Math.sin(loft),
+    top: top - 0.12, side: clamp(side, -1.4, 1.4), // toda pelota sale con algo de efecto hacia atrás
+  });
+}
+
 export function strike(s: PlayState, shot: Shot): void {
   const { ball } = s;
   const { impact } = shot;
@@ -128,13 +139,7 @@ export function strike(s: PlayState, shot: Shot): void {
     Object.assign(ball, { mode: 'roll', vx: Math.sin(a) * v, vz: -Math.cos(a) * v, vy: 0 });
     return;
   }
-  // El efecto hacia adelante sale más bajo y el de atrás más alto; los dos pican a la misma distancia sin viento.
-  const loft = ((CLUBS[shot.club].loft - shot.top * 6 - (impact.quality === 'bad' ? 6 : 0)) * Math.PI) / 180;
-  const v = launchSpeed(Math.max(2, yards) * YARD, Math.max(0.12, loft));
-  Object.assign(ball, {
-    mode: 'air', y: ball.y + 0.02, vx: Math.sin(a) * v * Math.cos(loft), vz: -Math.cos(a) * v * Math.cos(loft), vy: v * Math.sin(loft),
-    top: shot.top - 0.12, side: clamp(shot.side + impact.curve, -1.4, 1.4), // toda pelota sale con algo de efecto hacia atrás
-  });
+  launch(ball, a, yards, shot.club, shot.top, shot.side + impact.curve, impact.quality === 'bad' ? 6 : 0);
 }
 
 export const moving = (b: Ball): boolean => b.mode === 'air' || b.mode === 'roll' || b.mode === 'float';
@@ -155,9 +160,9 @@ export function recover(s: PlayState): void {
   s.ball = createBall(x, s.hole.height(x, z), z);
 }
 
-// Por dónde iría el Golpe sin viento ni error: para dibujar la mira. `path` va de la pelota al primer pique.
+// Por dónde iría el Golpe, con el efecto elegido, sin viento ni error: para dibujar la mira. `path` va de la pelota al primer pique.
 export interface Preview { x: number; y: number; z: number; d: number; path: [x: number, y: number, z: number][] }
-export function preview(s: PlayState, heading: number, club: number, power: number): Preview {
+export function preview(s: PlayState, heading: number, club: number, power: number, top = 0, side = 0): Preview {
   const { hole, ball } = s;
   const yards = reach(s, club) * power;
   const path: Preview['path'] = [];
@@ -170,10 +175,8 @@ export function preview(s: PlayState, heading: number, club: number, power: numb
     const [x, y, z] = path[n];
     return { x, y, z, d: yards, path };
   }
-  const loft = (CLUBS[club].loft * Math.PI) / 180;
-  const v = launchSpeed(Math.max(2, yards) * YARD, loft);
-  const a = heading + (lieAngle(s, heading) * Math.PI) / 180;
-  const b: Ball = { ...createBall(ball.x, ball.y - BALL_R, ball.z), mode: 'air', vx: Math.sin(a) * v * Math.cos(loft), vz: -Math.cos(a) * v * Math.cos(loft), vy: v * Math.sin(loft) };
+  const b = createBall(ball.x, ball.y - BALL_R, ball.z);
+  launch(b, heading + (lieAngle(s, heading) * Math.PI) / 180, yards, club, top, side);
   const open: Hole = { ...hole, trees: [], pin: { x: 1e6, y: 0, z: 1e6 } };
   let hit = false;
   for (let i = 0; i < 2400 && !hit; i++) {

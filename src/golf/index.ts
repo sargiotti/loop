@@ -14,7 +14,7 @@ import { cursorAt, judge, swingConfig } from './sim/swing';
 import type { Quality, Zone } from './sim/swing';
 import { BALL_R, DT } from './sim/ball';
 import type { BallEvent } from './sim/ball';
-import { advance, lieAngle, lieOf, moving, pinDistance, preview, reach, recover, scoreTerm, slopeAt, startHole, strike, suggest, zoneFor } from './sim/round';
+import { advance, lieAngle, lieOf, moving, headingTo, pinDistance, preview, reach, recover, scoreTerm, slopeAt, startHole, strike, suggest, zoneFor } from './sim/round';
 import type { PlayState, Preview } from './sim/round';
 import { BEACH_LOOK, buildWorld, createSky } from './render/world';
 import type { World } from './render/world';
@@ -193,7 +193,7 @@ export function startGolf(root: HTMLElement): void {
   function refreshAim(): void {
     if (!s) return;
     const was = overhead && aim ? { x: viewBase().x + pan.x, z: viewBase().z + pan.z } : null;
-    aim = preview(s, heading, club, 1);
+    aim = preview(s, heading, club, 1, top, side);
     if (was) holdView(was.x, was.z);
     if (world) marks.aim(aim, s.hole, world.ground, putting());
     refreshHud();
@@ -276,8 +276,10 @@ export function startGolf(root: HTMLElement): void {
   };
   const setSpin = (a: number, b: number): void => {
     if (phase !== 'aim' || paused) return;
-    [top, side] = [clamp(a, -1, 1), clamp(b, -1, 1)];
-    refreshHud();
+    const [t0, s0] = [clamp(a, -1, 1), clamp(b, -1, 1)];
+    if (t0 === top && s0 === side) return;
+    [top, side] = [t0, s0];
+    refreshAim(); // la línea se dobla y sube o baja con el efecto
   };
   const viewBase = (): { x: number; z: number } => (above || !aim ? plan : putting() ? s!.hole.pin : aim);
   // m del ojo de águila: cuánto atrás, cuánto arriba y cuánto adelante mira. En PC, más atrás: así entra un cambio de palo sin correr la vista.
@@ -378,7 +380,7 @@ export function startGolf(root: HTMLElement): void {
     impact = x;
     const j = judge(x, zoneFor(s, club, power));
     verdict = j.quality;
-    const meant = preview(s, heading, club, power);
+    const meant = preview(s, heading, club, power, top, side);
     const putt = putting();
     const from = lieOf(s);
     strike(s, { heading, club, power, top: putt ? 0 : top, side: putt ? 0 : side, impact: j });
@@ -448,12 +450,13 @@ export function startGolf(root: HTMLElement): void {
       const m = ((above ? plan.h : viewSpan() * 1.15) * 0.93) / innerHeight; // metros por píxel
       movePan(-dx * m, dy * m * (above ? 1 : 1.7));
     } else if (overhead && s && (above || !putting())) {
-      // El punto donde cae va con el dedo.
+      // El punto donde cae va con el dedo, también cuando el efecto lo corre de la línea recta.
       probe.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2, 0.5).unproject(camera).sub(camera.position);
-      if (probe.y > -0.01 * probe.length()) return; // el dedo está en el cielo
-      const k = -(camera.position.y - (aim?.y ?? 0)) / probe.y;
+      if (!aim || probe.y > -0.01 * probe.length()) return; // el dedo está en el cielo
+      const k = -(camera.position.y - aim.y) / probe.y;
       const to = Math.atan2(camera.position.x + probe.x * k - s.ball.x, -(camera.position.z + probe.z * k - s.ball.z));
-      turnAim(Math.atan2(Math.sin(to - heading), Math.cos(to - heading)));
+      const off = to - headingTo(s, aim.x, aim.z);
+      turnAim(Math.atan2(Math.sin(off), Math.cos(off)));
     } else turnAim(dx * (putting() ? 0.0011 : 0.0022) * (overhead ? 0.5 : 1));
     [drag.x, drag.y] = [e.clientX, e.clientY];
   });
