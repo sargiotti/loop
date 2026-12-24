@@ -156,10 +156,9 @@ export function createMarks(scene: THREE.Scene) {
   return {
     group,
     ball,
-    // `keep`: el trazo del putt anterior queda de fondo mientras se prepara el que sigue.
-    clearTrail(perfect: boolean, keep = false): void {
+    clearTrail(perfect: boolean): void {
       trail.clear();
-      keep ? rolled.dim() : rolled.clear();
+      rolled.clear();
       trail.color.set(perfect ? 0xffd45c : 0xffffff);
     },
     // Después de pegar queda solo el anillo donde se apuntó: se ve cuánto se abrió la pelota.
@@ -203,8 +202,9 @@ export function createMarks(scene: THREE.Scene) {
       }
       const dt = Math.min(0.05, time - lastTime);
       spin(dt, s.ball, ball.scale.x);
-      if (putting && s.ball.mode === 'roll') rolled.roll(s.x, ground(s.x, s.z), s.z, hole.normal(s.x, s.z, n));
-      rolled.update(dt);
+      const rolling = putting && s.ball.mode === 'roll';
+      if (rolling) rolled.roll(s.x, ground(s.x, s.z), s.z, hole.normal(s.x, s.z, n));
+      rolled.update(dt, rolling);
       lastTime = time;
       shade.visible = ball.visible && s.ball.mode !== 'holed';
       lay(shade, hole, ground, s.x, s.z, 0.02);

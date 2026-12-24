@@ -18,19 +18,20 @@ export const CLUBS: readonly Club[] = [
   { id: 'PT', carry: 0, loft: 0, zone: 1 },
 ];
 export const PUTTER = CLUBS.length - 1;
-export const PUTT_SCALES = [5, 10, 20, 40]; // yardas de la barra del putter
+export const FEET = 3; // por yarda: en el green todo se mide en pies
+export const PUTT_SCALES = [5, 10, 30].map((ft) => ft / FEET); // las tres barras del putter, en yardas
 
 // Cuánto rinde el golpe según dónde está la pelota, y cuánto se achica la zona blanca.
 export const LIES: Record<Surface, { power: number; zone: number }> = {
-  tee: { power: 1, zone: 1.15 },
+  tee: { power: 1, zone: 1.05 },
   fairway: { power: 1, zone: 1 },
   fringe: { power: 1, zone: 1 },
   green: { power: 1, zone: 1 },
-  semi: { power: 0.95, zone: 0.92 },
-  rough: { power: 0.86, zone: 0.82 },
-  sand: { power: 0.76, zone: 0.78 },
-  bunker: { power: 0.62, zone: 0.68 },
-  stream: { power: 0.6, zone: 0.6 },
-  water: { power: 0.6, zone: 0.6 },
+  semi: { power: 0.95, zone: 0.97 },
+  rough: { power: 0.86, zone: 0.93 },
+  sand: { power: 0.76, zone: 0.92 },
+  bunker: { power: 0.62, zone: 0.89 },
+  stream: { power: 0.6, zone: 0.88 },
+  water: { power: 0.6, zone: 0.88 },
 };
 export const liePower = (s: Surface, club: number): number => (CLUBS[club].id === 'SW' && (s === 'bunker' || s === 'sand') ? 0.9 : LIES[s].power);

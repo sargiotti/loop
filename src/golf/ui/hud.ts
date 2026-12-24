@@ -7,6 +7,7 @@ import { createBar } from './bar';
 import { pangyaCss, pangyaSvg } from './pangya';
 import type { BarView } from './bar';
 import { createWind } from './wind';
+import { FEET, PUTTER } from '../sim/clubs';
 import type { Surface } from '../sim/hole';
 
 export interface HudActions {
@@ -234,7 +235,7 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
     strokeText.replaceChildren(h('b', '', `${t('golfStroke')} ${v.stroke}`), h('span', v.versus ? '' : 'more', h('i', 'more', `${t('golfTotal')}: `), toPar(v.versus)));
     wind.set(v.wind, v.windAngle);
     clubText.textContent = clubName(v.club).replace(/ (?=\d)/, '\u00a0'); // «Sand wedge» puede ir en dos renglones; «Hierro 6», no
-    clubReach.textContent = `${v.reach < 20 ? v.reach : Math.round(v.reach)} y`;
+    clubReach.textContent = v.club === PUTTER ? `${Math.round(v.reach * FEET)} ft` : `${Math.round(v.reach)} y`;
     lie.classList.toggle('low', v.power < 1);
     lie.textContent = `${lieName(v.lie)} · ${Math.round(v.power * 100)} %`;
     const k = ball.clientWidth * 0.4 || 30;

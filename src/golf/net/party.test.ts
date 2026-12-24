@@ -185,7 +185,7 @@ describe('recorrido de un Golpe', () => {
     for (const def of [ISLA_HOLES[0], ISLA_HOLES[5]]) {
       const s = startHole(buildHole(def), 5);
       const a = suggest(s);
-      strike(s, { ...a, power: 0.95, top: 0.3, side: 0.2, impact: judge(0.05, { white: 1, pink: 1 }) });
+      strike(s, { ...a, power: 0.95, top: 0.3, side: 0.2, impact: judge(0.05, { white: 1, left: 1, right: 1 }) });
       const scout = createScout(s);
       let f: Flight | null = null;
       while (!f) f = scout(200);

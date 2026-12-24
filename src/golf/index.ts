@@ -9,8 +9,8 @@ import { touchEnabled } from '../input/touch';
 import { forgetGame } from '../last-game';
 import { buildHole, clamp, smooth, YARD } from './sim/hole';
 import type { Hole } from './sim/hole';
-import { CLUBS, liePower, PUTTER } from './sim/clubs';
-import { cursorAt, judge, swingConfig } from './sim/swing';
+import { CLUBS, FEET, liePower, PUTTER } from './sim/clubs';
+import { cursorAt, judge, puttCursorAt, swingConfig } from './sim/swing';
 import type { Quality, Zone } from './sim/swing';
 import { BALL_R, DT } from './sim/ball';
 import type { BallEvent } from './sim/ball';
@@ -49,6 +49,7 @@ import { holeName, lieName, termName } from './ui/text';
 
 const MIN_LOADING = 1700; // ms: que se alcance a leer
 const INTRO = 4.2; // s del vuelo de la bandera a la salida
+const PUTT_STROKE = 240; // ms desde que se fija la fuerza del putt hasta que el palo llega a la pelota
 const CATCH_UP = 1.1; // s que tarda la cámara en alcanzar la pelota después de verla salir
 const SETTLE = 1.15; // s entre que la pelota se queda quieta y el próximo Golpe
 const HOLED = 3.1; // s de festejo antes de la tarjeta
@@ -184,6 +185,7 @@ export function startGolf(root: HTMLElement): void {
   let whooshed = false; // ya sonó el palo bajando en este Golpe
   let aim: Preview | null = null;
   let swingAt = 0; // hora del primer toque
+  let puttAt = 0; // a qué hora el putter llega a la pelota
   let power: number | null = null;
   let impact: number | null = null;
   let verdict: Quality | null = null;
@@ -247,7 +249,7 @@ export function startGolf(root: HTMLElement): void {
     club0 = 0;
     fast = false;
     Object.assign(shown, { x: s.ball.x, y: s.ball.y, z: s.ball.z });
-    marks.clearTrail(false, putting());
+    marks.clearTrail(false);
     go('aim');
     hud.playing(true);
     hud.party(false);
@@ -381,13 +383,14 @@ export function startGolf(root: HTMLElement): void {
       return;
     }
     if (phase !== 'swing') return;
-    const c = cursorAt(at - swingAt);
-    if (c.going === 'done') return letGo();
+    const c = (putting() ? puttCursorAt : cursorAt)(at - swingAt);
+    if (c.going === 'done') return power === null || !putting() ? letGo() : undefined;
     if (power === null) {
       if (c.x < 0.04) return; // doble toque sin querer
       power = c.x;
+      puttAt = performance.now() + PUTT_STROKE;
       audio.play('tick', 0.7, 1.25);
-    } else if (impact === null) hitBall(c.x);
+    } else if (impact === null && !putting()) hitBall(c.x);
   }
   // La barra volvió y no se tocó nada: el Golpe no sale ni se cuenta, y se vuelve a apuntar.
   function letGo(): void {
@@ -397,14 +400,14 @@ export function startGolf(root: HTMLElement): void {
   function hitBall(x: number): void {
     if (!s || power === null) return;
     impact = x;
-    const j = judge(x, zoneFor(s, club, power));
+    const j = judge(x, zoneFor(s, club, power, heading));
     verdict = j.quality;
     const meant = preview(s, heading, club, power, top, side);
     const putt = putting();
     const from = lieOf(s);
     strike(s, { heading, club, power, top: putt ? 0 : top, side: putt ? 0 : side, impact: j });
     watch = clamp((s.ball.vy / 9.8) * 0.8, 0.45, 1.8); // casi hasta lo más alto; en un golpe corto, menos
-    audio.strike({ kind: putt ? 'putt' : /W$/.test(CLUBS[club].id) && club < 3 ? 'wood' : 'iron', quality: j.quality, power, sand: from === 'bunker' || from === 'sand', deep: from === 'rough' });
+    audio.strike({ kind: putt ? 'putt' : /W$/.test(CLUBS[club].id) && club < 3 ? 'wood' : 'iron', quality: putt ? 'good' : j.quality, power, sand: from === 'bunker' || from === 'sand', deep: from === 'rough' });
     if (j.quality === 'perfect' && !putt) hud.nailed();
     freeze = j.quality === 'perfect' && !putt ? 0.09 : 0;
     marks.clearTrail(j.quality === 'perfect');
@@ -892,19 +895,20 @@ export function startGolf(root: HTMLElement): void {
     }
     let x: number | null = null;
     if (phase === 'swing') {
-      const c = cursorAt(now - swingAt);
-      x = c.x;
-      hud.tip(shots < HELP_SHOTS ? t(power === null ? 'golfTapPower' : 'golfTapImpact') : '');
+      const putt = putting();
+      const c = (putt ? puttCursorAt : cursorAt)(now - swingAt);
+      x = putt ? (power ?? c.x) : c.x;
+      hud.tip(shots < HELP_SHOTS ? power === null ? t('golfTapPower') : putt ? '' : t('golfTapImpact') : '');
       if (power === null && c.going === 'down' && c.x <= 0.02) {
         // Volvió sin fijar la fuerza: no cuenta.
         go('aim');
         x = null;
-      } else if (c.going === 'done') {
+      } else if (c.going === 'done' && !(putt && power !== null)) {
         letGo();
         x = null;
       }
       // El palo sube con la barra y baja para llegar justo cuando el cursor cruza la zona blanca.
-      const left = c.going === 'up' ? Infinity : (c.x * swingConfig.downTime) / 1000;
+      const left = putt ? (power === null ? Infinity : (puttAt - now) / 1000) : c.going === 'up' ? Infinity : (c.x * swingConfig.downTime) / 1000;
       if (left < 0.26 && power !== null && !whooshed) {
         whooshed = true;
         audio.play('swing', (putting() ? 0.08 : 0.3) + 0.3 * (putting() ? 0 : power), 0.85 + 0.3 * power);
@@ -912,6 +916,7 @@ export function startGolf(root: HTMLElement): void {
       const rise = Math.max(0.42, power ?? 0.42 + 0.58 * Math.max(0, c.x));
       const goal = left < 0.24 ? smooth(0, 1, Math.max(0, left / 0.24)) * rise : c.going === 'up' && power === null ? smooth(0, 1, c.x) * rise : rise;
       club0 += (goal - club0) * (1 - Math.exp(-(left < 0.24 ? 60 : 9) * dt));
+      if (putt && power !== null && left <= 0) hitBall(0);
     } else if (phase !== 'aim' && phase !== 'intro') {
       struck += dt;
       if (struck > 1.1 && struck - dt <= 1.1) {
@@ -965,7 +970,7 @@ export function startGolf(root: HTMLElement): void {
 
     const active = phase === 'aim' || phase === 'swing';
     // Después de pegar, la barra se queda como estaba: ya no depende de dónde anda la pelota.
-    if (active) Object.assign(barAt, { zone: zoneFor(s, club, power ?? Math.max(0, x ?? 0)), reach: reach(s, club), bend: lieAngle(s, heading), pin: pinDistance(s) / reach(s, club) });
+    if (active) Object.assign(barAt, { putt: putting(), zone: zoneFor(s, club, power ?? Math.max(0, x ?? 0), heading), reach: reach(s, club), bend: lieAngle(s, heading), pin: pinDistance(s) / reach(s, club) });
     if (active || struck < 1.2) hud.bar({ x, power, impact, quality: verdict, ...barAt });
     // El jugador se queda donde pegó mientras la pelota vuela.
     const stand = phase === 'flight' || phase === 'settle' || phase === 'holed' || phase === 'card' ? whereFrom() : s.ball;
@@ -1016,9 +1021,9 @@ export function startGolf(root: HTMLElement): void {
     hang += ((d > 230 && eye < 0.5 ? 1 : 0) - hang) * (1 - Math.exp(-7 * dt));
     if (pinAt.z < 1 && (active || phase === 'flight')) {
       const rise = pin.y - (s.ball.y - BALL_R);
-      const up = active && Math.abs(rise) >= (putting() ? 0.05 : 0.5) ? ` · ${rise > 0 ? '↑' : '↓'} ${Math.abs(rise).toFixed(putting() ? 2 : 1)} m` : '';
+      const up = active && Math.abs(rise) >= (putting() ? 0.05 : 0.5) ? ` · ${rise > 0 ? '↑' : '↓'} ${putting() ? `${Math.round(Math.abs(rise) * 100)} cm` : `${Math.abs(rise).toFixed(1)} m`}` : '';
       const over = (1 - pinAt.y) * 0.5 * vh;
-      flag = { x: (pinAt.x + 1) * 0.5 * vw, y: over + (foot + 40 - over) * hang, under: hang > 0.5, text: `${d < 20 ? d.toFixed(1) : Math.round(d)} y${up}` };
+      flag = { x: (pinAt.x + 1) * 0.5 * vw, y: over + (foot + 40 - over) * hang, under: hang > 0.5, text: `${putting() ? `${d * FEET < 10 ? (d * FEET).toFixed(1) : Math.round(d * FEET)} ft` : `${d < 20 ? d.toFixed(1) : Math.round(d)} y`}${up}` };
     }
     const taken = hud.labels(flag, fall);
     rivals.update(dt, s.hole, world.ground, camera, phase === 'swing', taken);
@@ -1044,7 +1049,7 @@ export function startGolf(root: HTMLElement): void {
   let lift = 0; // px
   let hang = 0; // 0 el cartelito va arriba de la bandera, 1 cuelga por debajo
   let shadeWide = 1;
-  const barAt: { zone: Zone; reach: number; bend: number; pin: number } = { zone: { white: 1, pink: 1 }, reach: 1, bend: 0, pin: 0 };
+  const barAt: { putt: boolean; zone: Zone; reach: number; bend: number; pin: number } = { putt: false, zone: { white: 1, left: 1, right: 1 }, reach: 1, bend: 0, pin: 0 };
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
     camera.aspect = window.innerWidth / window.innerHeight;

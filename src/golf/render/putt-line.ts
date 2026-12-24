@@ -1,4 +1,4 @@
-// Por dónde rodó el putt: un trazo finito apoyado en el green que muestra cómo se fue doblando. Queda, más tenue, hasta el Golpe siguiente.
+// Por dónde rodó el putt: un trazo finito apoyado en el green que muestra cómo se fue doblando. Se ve solo mientras la pelota se mueve; al frenar se borra.
 import * as THREE from 'three';
 
 const SIZE = 420;
@@ -28,7 +28,6 @@ void main() { vE = aEdge; vec4 w = modelViewMatrix * vec4(position, 1.0); float 
   mesh.renderOrder = 3;
   mesh.visible = false;
   let count = 0; // el último punto va siempre pegado a la pelota
-  let goal = 1;
   const p = new THREE.Vector3();
   const a = new THREE.Vector3();
   const put = (i: number, n: { x: number; y: number; z: number }): void => {
@@ -55,14 +54,12 @@ void main() { vE = aEdge; vec4 w = modelViewMatrix * vec4(position, 1.0); float 
       count = 0;
       mesh.visible = false;
     },
-    // Al preparar el Golpe siguiente queda de fondo, para corregir mirando el anterior.
-    dim: (): void => void (goal = 0.5),
     roll(x: number, y: number, z: number, n: { x: number; y: number; z: number }): void {
       p.set(x, y, z);
       if (!count) {
         put(0, n);
         count = 2;
-        goal = u.uAlpha.value = 1;
+        u.uAlpha.value = 1;
       }
       put(count - 1, n);
       const j = (count - 2) * 2;
@@ -71,9 +68,13 @@ void main() { vE = aEdge; vec4 w = modelViewMatrix * vec4(position, 1.0); float 
       geo.setDrawRange(0, (count - 1) * 6);
       mesh.visible = true;
     },
-    update(dt: number): void {
+    update(dt: number, rolling: boolean): void {
+      if (!count) return;
       u.uWide.value = innerWidth < 600 ? 0.0026 : 0.0019;
-      u.uAlpha.value += (goal - u.uAlpha.value) * (1 - Math.exp(-5 * dt));
+      if (!rolling) u.uAlpha.value -= dt / 0.35;
+      if (u.uAlpha.value > 0) return;
+      count = 0;
+      mesh.visible = false;
     },
   };
 }

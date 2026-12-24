@@ -1,5 +1,5 @@
 // Un Hoyo en juego: dónde está la pelota, cuántos Golpes van, qué palo conviene y qué sale de cada toque. Sin Three ni DOM.
-import { BALL_R, createBall, DT, launchSpeed, puttSpeed, stepBall } from './ball';
+import { BALL_R, createBall, DT, GROUND, launchSpeed, puttSpeed, stepBall } from './ball';
 import type { Ball, BallEvent, Wind } from './ball';
 import { CLUBS, liePower, LIES, PUTT_SCALES, PUTTER } from './clubs';
 import { clamp, random, smooth, YARD } from './hole';
@@ -42,8 +42,11 @@ export const headingTo = (s: PlayState, x: number, z: number): number => Math.at
 // Yardas de la barra a tope para ese palo, desde donde está la pelota.
 export function reach(s: PlayState, club: number): number {
   if (club === PUTTER) {
-    const d = pinDistance(s) * 1.25;
-    return PUTT_SCALES.find((v) => v >= d) ?? PUTT_SCALES[PUTT_SCALES.length - 1];
+    // La barra más corta que alcanza con un poco de margen. Cuesta arriba hay que pegarle como si estuviera más lejos.
+    const d = pinDistance(s);
+    const climb = (s.hole.pin.y - s.hole.height(s.ball.x, s.ball.z)) / GROUND.green.roll / YARD;
+    const need = Math.max(d * 1.05, (d + climb) * 1.12);
+    return PUTT_SCALES.find((v) => v >= need) ?? PUTT_SCALES[PUTT_SCALES.length - 1];
   }
   return CLUBS[club].carry * liePower(lieOf(s), club);
 }
@@ -61,7 +64,7 @@ export function suggest(s: PlayState): { heading: number; club: number; distance
     const k = 0.42 + 0.5 / Math.tan((CLUBS[club].loft * Math.PI) / 180);
     return d + (m > 0 ? (m * k) / Math.max(0.4, 1 - 0.021 * m) : (m * k) / (1 - 0.0125 * m));
   };
-  if (lie === 'green' || (lie === 'fringe' && pin < 30)) return { heading: headingTo(s, hole.pin.x, hole.pin.z), club: PUTTER, distance: pin };
+  if (lie === 'green' || (lie === 'fringe' && pin < PUTT_SCALES[PUTT_SCALES.length - 1])) return { heading: headingTo(s, hole.pin.x, hole.pin.z), club: PUTTER, distance: pin };
   const longest = lie === 'tee' || lie === 'fairway' ? 0 : 2; // fuera de la calle, sin las maderas largas
   // Lo que se llega con el viento en contra: para no proponer un cruce que hoy no da. Cuánto corregir lo decide el Jugador.
   const far = (x: number, z: number): number => {
@@ -125,15 +128,17 @@ export function slopeAt(s: PlayState, heading: number): { grade: number; down: n
   return { grade: Math.hypot(gx, gz), down: Math.atan2(-gx, gz) - heading };
 }
 
-// Tamaño de la zona de impacto. Depende de dónde está la pelota (piso e inclinación), del palo y de cuánta fuerza se usa:
-// pegarle a tope con un palo largo es más difícil que ir al 80 % con el siguiente. La velocidad de la barra no cambia nunca.
-export function zoneFor(s: PlayState, club: number, power: number): Zone {
+// Tamaño de la zona de impacto: cambia poco. El Punto Pangya se achica apenas con piso malo, palo largo y fuerza a tope.
+// La roja se estira para un lado y se acorta del otro: cuesta abajo es más larga la derecha (temprano) y cuesta arriba, la izquierda (tarde).
+// En pasto alto o arena el palo se frena antes de llegar a la pelota: tarde perdona un poco menos. La velocidad de la barra no cambia nunca.
+export function zoneFor(s: PlayState, club: number, power: number, heading: number): Zone {
   const lie = LIES[lieOf(s)].zone;
-  if (club === PUTTER) return { white: 1.25 * lie, pink: 1 };
-  const tilt = lieOf(s) === 'tee' ? 1 : 1 - 0.45 * smooth(0.03, 0.22, slopeAt(s, 0).grade);
-  const force = 1.12 - 0.27 * smooth(0.5, 1, power);
-  const white = clamp(CLUBS[club].zone * lie * tilt * force, 0.7, 1.6); // en 0,7 quedan 22 ms para clavarla
-  return { white, pink: clamp(0.5 + 0.5 * white, 0.75, 1.15) };
+  const { grade, down } = slopeAt(s, heading);
+  const ahead = lieOf(s) === 'tee' ? 0 : clamp((grade * Math.cos(down)) / 0.14, -1, 1); // + = cae hacia adelante
+  const skew = clamp(0.35 * ahead + Math.max(0, 1 - lie), -0.4, 0.4);
+  const long = 1 + (CLUBS[club].zone - 1) * 0.5;
+  const force = 1.05 - 0.1 * smooth(0.5, 1, power);
+  return { white: clamp(long * lie * force, 0.82, 1.2), left: lie * (1 - skew), right: lie * (1 + skew) };
 }
 
 // Sale por el aire hacia `a` (rad). La usan el Golpe y la mira: así la línea de puntitos muestra el mismo vuelo que va a hacer la pelota.
@@ -151,7 +156,7 @@ export function strike(s: PlayState, shot: Shot): void {
   const { ball } = s;
   const { impact } = shot;
   const yards = reach(s, shot.club) * shot.power * impact.power;
-  const a = shot.heading + ((impact.angle * (shot.club === PUTTER ? 0.45 : 1) + lieAngle(s, shot.heading)) * Math.PI) / 180;
+  const a = shot.heading + ((impact.angle + lieAngle(s, shot.heading)) * Math.PI) / 180;
   s.from = { x: ball.x, z: ball.z };
   s.penalty = false;
   s.strokes++;

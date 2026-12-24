@@ -4,7 +4,7 @@ import { CANON_HOLES } from './canon';
 import { ISLA_HOLES } from './holes';
 import { advance, lieOf, preview, reach, recover, startHole, strike, suggest, zoneFor } from './round';
 import { PUTTER } from './clubs';
-import { cursorAt, judge, swingConfig } from './swing';
+import { cursorAt, judge, puttCursorAt, swingConfig } from './swing';
 import type { PlayState } from './round';
 
 const holes = ISLA_HOLES.map(buildHole);
@@ -12,7 +12,7 @@ const canyon = CANON_HOLES.map(buildHole);
 const run = (s: PlayState): void => {
   for (let i = 0; i < 4000 && advance(s, 1 / 60, () => {}); i++);
 };
-const normal = { white: 1, pink: 1 };
+const normal = { white: 1, left: 1, right: 1 };
 const perfect = judge(0, normal);
 
 describe('barra', () => {
@@ -21,6 +21,18 @@ describe('barra', () => {
     expect(cursorAt(swingConfig.upTime).x).toBeCloseTo(1);
     expect(cursorAt(swingConfig.upTime + swingConfig.downTime).x).toBeCloseTo(0);
     expect(cursorAt(99999).going).toBe('done');
+  });
+  it('la del putter sube una vez, espera arriba y se suelta; usa la escala más corta que alcanza: 5, 10 o 30 pies', () => {
+    expect(puttCursorAt(swingConfig.upTime / 2)).toEqual({ x: 0.5, going: 'up' });
+    expect(puttCursorAt(swingConfig.upTime + 100)).toEqual({ x: 1, going: 'up' });
+    expect(puttCursorAt(swingConfig.upTime + swingConfig.hold + 1).going).toBe('done');
+    const s = startHole(holes[0], 1);
+    const feet = (d: number, climb: number): number => {
+      const flat = { ...s, hole: { ...s.hole, height: () => s.hole.pin.y - climb }, ball: { ...s.ball, x: s.hole.pin.x, z: s.hole.pin.z + (d / 3) * YARD } };
+      return Math.round(reach(flat, PUTTER) * 3);
+    };
+    expect([feet(3, 0), feet(8, 0), feet(20, 0), feet(60, 0)]).toEqual([5, 10, 30, 30]);
+    expect(feet(8, 0.15)).toBe(30); // cuesta arriba, la de 10 no llega
   });
   it('sale para el lado de la barra en que se tocó, y justo sale recto', () => {
     expect(judge(0.06, normal).angle).toBeGreaterThan(1);
@@ -133,13 +145,21 @@ describe('hoyos', () => {
     for (let i = 0; i < 30; i++) advance(s, 1 / 120, (e) => (hit ||= e.kind === 'pole'));
     expect(hit).toBe(true);
   });
-  it('la zona blanca se achica con piso malo, palo largo y fuerza a tope', () => {
+  it('la zona cambia poco: el blanco se achica con piso malo, palo largo y fuerza; la roja se estira para el lado de la cuesta', () => {
     const s = startHole(holes[0], 1);
-    const tee = zoneFor(s, 4, 0.8).white;
-    expect(zoneFor(s, 0, 0.8).white).toBeLessThan(tee);
-    expect(zoneFor(s, 4, 1).white).toBeLessThan(tee);
+    const tee = zoneFor(s, 4, 0.8, 0);
+    expect(tee.left).toBe(tee.right);
+    expect(zoneFor(s, 0, 0.8, 0).white).toBeLessThan(tee.white);
+    expect(zoneFor(s, 4, 1, 0).white).toBeLessThan(tee.white);
     Object.assign(s.ball, { x: s.hole.tee.x + 14 }); // pasto alto
-    expect(zoneFor(s, 4, 0.8).white).toBeLessThan(tee);
+    expect(zoneFor(s, 4, 0.8, 0).white).toBeLessThan(tee.white);
+    // En una bajada, la derecha es más larga; dándose vuelta queda cuesta arriba y es la izquierda. Nunca se va de medida.
+    const flat = { ...s, hole: { ...s.hole, surface: () => 'fairway' as const, height: (_x: number, z: number) => z * 0.08 } }; // cae hacia -z, que es adelante
+    const [fall, climb] = [zoneFor(flat, 4, 0.8, 0), zoneFor(flat, 4, 0.8, Math.PI)];
+    expect(fall.right).toBeGreaterThan(fall.left * 1.3);
+    expect(climb.left).toBeGreaterThan(climb.right * 1.3);
+    expect(judge(0.08, fall).quality).toBe('good');
+    expect(judge(-0.08, fall).quality).toBe('bad');
   });
   it('el viento sale entero, de 1 a 9 y para cualquier lado', () => {
     const winds = Array.from({ length: 900 }, (_, i) => startHole(holes[i % 18], 1000 + i).wind);

@@ -1,9 +1,11 @@
 // La barra de tres toques, en un canvas: marco claro, relleno azul, zona roja y blanca. Es de la familia de los menús, igual en todas las Pistas.
-// Se dobla hacia el lado al que se va a ir la pelota.
+// Se dobla hacia el lado al que se va a ir la pelota. La del putter es solo la fuerza, en pies: sube una vez y no tiene zona de impacto.
+import { FEET } from '../sim/clubs';
 import { swingConfig } from '../sim/swing';
 import type { Quality, Zone } from '../sim/swing';
 
 export interface BarView {
+  putt: boolean;
   x: number | null; // cursor; null = todavía no se tocó
   power: number | null; // la que se fijó
   impact: number | null; // dónde cayó el tercer toque
@@ -36,7 +38,8 @@ export function createBar(tap: (at: number) => void) {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
       const pad = 11;
-      const X = (x: number): number => pad + (L + x * (1 - L)) * (w - pad * 2);
+      const zero = v.putt ? 0 : L;
+      const X = (x: number): number => pad + (zero + x * (1 - zero)) * (w - pad * 2);
       const mid = TOP + T / 2;
       const curve = Math.max(-1, Math.min(1, v.bend / 8)) * 15;
       const Y = (px: number): number => mid + curve * (((px - w / 2) / (w / 2)) ** 2 - 0.5);
@@ -79,22 +82,28 @@ export function createBar(tap: (at: number) => void) {
         g.globalAlpha = 1;
         shine(X(0), X(fill), 0.3);
       }
-      for (const q of [0.25, 0.5, 0.75]) strip(X(q) - 1.5, X(q) + 1.5, q < fill ? '#fff' : '#b7c0d0', T * 0.22);
-      const pink = swingConfig.pink * v.zone.pink;
+      const feet = Math.round(v.reach * FEET);
+      const parts = !v.putt ? 4 : feet > 10 ? 6 : 5; // de a 1, 2 y 5 pies
+      const marks = Array.from({ length: parts }, (_, i) => (i + 1) / parts);
+      for (const q of marks.slice(0, -1)) strip(X(q) - 1.5, X(q) + 1.5, q < fill ? '#fff' : '#b7c0d0', T * 0.22);
+      const [late, early] = [-swingConfig.pink * v.zone.left, swingConfig.pink * v.zone.right];
       const white = swingConfig.white * v.zone.white;
-      strip(X(-pink), X(pink), RED);
-      shine(X(-pink), X(pink), 0.26);
-      strip(X(-white), X(white), '#fff', T / 2 + 1);
-      g.strokeStyle = '#c23a52';
-      g.lineWidth = 2;
-      g.stroke();
+      if (!v.putt) {
+        strip(X(late), X(early), RED);
+        shine(X(late), X(early), 0.26);
+        strip(X(-white), X(white), '#fff', T / 2 + 1);
+        g.strokeStyle = '#c23a52';
+        g.lineWidth = 2;
+        g.stroke();
+      }
 
       g.font = '700 17px Golf, sans-serif';
       g.textBaseline = 'top';
       g.lineJoin = 'round';
-      for (const q of [0.25, 0.5, 0.75, 1]) {
-        const label = v.reach * q;
-        const text = label < 10 ? label.toFixed(1).replace('.0', '') : String(Math.round(label));
+      const hidden = w > window.innerWidth - 40 ? 104 : 0; // en celular parado, la pelota tapa la punta izquierda
+      for (const q of marks) {
+        if (X(q) < hidden) continue;
+        const text = v.putt ? `${Math.round(feet * q)}${q === 1 ? ' ft' : ''}` : String(Math.round(v.reach * q));
         g.textAlign = q === 1 ? 'right' : 'center';
         const [x, y] = [q === 1 ? w - pad - 2 : X(q), Y(X(q)) + T / 2 + 11];
         g.strokeStyle = PLUM;
@@ -135,11 +144,11 @@ export function createBar(tap: (at: number) => void) {
         g.fill();
       }
       // La barrita ocupa en pantalla lo mismo que cuenta la regla; en la Clavada queda amarilla.
-      const at = v.impact ?? v.x;
+      const at = v.putt ? (v.power ?? v.x) : (v.impact ?? v.x);
       if (at !== null) {
         const half = Math.max(9, swingConfig.cursor * 2 * (X(1) - X(0))) / 2;
         plate(X(at) - half - 3.5, X(at) + half + 3.5, T / 2 + 10.5, 4, PLUM);
-        plate(X(at) - half - 0.5, X(at) + half + 0.5, T / 2 + 7.5, 2, v.impact !== null && v.quality === 'perfect' ? SUN : '#fff');
+        plate(X(at) - half - 0.5, X(at) + half + 0.5, T / 2 + 7.5, 2, !v.putt && v.impact !== null && v.quality === 'perfect' ? SUN : '#fff');
       }
     },
   };
