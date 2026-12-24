@@ -24,6 +24,7 @@ import { createClubView } from './render/club-view';
 import { createGolfer } from './render/golfer';
 import type { Mood } from './render/golfer';
 import { createGolfCamera } from './render/camera';
+import { createRivals } from './render/rivals';
 import { createResolution } from './render/resolution';
 import { celLight } from './render/cel';
 import { createGolfAudio } from './audio';
@@ -35,6 +36,10 @@ import { createCard } from './ui/card';
 import type { CardData } from './ui/card';
 import { createClub } from './ui/club';
 import { createOptions } from './ui/options';
+import { courseOf, createFriends, linkedRoom } from './ui/friends';
+import { createTable } from './ui/table';
+import { createScout } from './sim/flight';
+import type { Party, Progress } from './net/party';
 import { COURSES, parOf } from './courses';
 import { saveRound, saveShots, shotsHit } from './records';
 import { holeName, lieName, termName } from './ui/text';
@@ -80,6 +85,7 @@ export function startGolf(root: HTMLElement): void {
   const marks = createMarks(scene);
   const fx = createHoledFx(scene);
   const golfer = createGolfer(scene, 'brian');
+  const rivals = createRivals(scene, root);
   const cam = createGolfCamera(camera);
   const audio = createGolfAudio('hamaca');
   const loading = createHoleLoading(root);
@@ -91,6 +97,7 @@ export function startGolf(root: HTMLElement): void {
     const url = new URL(location.href);
     url.searchParams.delete('golf');
     url.searchParams.delete('hole');
+    url.searchParams.delete('room');
     forgetGame();
     location.href = url.href;
   };
@@ -116,8 +123,21 @@ export function startGolf(root: HTMLElement): void {
         { title: () => t(c.name), sub: () => `${t('char_brian')} · ${t('golfBest')}`, pars: c.holes.slice(0, best.length).map((d) => d.par), strokes: best, current: null },
         { label: () => t('golfToClub'), go: back },
       ),
+    friends: () => {
+      clubhouse.hide();
+      friends.home();
+    },
     settings: () => options.settings(),
     leave: exit,
+  });
+  const table = createTable(root, hud.top, () => phase === 'aim' && pause(true));
+  const friends = createFriends(root, {
+    play: (p) => joinRound(p),
+    change: () => syncRivals(),
+    shot: (seat, hole, now, f) => {
+      if (party && now > 0 && hole === index && s && world && phase !== 'loading') rivals.fly(seat.key, seat.slot, seat.name, f);
+    },
+    leave: () => clubhouse.show(),
   });
   document.documentElement.style.background = '#dff4f8'; // lo que el navegador no deja usar (cámara del teléfono)
 
@@ -130,6 +150,8 @@ export function startGolf(root: HTMLElement): void {
   let s: PlayState | null = null;
   let phase: Phase = 'club';
   let paused = false;
+  let party: Party | null = null; // jugando una Ronda con amigos; null: solo
+  let scout: ReturnType<typeof createScout> | null = null; // calcula el recorrido del Golpe para mandárselo a los demás
   let shots = shotsHit(); // hasta HELP_SHOTS
   let clock = 0; // s desde que empezó la fase
   let heading = 0;
@@ -214,8 +236,8 @@ export function startGolf(root: HTMLElement): void {
 
   // ---- controles ---------------------------------------------------------------------------------------------
   // Pausar en pleno swing lo suelta: no gasta el Golpe.
-  function pause(): void {
-    if (!s || paused || card.isOpen || phase === 'loading' || phase === 'club' || phase === 'card') return;
+  function pause(tableOnly = false): void {
+    if (!s || paused || card.isOpen || table.isOpen || phase === 'loading' || phase === 'club' || phase === 'card') return;
     if (phase === 'swing') {
       power = null;
       go('aim');
@@ -223,17 +245,19 @@ export function startGolf(root: HTMLElement): void {
     paused = true;
     held.clear();
     const resume = (): void => void (paused = false);
+    if (tableOnly) return showCardSoFar(resume);
     options.pause({
       resume,
       card: () => showCardSoFar(() => {
         resume();
         pause();
       }),
-      restart: () => {
+      restart: party ? null : () => {
         resume();
         restartHole();
       },
-      club: toClub,
+      club: party ? toRoom : toClub,
+      friends: party !== null,
     });
   }
   const pickClub = (d: number): void => {
@@ -340,6 +364,7 @@ export function startGolf(root: HTMLElement): void {
     Object.assign(prev, { x: s.ball.x, y: s.ball.y, z: s.ball.z });
     struck = acc = 0;
     if (shots < HELP_SHOTS) saveShots(++shots);
+    if (party) scout = createScout(s);
     lost = holedCut = false;
     go('flight');
     if (world) marks.aim(meant, s.hole, world.ground, putt, true);
@@ -350,7 +375,7 @@ export function startGolf(root: HTMLElement): void {
 
   const held = new Set<string>();
   window.addEventListener('keydown', (e) => {
-    if (phase === 'club' || phase === 'loading' || paused || card.isOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (phase === 'club' || phase === 'loading' || paused || card.isOpen || table.isOpen || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.code;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(k)) e.preventDefault();
     if (!e.repeat) {
@@ -441,9 +466,11 @@ export function startGolf(root: HTMLElement): void {
       hud.tip('');
       hud.party(true);
       cheered = false;
+      report();
       return;
     }
     lost = ball.mode === 'lost';
+    if (!lost) report();
     if (lost) hud.pop(t('golfLost'), '', false, 1.6);
     else if (!putting()) {
       const y = Math.hypot(ball.x - s.from.x, ball.z - s.from.z) / YARD;
@@ -463,41 +490,109 @@ export function startGolf(root: HTMLElement): void {
       world.dispose();
       world = null;
     }
-    s = null;
+    s = scout = null;
     fx.stop();
+    rivals.clear();
     marks.clearTrail(false);
     hud.show(false);
     hud.title(null);
   }
   function newRound(): void {
+    party = null;
+    table.use(null);
     strokes = defs.map(() => null);
     seed = Math.floor(Math.random() * 1e6);
     void loadHole(0);
   }
-  function toClub(): void {
+  function leaveHole(): void {
+    turn++;
     go('club');
     paused = false;
     dropHole();
     club3d(false);
     club0 = 0;
+  }
+  function toClub(): void {
+    leaveHole();
     clubhouse.show();
   }
+
+  // ---- con amigos --------------------------------------------------------------------------------------------
+  // Entra a la Ronda de la Sala, o sigue donde había quedado (al recargar, o al volver de la Sala).
+  function joinRound(p: Party): void {
+    if (!p.round) return;
+    party = p;
+    course = courseOf(p);
+    defs = course.holes.slice(0, p.round.length);
+    seed = p.round.seed;
+    const mine = p.me && p.progress(p.me);
+    strokes = defs.map((_, i) => mine?.done[i] ?? null);
+    paused = false;
+    clubhouse.hide();
+    options.close();
+    seen.clear();
+    table.use(p);
+    void loadHole(mine?.done.length ?? 0, mine);
+  }
+  function toRoom(): void {
+    leaveHole();
+    party = null;
+    table.use(null);
+    friends.room();
+  }
+  function report(): void {
+    if (!party?.round || !s) return;
+    const { ball } = s;
+    const done = strokes.filter((v) => v !== null);
+    party.report({ round: party.round.id, hole: index, done, now: s.strokes, ball: ball.mode === 'holed' ? null : [ball.x, ball.z] });
+  }
+  const seen = new Map<string, number>(); // cuántos Hoyos había terminado cada uno, para avisar cuando suma otro
+  function syncRivals(): void {
+    if (!party) return;
+    for (const seat of party.seats) {
+      if (seat.key === party.me?.key) continue;
+      const g = party.progress(seat);
+      const n = g?.done.length ?? 0;
+      const before = seen.get(seat.key);
+      seen.set(seat.key, n);
+      if (before !== undefined && n === before + 1 && phase !== 'loading') {
+        const d = g!.done[n - 1] - defs[n - 1].par;
+        table.say(seat.slot, `${seat.name} · ${t('golfHole')} ${n} · ${termName(scoreTerm(g!.done[n - 1], defs[n - 1].par), d)}`);
+      }
+      if (!s || phase === 'loading') continue;
+      // Hasta que sale, está parado en el mismo lugar que todos: recién se lo muestra con el primer Golpe.
+      const here = g && g.hole === index && g.ball && g.now > 0 && party.online(seat);
+      rivals.place(seat.key, seat.slot, seat.name, here ? { x: g.ball![0], z: g.ball![1] } : null);
+    }
+    table.draw();
+  }
   const club3d = (on: boolean): void => void (renderer.domElement.style.visibility = on ? '' : 'hidden');
-  async function loadHole(i: number): Promise<void> {
+  let turn = 0; // cada carga; si mientras tanto se pide otra (nueva Ronda, o salir), la vieja se descarta
+  async function loadHole(i: number, from: Progress | null = null): Promise<void> {
+    const mine = ++turn;
     index = i;
     const def = defs[i];
     go('loading');
     loading.show(course, `${defs.length} ${t('golfHoles')} · ${t('golfPar')} ${parOf(defs)}`, `${t('golfHole')} ${of(i + 1, defs.length)}`, holeName(def.id));
+    table.visible(false);
     const since = performance.now();
     await paint();
+    if (mine !== turn) return;
     clubhouse.hide();
     dropHole();
     const hole: Hole = buildHole(def);
     const next = startHole(hole, seed + i);
+    if (from?.hole === i && from.now > 0 && from.ball) {
+      const [x, z] = from.ball;
+      Object.assign(next.ball, { x, z, y: hole.height(x, z) + BALL_R, mode: 'rest' });
+      Object.assign(next, { strokes: from.now, from: { x, z } });
+    }
     loading.chips([`${t('golfPar')} ${def.par}`, `${hole.length} y`, `${t('golfWind')} ${next.wind.speed} m/s`]);
     loading.progress(0.3);
     await paint();
-    const [w] = await Promise.all([buildWorld(hole, (k) => loading.progress(0.3 + k * 0.6)), golfer.ready]);
+    if (mine !== turn) return;
+    const [w] = await Promise.all([buildWorld(hole, (k) => mine === turn && loading.progress(0.3 + k * 0.6)), golfer.ready]);
+    if (mine !== turn) return w.dispose();
     world = w;
     scene.add(w.group);
     s = next;
@@ -511,12 +606,15 @@ export function startGolf(root: HTMLElement): void {
     await paint();
     const left = MIN_LOADING - (performance.now() - since);
     if (left > 0) await new Promise((r) => setTimeout(r, left));
+    if (mine !== turn) return;
     club3d(true);
     cam.cut();
     go('intro');
     refreshHud();
     hud.title(holeName(def.id), `${t('golfHole')} ${i + 1} · ${t('golfPar')} ${def.par} · ${hole.length} y`);
     loading.hide();
+    report();
+    syncRivals();
   }
   let seed = 0;
   function restartHole(): void {
@@ -531,6 +629,7 @@ export function startGolf(root: HTMLElement): void {
   const cardData = (sub: () => string, current: number | null): CardData => ({ title: () => t(course.name), sub, pars: defs.map((d) => d.par), strokes, current });
   // Desde la pausa: cómo viene la Ronda hasta acá.
   function showCardSoFar(back: () => void): void {
+    if (party) return table.show({ title: () => t('golfTable'), sub: () => `${t(course.name)} · ${defs.length} ${t('golfHoles')}`, main: { label: () => t('resume'), go: back } });
     card.show(cardData(() => `${t('golfHole')} ${of(index + 1, defs.length)} · ${holeName(defs[index].id)}`, null), { label: () => t('resume'), go: back });
   }
   function showCard(): void {
@@ -539,6 +638,15 @@ export function startGolf(root: HTMLElement): void {
     const at = index;
     const own = strokes[at] ?? 0;
     const term = (): string => termName(scoreTerm(own, defs[at].par), own - defs[at].par);
+    if (party) {
+      const more = at + 1 < defs.length;
+      if (!more && strokes.every((v) => v !== null)) saveRound(course.id, strokes as number[]);
+      return table.show({
+        title: () => (more ? term() : t('golfRoundEnd')),
+        sub: () => (more ? `${t('golfHole')} ${of(at + 1, defs.length)} · ${holeName(defs[at].id)}` : `${t(course.name)} · ${defs.length} ${t('golfHoles')}`),
+        main: more ? { label: () => t('golfNextHole'), go: () => void loadHole(at + 1) } : { label: () => t('golfToRoom'), go: toRoom },
+      });
+    }
     if (at + 1 < defs.length) {
       card.show(cardData(() => `${t('golfHole')} ${of(at + 1, defs.length)} · ${term()}`, at), { label: () => t('golfNextHole'), go: () => void loadHole(at + 1) });
       return;
@@ -733,6 +841,12 @@ export function startGolf(root: HTMLElement): void {
       club0 = finish * u;
     } else club0 += (0 - club0) * (1 - Math.exp(-8 * dt));
 
+    // De a poco: todo el recorrido junto podría trabar el cuadro del golpe en un celular.
+    const flight = scout?.(160);
+    if (flight) {
+      scout = null;
+      party?.shot(index, s.strokes, flight);
+    }
     if (phase === 'flight') {
       if (freeze > 0) freeze -= dt;
       else {
@@ -752,7 +866,10 @@ export function startGolf(root: HTMLElement): void {
         }
       }
     } else if (phase === 'settle' && clock > SETTLE) {
-      if (lost) recover(s);
+      if (lost) {
+        recover(s);
+        report();
+      }
       const near = Math.hypot(s.ball.x - camera.position.x, s.ball.z - camera.position.z) < 12;
       nextShot(!near);
     } else if (phase === 'holed') {
@@ -797,6 +914,9 @@ export function startGolf(root: HTMLElement): void {
     world.update(time, camera, s.ball);
     marks.update({ ball: s.ball, ...shown }, s.hole, world.ground, camera, time, putting());
     fx.update(dt, vh * renderer.getPixelRatio());
+    if (party) {
+      table.visible(phase !== 'intro' && phase !== 'card' && phase !== 'holed' && !(overhead && upright.matches));
+    }
     // Dónde cae y en qué piso, con el ojo de águila
     let fall: Label | null = null;
     if (eye > 0.9 && aim && !putting()) {
@@ -815,7 +935,8 @@ export function startGolf(root: HTMLElement): void {
       const up = active && Math.abs(rise) >= (putting() ? 0.05 : 0.5) ? ` · ${rise > 0 ? '↑' : '↓'} ${Math.abs(rise).toFixed(putting() ? 2 : 1)} m` : '';
       flag = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${d < 20 ? d.toFixed(1) : Math.round(d)} y${up}` };
     }
-    hud.labels(flag, fall);
+    const taken = hud.labels(flag, fall);
+    rivals.update(dt, s.hole, world.ground, camera, phase === 'swing', taken);
     const focus = eye > 0.5 && aim ? (putting() ? s.hole.pin : aim) : phase === 'intro' ? { x: camera.position.x, y: 0, z: camera.position.z } : shown;
     // Desde arriba la bruma se corre: si no, un Hoyo largo se ve lavado.
     fog.near = 200 + high * plan.h * 1.6;
@@ -845,7 +966,7 @@ export function startGolf(root: HTMLElement): void {
   });
   if (import.meta.env.DEV) {
     (window as unknown as { __golf: unknown }).__golf = {
-      get s() { return s; }, get phase() { return phase; }, get aim() { return aim; }, get pan() { return pan; }, get shots() { return s?.strokes; }, ballAt: marks.ball.position, audio, scene, camera, renderer, ink, tap,
+      get s() { return s; }, get phase() { return phase; }, get aim() { return aim; }, get pan() { return pan; }, get shots() { return s?.strokes; }, ballAt: marks.ball.position, audio, scene, camera, renderer, ink, rivals, tap,
       place(x: number, z: number) { if (s) { Object.assign(s.ball, { x, z, y: s.hole.height(x, z) + BALL_R, mode: 'rest' }); nextShot(true); } },
     };
   }
@@ -857,5 +978,6 @@ export function startGolf(root: HTMLElement): void {
     strokes = defs.map(() => null);
     seed = Math.floor(Math.random() * 1e6);
     void loadHole(clamp(Number(params.get('hole')) - 1, 0, defs.length - 1));
-  } else clubhouse.show();
+  } else if (linkedRoom()) friends.open(linkedRoom()!);
+  else clubhouse.show();
 }

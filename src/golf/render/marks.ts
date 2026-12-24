@@ -6,6 +6,7 @@ import { BALL_R, CUP_R } from '../sim/ball';
 import { CUP_DEPTH } from './world';
 import { px } from './resolution';
 import type { Preview } from '../sim/round';
+import { createTrail } from './trail';
 
 // Pelota blanca con puntos negros, como los hoyuelos de una de verdad: pocos y grandes, así de lejos se ve que gira.
 const DIMPLES = 62;
@@ -46,7 +47,6 @@ function ballTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-const TRAIL = 220;
 const DOTS = 26;
 
 export function createMarks(scene: THREE.Scene) {
@@ -81,27 +81,11 @@ export function createMarks(scene: THREE.Scene) {
   const dots = new THREE.Points(dotGeo, dotMat);
   dots.frustumCulled = false;
 
-  // Estela: cinta que mira a la cámara
-  const trailGeo = new THREE.BufferGeometry();
-  const trailPos = new THREE.BufferAttribute(new Float32Array(TRAIL * 2 * 3), 3);
-  const trailA = new THREE.BufferAttribute(new Float32Array(TRAIL * 2), 1);
-  trailGeo.setAttribute('position', trailPos);
-  trailGeo.setAttribute('aA', trailA);
-  trailGeo.setIndex(Array.from({ length: TRAIL - 1 }, (_, i) => [i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3]).flat());
-  const trailMat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uColor: { value: new THREE.Color(0xffffff) } },
-    vertexShader: 'attribute float aA; varying float vA; void main() { vA = aA; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'uniform vec3 uColor; varying float vA; void main() { gl_FragColor = vec4(uColor, vA); }',
-  });
-  const trail = new THREE.Mesh(trailGeo, trailMat);
-  trail.frustumCulled = false;
-  group.add(ball, shade, target, dots, trail);
+  const trail = createTrail(220);
+  group.add(ball, shade, target, dots, trail.mesh);
 
-  const pts: THREE.Vector3[] = [];
   const up = new THREE.Vector3(0, 0, 1);
   const n = new THREE.Vector3();
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
   type Ground = (x: number, z: number) => number;
   const lay = (o: THREE.Object3D, hole: Hole, ground: Ground, x: number, z: number, lift: number): void => {
     hole.normal(x, z, n);
@@ -168,8 +152,8 @@ export function createMarks(scene: THREE.Scene) {
     group,
     ball,
     clearTrail(perfect: boolean): void {
-      pts.length = 0;
-      trailMat.uniforms.uColor.value.set(perfect ? 0xffd45c : 0xffffff);
+      trail.clear();
+      trail.color.set(perfect ? 0xffd45c : 0xffffff);
     },
     // Después de pegar queda solo el anillo donde se apuntó: se ve cuánto se abrió la pelota.
     aim(p: Preview | null, hole: Hole, ground: Ground, putting: boolean, struck = false): void {
@@ -220,29 +204,9 @@ export function createMarks(scene: THREE.Scene) {
       const td = camera.position.distanceTo(target.position);
       target.scale.setScalar(putting ? 0.12 : Math.max(0.6, td * 0.024) * (1 + 0.07 * Math.sin(time * 4)));
 
-      // Estela
-      if (s.ball.mode === 'air' || (s.ball.mode === 'roll' && pts.length)) {
-        const l = pts[pts.length - 1];
-        if (!l || l.distanceTo(a.set(s.x, ball.position.y, s.z)) > 0.35) pts.push(new THREE.Vector3(s.x, ball.position.y, s.z));
-        if (pts.length > TRAIL - 1) pts.shift();
-      } else if (pts.length) pts.splice(0, 4);
-      trail.visible = pts.length > 1;
-      if (!trail.visible) return;
-      const count = pts.length;
-      for (let i = 0; i < count; i++) {
-        const p = pts[i];
-        a.copy(pts[Math.min(count - 1, i + 1)]).sub(pts[Math.max(0, i - 1)]);
-        b.copy(camera.position).sub(p);
-        const dist = b.length();
-        const k = i / (count - 1);
-        a.cross(b).normalize().multiplyScalar(Math.max(0.015, dist * 0.0026) * k);
-        trailPos.setXYZ(i * 2, p.x + a.x, p.y + a.y, p.z + a.z);
-        trailPos.setXYZ(i * 2 + 1, p.x - a.x, p.y - a.y, p.z - a.z);
-        trailA.setX(i * 2, k * 0.75);
-        trailA.setX(i * 2 + 1, k * 0.75);
-      }
-      trailPos.needsUpdate = trailA.needsUpdate = true;
-      trailGeo.setDrawRange(0, (count - 1) * 6);
+      if (s.ball.mode === 'air' || (s.ball.mode === 'roll' && trail.length)) trail.push(s.x, ball.position.y, s.z);
+      else trail.fade();
+      trail.update(camera);
     },
   };
 }

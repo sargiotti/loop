@@ -51,7 +51,7 @@ const CSS = `
   .gc-bar{flex-wrap:wrap}.gc-bar h1{flex:1;text-align:center}.gc.pick .gc-bar h1{text-align:left}
   .gc-who{order:5;margin:0}.gc-bar h1+.gf-rnd{order:4}
   .gc-menu{left:var(--l);right:var(--r);flex-flow:row wrap}.gc-menu .sun{order:3;flex:1 1 100%;min-width:0}
-  .gc-menu .gf-btn:not(.sun){flex:1;padding:0 12px;font-size:17px;gap:8px;line-height:1.05}.gc-menu .gf-btn:not(.sun) i{margin-left:0}
+  .gc-menu .gf-btn:not(.sun){flex:1 1 40%;padding:0 12px;font-size:17px;gap:8px;line-height:1.05}.gc-menu .gf-btn:not(.sun) i{margin-left:0}.gc-menu .gf-btn.mates{order:2;flex:1 1 100%;font-size:19px}
   .gc-row{--big:min(300px,72vw,calc((100dvh - 330px)/1.5));bottom:calc(var(--b) + 150px);padding:0 14vw}
   .gc-next{display:none}
   .gc-play{left:var(--l);right:var(--r);transform:none;flex-wrap:wrap;gap:8px 12px;padding:10px}.gc-play>div:first-child{flex:1;padding-left:6px}.gc-play .gf-btn{flex:1 1 100%}.gf .gc-play .ui-seg span{min-width:42px;padding:0 6px}
@@ -61,6 +61,7 @@ const CSS = `
 export interface ClubActions {
   play(course: Course, length: Length): void;
   card(course: Course, strokes: number[], back: () => void): void; // la mejor tarjeta
+  friends(): void; // Ronda con amigos
   settings(): void;
   leave(): void; // de vuelta al inicio de Loop
 }
@@ -102,7 +103,9 @@ export function createClub(root: HTMLElement, actions: ClubActions) {
     play.append(h('span', '', t('golfPlay'), h('small', '', `${t(course.name)} · ${holes(length)}`)));
     const card = gfButton(t('golfMyCard'), '', () => best && actions.card(course, best, () => card.focus()), 'card', '#dff4e4');
     card.disabled = !best;
-    put(home, '', bar(t('golfClub'), actions.leave, who, gfRound('gear', t('settings'), actions.settings)), h('nav', 'gc-menu', play, gfButton(t('golfPickCourse'), '', pick, 'map', '#dcf1f8'), card));
+    const mates = gfButton(t('golfFriends'), '', actions.friends, 'friends', '#ffeec2');
+    mates.classList.add('mates');
+    put(home, '', bar(t('golfClub'), actions.leave, who, gfRound('gear', t('settings'), actions.settings)), h('nav', 'gc-menu', play, mates, gfButton(t('golfPickCourse'), '', pick, 'map', '#dcf1f8'), card));
     play.focus({ preventScroll: true });
   }
 

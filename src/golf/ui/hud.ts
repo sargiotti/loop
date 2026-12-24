@@ -244,6 +244,7 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
 
   return {
     el,
+    top, // la fila de arriba a la izquierda: con amigos suma el puesto
     bar: (v: BarView): void => bar.draw(v),
     set,
     show(on: boolean): void {
@@ -277,7 +278,7 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
       title.classList.toggle('on', name !== null);
     },
     // Cartelitos de la bandera y de dónde cae el Golpe; null = no se ve. El segundo va del lado contrario a la bandera: arriba o abajo de su marca.
-    labels(flag: Label | null, fall: Label | null): void {
+    labels(flag: Label | null, fall: Label | null): ({ x: number; y: number; w: number } | null)[] { // dónde quedaron
       const a = flag && fit(tag, flag);
       const b = fall && fit(land, { ...fall, y: fall.y + (a && a.y > fall.y ? -14 : 48) });
       if (a && b && Math.abs(a.x - b.x) < (a.w + b.w) / 2 + GAP && Math.abs(a.y - b.y) < TAG + GAP) {
@@ -289,6 +290,7 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
       else tag.style.display = 'none';
       if (b) put(land, b);
       else land.style.display = 'none';
+      return [a, b];
     },
   };
 }

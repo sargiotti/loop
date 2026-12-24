@@ -25,6 +25,7 @@ const CSS = `
 .gf-rnd kbd{position:absolute;right:-6px;bottom:-6px;min-width:20px;height:20px;border-radius:6px;background:var(--plum);color:#fff;font:700 13px/21px var(--gf);text-align:center}
 @media(hover:hover){.gf-btn:hover,.gf-rnd:hover{background:#fff6e2}.gf-btn.sun:hover{background:#ffdb85}}
 .gf button:focus{outline:none}.gf button:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+.gf-dot{display:inline-block;flex:none;width:.95em;height:.95em;border-radius:50%;box-shadow:0 0 0 2px #fff,0 1px 4px rgba(84,66,92,.45)}
 .gf-chip{display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:0 12px;border-radius:9px;background:var(--paper);box-shadow:0 2px 0 rgba(84,66,92,.1),0 5px 12px rgba(84,66,92,.15);font:700 16px/1 var(--gf);white-space:nowrap}
 dialog.gf-modal{width:fit-content;height:fit-content;max-width:none;max-height:none;padding:0;border:0;background:none;overflow:visible;color:var(--plum);margin:auto}
 dialog.gf-modal::backdrop{background:rgba(226,246,250,.6);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
@@ -55,8 +56,12 @@ export const ICON = {
   top: I('<path d="M12 2.8v10.4M8.2 9.6l3.8 3.8 3.8-3.8"/><ellipse cx="12" cy="18.2" rx="8.5" ry="3" fill="#bfe9c9"/>'),
   again: I('<path d="M5 12a7 7 0 1 0 2.3-5.2M5 4v4h4"/>'),
   gear: I('<path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.6" fill="#cfe9fb"/><circle cx="8.5" cy="17" r="2.6" fill="#cfe9fb"/>'),
+  friends: I('<circle cx="8.5" cy="8" r="3.4" fill="#ffd166"/><circle cx="16.6" cy="9.4" r="2.7" fill="#bfe9c9"/><path d="M2.8 19.5c.3-3.6 2.4-5.6 5.7-5.6s5.4 2 5.7 5.6zM15.4 14.4c3.3-.5 5.5 1.3 5.8 4.9h-3.6"/>'),
+  send: I('<path d="M12 15V4M7.8 8 12 3.8 16.2 8M5 12.5V20h14v-7.5"/>'),
   home: I('<path d="M4 11.5 12 4.5l8 7M6.5 10v9.5h11V10" fill="#ffe2cf"/>'),
 };
+// El color de cada Jugador en una Ronda con amigos, por lugar: se distinguen entre sí y contra el pasto, la arena y el mar.
+export const SEAT_COLORS = ['#ff5d52', '#3d7bf0', '#ffc21f', '#9a55e0', '#ff9130', '#f569bd', '#0e8f88', '#6b4a3a'] as const;
 export type GolfIcon = keyof typeof ICON;
 
 export function gfButton(label: string, kind: '' | 'sun' | 'flat', onClick: () => void, icon?: GolfIcon, tint?: string): HTMLButtonElement {
@@ -71,6 +76,11 @@ export function gfButton(label: string, kind: '' | 'sun' | 'flat', onClick: () =
   b.append(label);
   b.addEventListener('click', onClick);
   return b;
+}
+export function seatDot(slot: number): HTMLElement {
+  const i = h('i', 'gf-dot');
+  i.style.background = SEAT_COLORS[slot % SEAT_COLORS.length];
+  return i;
 }
 export function gfRound(icon: GolfIcon, label: string, onClick: () => void): HTMLButtonElement {
   const b = h('button', 'gf-rnd');
