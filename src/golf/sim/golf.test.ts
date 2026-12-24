@@ -60,6 +60,22 @@ describe('hoyos', () => {
     expect(hit).toBe(true);
     expect(s.ball.z).toBeGreaterThan(p.z);
   });
+  it('por adentro del arco se pasa, la corona rebota, y el castillo se come el golpe', () => {
+    const fly = (hole: number, x: number, z: number, y: number): { kinds: string[]; z: number } => {
+      const s = startHole(holes[hole], 1);
+      const kinds: string[] = [];
+      Object.assign(s.ball, { mode: 'air', x, z: z + 7, y: s.hole.blockY + y, vx: 0, vz: -30, vy: 0, t: 1 });
+      for (let i = 0; i < 60; i++) advance(s, 1 / 120, (e) => kinds.push(e.kind));
+      return { kinds, z: s.ball.z - z };
+    };
+    const [arch, castle] = [holes[10], holes[9]].map((d) => startHole(d, 1).hole.blocks);
+    const top = arch.reduce((a, b) => (b.base > a.base ? b : a));
+    expect(fly(10, top.x, top.z, 12).kinds).not.toContain('stone');
+    expect(fly(10, top.x, top.z, 25).kinds).toContain('stone');
+    const hit = fly(9, castle[2].x, castle[2].z, 9);
+    expect(hit.kinds).toContain('sand');
+    expect(hit.z).toBeGreaterThan(0);
+  });
   it('una pelota rápida no atraviesa el mástil', () => {
     const s = startHole(holes[0], 1);
     const { pin } = s.hole;

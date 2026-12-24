@@ -16,7 +16,7 @@ export interface HudActions {
   above(): void;
   pause(): void;
 }
-export interface Label { x: number; y: number; text: string } // px; `y` es el borde de abajo
+export interface Label { x: number; y: number; text: string; under?: boolean } // px; `y` es el borde de abajo; `under`: cuelga por debajo de lo que señala
 export interface HudView {
   hole: number; par: number; length: number; stroke: number; versus: number;
   wind: number; windAngle: number; // m/s y ángulo relativo a la mira (0 = a favor)
@@ -68,6 +68,7 @@ const CSS = `
 @keyframes ghpop{0%{opacity:0;transform:scale(.7)}12%{opacity:1;transform:scale(1)}80%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1)}}
 .gh-tag{position:absolute;left:0;top:0;padding:3px 12px;border-radius:8px;background:var(--coral);color:#4a2430;font-weight:800;font-size:18px;line-height:1.25;white-space:nowrap;box-shadow:0 4px 10px rgba(84,66,92,.25)}
 .gh-tag::after{content:"";position:absolute;left:50%;bottom:-6px;margin-left:-7px;border:7px solid transparent;border-top-color:var(--coral);border-bottom:0}
+.gh-tag.under::after{bottom:auto;top:-6px;border:7px solid transparent;border-bottom-color:var(--coral);border-top:0}
 .gh-tag.land{background:var(--paper);color:var(--plum)}.gh-tag.land::after{display:none}
 .gh-title{position:fixed;z-index:5;pointer-events:none;left:calc(7vw + var(--sl));bottom:14%;color:var(--paper);-webkit-text-stroke:.14em var(--plum);paint-order:stroke fill;opacity:0;transition:opacity .5s}
 .gh-title.on{opacity:1}
@@ -280,6 +281,7 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
     // Cartelitos de la bandera y de dónde cae el Golpe; null = no se ve. El segundo va del lado contrario a la bandera: arriba o abajo de su marca.
     labels(flag: Label | null, fall: Label | null): ({ x: number; y: number; w: number } | null)[] { // dónde quedaron
       const a = flag && fit(tag, flag);
+      if (flag) tag.classList.toggle('under', !!flag.under);
       const b = fall && fit(land, { ...fall, y: fall.y + (a && a.y > fall.y ? -14 : 48) });
       if (a && b && Math.abs(a.x - b.x) < (a.w + b.w) / 2 + GAP && Math.abs(a.y - b.y) < TAG + GAP) {
         const under = Math.max(a.y, b.y - 1) + TAG + GAP;

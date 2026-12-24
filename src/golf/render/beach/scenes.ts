@@ -2,11 +2,12 @@
 // 0 mira a la salida, 90 a la derecha. Todo queda lejos de la línea de juego: nada de esto choca con la pelota (lo que choca va en `sim/holes.ts`).
 export type Prop = readonly [piece: string, x: number, y: number, turn: number, size?: number];
 export interface Landmark {
-  file: 'isla-tortuga' | 'galeon' | 'cascada' | 'palafito' | 'faro' | 'ballena' | 'puente' | 'ruinas' | 'feria';
+  file: 'isla-tortuga' | 'galeon' | 'cascada' | 'palafito' | 'faro' | 'ballena' | 'puente' | 'ruinas' | 'feria' | 'castillo' | 'arco' | 'molino';
   x: number; y: number; turn: number; size: number;
   sink: number; // m por debajo del mar, o del suelo si está en tierra
   more?: readonly (readonly [x: number, y: number, turn: number, size?: number])[]; // otras iguales
   parts?: readonly Prop[]; // piezas sueltas del mismo archivo
+  kites?: readonly (readonly [x: number, y: number, high: number])[]; // barriletes atados en la playa
   spans?: readonly (readonly [x0: number, y0: number, x1: number, y1: number])[]; // puentes, de orilla a orilla
 }
 export interface Scene {
@@ -121,6 +122,40 @@ export const SCENES: Record<string, Scene> = {
     gulls: [[92, 300, 24, 18, 4], [90, 520, 44, 18, 4]],
     nests: [[150, 216], [130, 356], [14, 50]],
     landmark: { file: 'feria', x: 37, y: 504, turn: 4, size: 1.35, sink: 0, parts: [['carpa', 92, 514, -4], ['carpa', 106, 516, -14], ['carpa', 120, 511, -24], ['carpa', 72, 512, 10]] },
+  },
+  // En estos tres, el lugar de la pieza propia va atado a `blocks` en sim/holes.ts: si se mueve una, se mueve la otra.
+  castillo: {
+    props: [
+      ['cartel', 108.3, 27, 32, 1.35], ['palapa', 27, 118, 75], ['sombrilla', 21, 134, 80], ['sombrilla', 19, 180, 80], ['tablas', 28, 104, 60], ['canoa', 21, 214, 20],
+      ['sombrilla', 222, 176, -80], ['sombrilla', 219, 196, -80], ['palapa', 216, 214, -80], ['muelle', 236, 150, 90, 1.4], ['canoa', 206, 262, -20], ['sombrilla', 170, 372, -80], ['castillo', 24, 150, 70], ['castillo', 222, 162, -70],
+    ],
+    far: [['islote', -170, 380, 20, 1.2], ['arco', 340, 560, -30, 1.1], ['islote', 60, 720, 130, 1.4], ['islote', 400, 330, 60, 1], ['islote', -140, 120, 60, 0.9]],
+    boats: [[-60, 260], [290, 240], [250, 440]],
+    gulls: [[111, 168, 30, 20, 5], [200, 330, 20, 14, 3]],
+    nests: [[22, 240], [214, 240], [60, 400]],
+    landmark: { file: 'castillo', x: 111, y: 168, turn: 10, size: 1, sink: 0.5, parts: [['balde', 136, 152, -24, 1.6]] },
+  },
+  arco: {
+    props: [
+      ['cartel', 95.3, 30.4, 18, 0.95], ['sombrilla', 46, 70, 70], ['palapa', 50, 90, 75], ['canoa', 53, 110, 20], ['sombrilla', 154, 84, -80], ['tablas', 153, 70, -70], ['castillo', 156, 98, -70],
+      ['muelle', 197, 216, 90, 1.4], ['sombrilla', 182, 196, -80],
+    ],
+    far: [['islote', -110, 330, 20, 1.1], ['islote', 330, 330, 110, 1.2], ['islote', -20, 560, 150, 1.3], ['islote', 340, 90, 60, 0.9], ['islote', 250, 640, 40, 1.2]],
+    boats: [[10, 220], [250, 160], [230, 420]],
+    gulls: [[125, 197, 40, 16, 5], [40, 140, 18, 14, 3]],
+    nests: [[156, 60], [72, 218], [50, 50]],
+    landmark: { file: 'arco', x: 125.2, y: 196.5, turn: -8.3, size: 1.2, sink: 0.3 },
+  },
+  molino: {
+    props: [
+      ['cartel', 141.5, 29.5, 20, 1.35], ['palapa', 98, 140, 75], ['sombrilla', 97, 124, 70], ['sombrilla', 99, 158, 75], ['canoa', 98, 178, 15], ['sombrilla', 233, 184, -80], ['castillo', 233, 198, -80], ['tablas', 233, 170, -70],
+      ['sombrilla', 6, 340, 80], ['palapa', 10, 356, 80], ['canoa', 118, 338, -30], ['muelle', 243, 216, 90, 1.4],
+    ],
+    far: [['islote', -190, 330, 20, 1.2], ['arco', 380, 420, -40, 1.2], ['islote', 330, 640, 110, 1.3], ['islote', -110, 620, 150, 1.2], ['islote', -60, 100, 60, 1]],
+    boats: [[190, 350], [10, 200], [300, 300], [-60, 460]],
+    gulls: [[98, 472, 50, 20, 4], [200, 330, 26, 16, 4]],
+    nests: [[92, 110], [232, 140], [196, 460]],
+    landmark: { file: 'molino', x: 98, y: 472, turn: 12, size: 1.5, sink: 0.4, kites: [[234, 206, 32], [230, 150, 26], [8, 372, 30]] },
   },
 };
 const PLAIN: Scene = { props: [], far: [['islote', 280, 480, 20, 1], ['arco', -120, 520, 24, 1.1]], boats: [[240, 400]], gulls: [[60, 380, 22, 18, 4]], nests: [] };

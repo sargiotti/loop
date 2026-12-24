@@ -452,7 +452,8 @@ export function startGolf(root: HTMLElement): void {
     else if (e.kind === 'stone') {
       audio.play('thud', clamp(e.speed / 12, 0.4, 1));
       audio.play('pole', clamp(e.speed / 18, 0.2, 0.7), 0.5);
-    } else if (e.kind === 'pole') audio.play('pole', clamp(e.speed / 14, 0.3, 1));
+    } else if (e.kind === 'sand') audio.play('puff', clamp(e.speed / 14, 0.4, 1));
+    else if (e.kind === 'pole') audio.play('pole', clamp(e.speed / 14, 0.3, 1));
     else if (e.kind === 'lip') audio.play('pole', 0.3, 0.7);
     else if (e.kind === 'cup') audio.play('cup', 1);
   }
@@ -930,13 +931,16 @@ export function startGolf(root: HTMLElement): void {
     let flag: Label | null = null;
     const { pin } = s.hole;
     const far = clamp(camera.position.distanceTo(pinAt.set(pin.x, pin.y, pin.z)) / 42, 1, 3.6);
-    pinAt.y += 2.7 * far;
-    pinAt.project(camera);
+    const foot = (1 - pinAt.project(camera).y) * 0.5 * vh;
+    pinAt.set(pin.x, pin.y + 2.7 * far, pin.z).project(camera);
+    const d = pinDistance(s);
+    // De lejos cuelga por debajo, sobre el pasto: arriba taparía lo que hay detrás del green.
+    hang += ((d > 230 && eye < 0.5 ? 1 : 0) - hang) * (1 - Math.exp(-7 * dt));
     if (pinAt.z < 1 && (active || phase === 'flight')) {
-      const d = pinDistance(s);
       const rise = pin.y - (s.ball.y - BALL_R);
       const up = active && Math.abs(rise) >= (putting() ? 0.05 : 0.5) ? ` · ${rise > 0 ? '↑' : '↓'} ${Math.abs(rise).toFixed(putting() ? 2 : 1)} m` : '';
-      flag = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${d < 20 ? d.toFixed(1) : Math.round(d)} y${up}` };
+      const over = (1 - pinAt.y) * 0.5 * vh;
+      flag = { x: (pinAt.x + 1) * 0.5 * vw, y: over + (foot + 40 - over) * hang, under: hang > 0.5, text: `${d < 20 ? d.toFixed(1) : Math.round(d)} y${up}` };
     }
     const taken = hud.labels(flag, fall);
     rivals.update(dt, s.hole, world.ground, camera, phase === 'swing', taken);
@@ -960,6 +964,7 @@ export function startGolf(root: HTMLElement): void {
   }
   let aimHold = 0;
   let lift = 0; // px
+  let hang = 0; // 0 el cartelito va arriba de la bandera, 1 cuelga por debajo
   let shadeWide = 1;
   const barAt: { zone: Zone; reach: number; bend: number; pin: number } = { zone: { white: 1, pink: 1 }, reach: 1, bend: 0, pin: 0 };
   window.addEventListener('resize', () => {

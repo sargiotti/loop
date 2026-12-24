@@ -23,6 +23,6 @@ export const COURSES: readonly Course[] = [
   { id: 'kuro', name: 'golfCourseKuro', stars: 4, img: kuro, back: '#ebe6f7', holes: [] },
   { id: 'nave', name: 'golfCourseNave', stars: 5, img: nave, back: '#fbeedd', holes: [] },
 ];
-export const LENGTHS = [3, 6, 9, 18] as const; // cuántos de los primeros Hoyos se juegan
+export const LENGTHS = [3, 6, 9, 12, 18] as const; // cuántos de los primeros Hoyos se juegan
 export type Length = (typeof LENGTHS)[number];
 export const parOf = (holes: readonly HoleDef[]): number => holes.reduce((s, d) => s + d.par, 0);

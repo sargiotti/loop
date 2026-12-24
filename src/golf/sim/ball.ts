@@ -27,7 +27,7 @@ export const GROUND: Record<Surface, { bounce: number; keep: number; roll: numbe
 };
 
 export type BallMode = 'air' | 'roll' | 'float' | 'rest' | 'holed' | 'lost';
-export type BallEvent = { kind: 'bounce'; speed: number; surface: Surface } | { kind: 'tree' | 'stone' | 'pole' | 'splash' | 'cup' | 'lip' | 'bank'; speed: number };
+export type BallEvent = { kind: 'bounce'; speed: number; surface: Surface } | { kind: 'tree' | 'stone' | 'sand' | 'pole' | 'splash' | 'cup' | 'lip' | 'bank'; speed: number };
 export interface Ball {
   mode: BallMode;
   x: number; y: number; z: number;
@@ -106,6 +106,22 @@ function hitTrees(b: Ball, from: { x: number; y: number; z: number }, hole: Hole
     if (Math.hypot(b.x - p.x, b.z - p.z) > 4) continue;
     const hit = hitPost(b, from, p.x, p.z, PILLAR_R + SEEN_R, p.y, p.y + p.h, 0.6);
     if (hit > 0.3) emit({ kind: 'stone', speed: hit });
+  }
+  for (const p of hole.blocks) {
+    const d = Math.hypot(b.x - p.x, b.z - p.z);
+    if (d > p.r + 1) continue;
+    const kind = p.soft ? 'sand' : 'stone';
+    if (d < p.r && from.y >= p.top && b.y < p.top) {
+      // Cae arriba: pica y resbala hacia afuera, así nunca queda en el techo.
+      const [nx, nz] = d > 0.05 ? [(b.x - p.x) / d, (b.z - p.z) / d] : [0, 1];
+      emit({ kind, speed: Math.abs(b.vy) });
+      const keep = p.soft ? 0.35 : 0.7;
+      const out = Math.max(0, 2.5 - (b.vx * nx + b.vz * nz) * keep);
+      Object.assign(b, { y: p.top + 0.01, vy: Math.max(1.2, -b.vy * (p.soft ? 0.12 : 0.35)), vx: b.vx * keep + nx * out, vz: b.vz * keep + nz * out });
+      continue;
+    }
+    const hit = hitPost(b, from, p.x, p.z, p.r + SEEN_R, p.base, p.top, p.soft ? 0.25 : 0.6);
+    if (hit > 0.3) emit({ kind, speed: hit });
   }
   for (const t of hole.trees) {
     const d = Math.hypot(b.x - t.x, b.z - t.z);

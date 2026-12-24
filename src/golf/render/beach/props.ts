@@ -5,7 +5,7 @@ import { random, YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import { air, assemble, model, MOVE } from './kit';
 import type { Kit, Placed } from './kit';
-import { bridges, cluster, fair, lighthouse, village, whales } from './wonders';
+import { bridges, cluster, fair, grounded, lighthouse, village, whales, windmill } from './wonders';
 import type { Wonder } from './wonders';
 import { VARYING_W } from './ground';
 import { palms, toLine } from './plants';
@@ -31,6 +31,7 @@ export function layProps(hole: Hole, scene: Scene, seed: number): Layout {
   if (scene.landmark?.file === 'feria') keep.push({ x: scene.landmark.x * YARD, z: -scene.landmark.y * YARD, r: 12 * scene.landmark.size });
   for (const [piece, x, y, , size = 1] of scene.landmark?.parts ?? []) keep.push({ x: x * YARD, z: -y * YARD, r: (piece === 'anillo' ? 12 : piece === 'carpa' ? 4.5 : 2.5) * size });
   for (const p of hole.pillars) keep.push({ x: p.x, z: p.z, r: 2.6 });
+  for (const p of hole.blocks) keep.push({ x: p.x, z: p.z, r: p.r + 2 });
   for (const [x0, y0, x1, y1] of scene.landmark?.spans ?? []) for (let k = 0; k <= 12; k++) keep.push({ x: (x0 + ((x1 - x0) * k) / 12) * YARD, z: -(y0 + ((y1 - y0) * k) / 12) * YARD, r: 3 });
   // Piedras en la rompiente, de a dos o tres: siempre en el agua o al filo, donde la pelota ya se perdió.
   const r = random(seed + 31);
@@ -112,6 +113,8 @@ export async function landmark(hole: Hole, scene: Scene, kit: Kit): Promise<Wond
     return cluster('ruinas', [...at, ...avenue].map((p, i) => ({ ...p, tint: [0xffffff, 0xf6f0ff, 0xfff6e6][i % 3] })), m, kit);
   }
   if (l.file === 'feria') return fair(hole, l, m, kit);
+  if (l.file === 'castillo' || l.file === 'arco') return grounded(hole, l, m, kit);
+  if (l.file === 'molino') return windmill(hole, l, m);
   const group = new THREE.Group();
   group.name = l.file;
   group.position.set(l.x * YARD, -l.sink, -l.y * YARD);
