@@ -5,7 +5,7 @@ import { random, YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import { air, assemble, model, MOVE } from './kit';
 import type { Kit, Placed } from './kit';
-import { bridges, cluster, fair, grounded, lighthouse, village, whales, windmill } from './wonders';
+import { balloons, bridges, clubhouse, cluster, fair, grounded, lighthouse, octopus, village, whales, windmill } from './wonders';
 import type { Wonder } from './wonders';
 import { VARYING_W } from './ground';
 import { palms, toLine } from './plants';
@@ -113,7 +113,10 @@ export async function landmark(hole: Hole, scene: Scene, kit: Kit): Promise<Wond
     return cluster('ruinas', [...at, ...avenue].map((p, i) => ({ ...p, tint: [0xffffff, 0xf6f0ff, 0xfff6e6][i % 3] })), m, kit);
   }
   if (l.file === 'feria') return fair(hole, l, m, kit);
-  if (l.file === 'castillo' || l.file === 'arco') return grounded(hole, l, m, kit);
+  if (l.file === 'pulpo') return octopus(l, m, kit);
+  if (l.file === 'globos') return balloons(l, m);
+  if (l.file === 'club') return clubhouse(hole, l, m, kit);
+  if (l.file === 'castillo' || l.file === 'arco' || l.file === 'casa' || l.file === 'caracola' || l.file === 'fosil') return grounded(hole, l, m, kit);
   if (l.file === 'molino') return windmill(hole, l, m);
   const group = new THREE.Group();
   group.name = l.file;

@@ -21,6 +21,7 @@ export interface HoleDef {
   greenTilt: readonly [x: number, y: number]; // pendiente (m por m) hacia la derecha y hacia adelante
   bunkers: readonly Shape[];
   stream?: { tube: readonly (readonly [x: number, y: number, r: number])[]; rise: number; speed: number; bank: readonly [x: number, y: number] }; // `bank`: dónde deja la corriente a la pelota
+  beach?: number; // m de arena desde la orilla, si no es lo normal
   rise: number; // m: altura media tierra adentro
   levels?: readonly (readonly [x: number, y: number, h: number])[]; // Hoyos que suben: altura del terreno alrededor de cada punto, en vez de `rise`
   bumps: readonly (readonly [x: number, y: number, r: number, h: number])[]; // lomas y hoyas
@@ -28,12 +29,15 @@ export interface HoleDef {
   pillars?: readonly (readonly [x: number, y: number, h: number])[]; // columnas de piedra, h en metros: la pelota rebota
   blocks?: readonly Block[]; // lo que choca de la pieza propia del Hoyo
 }
-// Cilindro parado, en metros sobre el pie de la pieza; con `base`, cuelga en el aire. `soft`: de arena, casi no devuelve.
-export interface Block { at: readonly [x: number, y: number]; r: number; h: number; base?: number; soft?: boolean }
+// Cilindro parado, en metros sobre el pie de la pieza; con `base`, cuelga en el aire; con `own`, está suelto y apoya en su propio suelo.
+// La arena y las hojas casi no devuelven.
+export interface Block { at: readonly [x: number, y: number]; r: number; h: number; base?: number; of?: Stuff; own?: boolean }
+export type Stuff = 'stone' | 'sand' | 'tree';
 export interface Tree { x: number; z: number; y: number; h: number; r: number; turn: number } // r: radio de la copa
 export interface Hole {
   def: HoleDef;
   length: number; // yardas de la salida a la bandera, por la ruta
+  beach: number; // m de arena desde la orilla
   x0: number; z0: number; nx: number; nz: number; // grilla de 1 m
   heights: Float32Array;
   fields: Record<'land' | 'fairway' | 'green' | 'bunker' | 'stream', Float32Array>; // m al borde (negativo = adentro)
@@ -41,7 +45,7 @@ export interface Hole {
   pin: { x: number; y: number; z: number };
   trees: Tree[];
   pillars: { x: number; y: number; z: number; h: number }[];
-  blocks: { x: number; z: number; r: number; base: number; top: number; soft: boolean }[];
+  blocks: { x: number; z: number; r: number; base: number; top: number; of: Stuff }[];
   blockY: number; // el pie de la pieza que choca: el punto más bajo donde apoya
   streamPath: { x: number; y: number; z: number; r: number }[]; // de arriba hacia el mar, a nivel del agua
   height(x: number, z: number): number;
@@ -51,7 +55,7 @@ export interface Hole {
 }
 
 const MARGIN = 45; // m de mar alrededor
-export const BEACH = 17; // m de arena desde la orilla
+const BEACH = 17; // m de arena desde la orilla
 export const TEE_R = 4.2;
 export const SEMI = 2.2; // m de pasto a media altura entre la calle y el pasto alto
 const FAR = 60;
@@ -245,13 +249,14 @@ export function buildHole(def: HoleDef): Hole {
 
   const hole: Hole = {
     def, x0, z0, nx, nz, heights, fields, height, field,
+    beach: def.beach ?? BEACH,
     length: Math.round([def.tee, ...def.route, def.pin].reduce((s, p, i, a) => (i ? s + Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) : 0), 0)),
     tee: { x: tx, y: height(tx, tz), z: tz },
     pin: { x: px, y: height(px, pz), z: pz },
     trees: [],
     pillars: (def.pillars ?? []).map(([x, y, h]) => ({ x: x * YARD, y: height(x * YARD, -y * YARD), z: -y * YARD, h })),
     blocks: [],
-    blockY: Math.min(...(def.blocks ?? []).filter((b) => !b.base).map(({ at }) => height(at[0] * YARD, -at[1] * YARD))),
+    blockY: Math.min(...(def.blocks ?? []).filter((b) => !b.base && !b.own).map(({ at }) => height(at[0] * YARD, -at[1] * YARD))),
     streamPath: stream ? stream.map((p, i) => ({ ...p, y: streamLevel(i / (stream.length - 1)) })) : [],
     normal(x, z, out) {
       const e = 0.35;
@@ -273,12 +278,13 @@ export function buildHole(def: HoleDef): Hole {
       if (green < 2.6) return 'fringe';
       if (Math.hypot(x - tx, z - tz) < TEE_R) return 'tee';
       if (field('fairway', x, z) < 0) return 'fairway';
-      return land > -BEACH ? 'sand' : field('fairway', x, z) < SEMI ? 'semi' : 'rough';
+      return land > -hole.beach ? 'sand' : field('fairway', x, z) < SEMI ? 'semi' : 'rough';
     },
   };
-  for (const { at, r, h, base = 0, soft = false } of def.blocks ?? []) {
+  for (const { at, r, h, base = 0, of = 'stone', own } of def.blocks ?? []) {
     const [x, z] = [at[0] * YARD, -at[1] * YARD];
-    hole.blocks.push({ x, z, r, base: hole.blockY + base, top: hole.blockY + h, soft });
+    const foot = own ? height(x, z) : hole.blockY;
+    hole.blocks.push({ x, z, r, base: foot + base, top: foot + h, of });
   }
   const r = random(def.seed + 99);
   const gauss = (): number => r() + r() + r() - 1.5;

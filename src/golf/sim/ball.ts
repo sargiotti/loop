@@ -110,17 +110,18 @@ function hitTrees(b: Ball, from: { x: number; y: number; z: number }, hole: Hole
   for (const p of hole.blocks) {
     const d = Math.hypot(b.x - p.x, b.z - p.z);
     if (d > p.r + 1) continue;
-    const kind = p.soft ? 'sand' : 'stone';
+    const kind = p.of;
+    const soft = kind !== 'stone';
     if (d < p.r && from.y >= p.top && b.y < p.top) {
       // Cae arriba: pica y resbala hacia afuera, así nunca queda en el techo.
       const [nx, nz] = d > 0.05 ? [(b.x - p.x) / d, (b.z - p.z) / d] : [0, 1];
       emit({ kind, speed: Math.abs(b.vy) });
-      const keep = p.soft ? 0.35 : 0.7;
+      const keep = soft ? 0.35 : 0.7;
       const out = Math.max(0, 2.5 - (b.vx * nx + b.vz * nz) * keep);
-      Object.assign(b, { y: p.top + 0.01, vy: Math.max(1.2, -b.vy * (p.soft ? 0.12 : 0.35)), vx: b.vx * keep + nx * out, vz: b.vz * keep + nz * out });
+      Object.assign(b, { y: p.top + 0.01, vy: Math.max(1.2, -b.vy * (soft ? 0.12 : 0.35)), vx: b.vx * keep + nx * out, vz: b.vz * keep + nz * out });
       continue;
     }
-    const hit = hitPost(b, from, p.x, p.z, p.r + SEEN_R, p.base, p.top, p.soft ? 0.25 : 0.6);
+    const hit = hitPost(b, from, p.x, p.z, p.r + SEEN_R, p.base, p.top, soft ? 0.25 : 0.6);
     if (hit > 0.3) emit({ kind, speed: hit });
   }
   for (const t of hole.trees) {

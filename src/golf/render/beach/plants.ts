@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { quality } from '../../../render/quality';
-import { BEACH, random, SEMI, YARD } from '../../sim/hole';
+import { random, SEMI, YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import type { Fields } from './ground';
 import { PALETTE } from './ground';
@@ -260,7 +260,7 @@ export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; 
   const r = random(seed + 7);
   const out: Spot[] = [];
   const k = low ? 0.45 : 1;
-  const inland = (x: number, z: number): number => -hole.field('land', x, z) - BEACH; // m desde donde termina la arena
+  const inland = (x: number, z: number): number => -hole.field('land', x, z) - hole.beach; // m desde donde termina la arena
   const GRASS = 1.7; // el borde dibujado ondula: desde acá es pasto seguro
   // `room`: m libres hasta la calle; el green y la salida piden más.
   const free = (x: number, z: number, room: number): boolean =>

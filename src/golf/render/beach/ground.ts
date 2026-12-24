@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { quality } from '../../../render/quality';
 import { CUP_R } from '../../sim/ball';
-import { BEACH, clamp, smooth, SEMI, TEE_R } from '../../sim/hole';
+import { clamp, smooth, SEMI, TEE_R } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
 import { air, SUN } from './kit';
 import type { Kit } from './kit';
@@ -71,6 +71,7 @@ export function terrain(hole: Hole, tex: Fields, kit: Kit): { group: THREE.Group
   const low = quality.level === 'low';
   const u = {
     uA: { value: tex.a }, uB: { value: tex.b }, uBox: { value: tex.box }, uGrass: { value: kit.grass }, uSand: { value: kit.sand }, uFoam: { value: kit.foam }, uTime: air.time,
+    uBeach: { value: hole.beach },
     uTee: { value: new THREE.Vector2(hole.tee.x, hole.tee.z) },
     uCup: { value: new THREE.Vector2(hole.pin.x, hole.pin.z) },
     ...Object.fromEntries(Object.entries(PALETTE).map(([k, c]) => [`c_${k}`, { value: v3(c) }])),
@@ -95,7 +96,7 @@ export function terrain(hole: Hole, tex: Fields, kit: Kit): { group: THREE.Group
       Object.assign(sh.uniforms, u);
       VARYING_W(sh);
       sh.fragmentShader =
-        `varying vec3 vW; uniform sampler2D uA, uB, uGrass, uSand, uFoam; uniform vec4 uBox; uniform vec2 uTee, uCup; uniform float uTime;
+        `varying vec3 vW; uniform sampler2D uA, uB, uGrass, uSand, uFoam; uniform vec4 uBox; uniform vec2 uTee, uCup; uniform float uTime, uBeach;
 uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
 ` +
         sh.fragmentShader.replace(
@@ -118,7 +119,7 @@ uniform vec3 ${Object.keys(PALETTE).map((k) => `c_${k}`).join(', ')};
   vec3 tone = mix(vec3(0.80, 0.93, 0.80), vec3(1.16, 1.06, 0.74), smoothstep(0.28, 0.72, n * 0.6 + n2 * 0.4));
   vec3 c = c_rough * tone * mix(vec3(1.0), blades, 0.85);
   // Arena: el pasto la muerde en flecos y le hace sombra al borde
-  float e = F.x + ${BEACH.toFixed(1)} + (n - 0.5) * 2.4 + (blade.g - 1.0) * 1.5;
+  float e = F.x + uBeach + (n - 0.5) * 2.4 + (blade.g - 1.0) * 1.5;
   vec3 sand = c_sand * mix(vec3(0.95, 0.96, 1.0), vec3(1.03, 1.0, 0.95), n2) * mix(vec3(1.0), grain, 0.95);
   sand *= 1.0 - 0.26 * exp(-max(e, 0.0) * 1.6);
   c *= 1.0 + 0.16 * exp(min(e, 0.0) * 1.1);

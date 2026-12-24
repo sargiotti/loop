@@ -76,6 +76,17 @@ describe('hoyos', () => {
     expect(hit.kinds).toContain('sand');
     expect(hit.z).toBeGreaterThan(0);
   });
+  it('la Pista cierra en 18 y par 72; la copa del árbol frena y la isla de la caracola es toda arena', () => {
+    expect([holes.length, holes.reduce((n, h) => n + h.def.par, 0)]).toEqual([18, 72]);
+    const s = startHole(holes[12], 1);
+    const leaf = s.hole.blocks.find((b) => b.of === 'tree')!;
+    const kinds: string[] = [];
+    Object.assign(s.ball, { mode: 'air', x: leaf.x, z: leaf.z + leaf.r + 4, y: leaf.base + 3, vx: 0, vz: -30, vy: 0, t: 1 });
+    for (let i = 0; i < 60; i++) advance(s, 1 / 120, (e) => kinds.push(e.kind));
+    expect(kinds).toContain('tree');
+    const { hole } = startHole(holes[13], 1);
+    for (const [x, y] of [[100, 90], [70, 120], [135, 140]]) expect(hole.surface(x * YARD, -y * YARD)).toBe('sand');
+  });
   it('una pelota rápida no atraviesa el mástil', () => {
     const s = startHole(holes[0], 1);
     const { pin } = s.hole;

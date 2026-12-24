@@ -10,7 +10,7 @@ const LIE: Record<Surface, StringKey> = {
 const TERM: Record<ScoreTerm, StringKey> = {
   ace: 'golfAce', albatross: 'golfAlbatross', eagle: 'golfEagle', birdie: 'golfBirdie', par: 'golfParTerm', bogey: 'golfBogey', double: 'golfDouble', over: 'golfOver',
 };
-const HOLE: Record<string, StringKey> = { orilla: 'golfOrilla', galeon: 'golfGaleon', arroyo: 'golfArroyo', palafitos: 'golfPalafitos', faro: 'golfFaro', ballena: 'golfBallena', puente: 'golfPuente', ruinas: 'golfRuinas', feria: 'golfFeria', castillo: 'golfCastillo', arco: 'golfArco', molino: 'golfMolino' };
+const HOLE: Record<string, StringKey> = { orilla: 'golfOrilla', galeon: 'golfGaleon', arroyo: 'golfArroyo', palafitos: 'golfPalafitos', faro: 'golfFaro', ballena: 'golfBallena', puente: 'golfPuente', ruinas: 'golfRuinas', feria: 'golfFeria', castillo: 'golfCastillo', arco: 'golfArco', molino: 'golfMolino', casa: 'golfCasa', caracola: 'golfCaracola', fosil: 'golfFosil', pulpo: 'golfPulpo', globos: 'golfGlobos', tortuga: 'golfTortuga' };
 
 export const lieName = (s: Surface): string => t(LIE[s]);
 export const holeName = (id: string): string => t(HOLE[id] ?? 'golfHole');

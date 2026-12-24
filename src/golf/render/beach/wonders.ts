@@ -1,5 +1,5 @@
 // Las piezas propias de cada Hoyo: el pueblito sobre el agua, el faro y la ballena con su cría (G-10); los puentes, las ruinas y la feria (G-12);
-// el castillo de arena, el arco y el molino (G-13).
+// el castillo de arena, el arco y el molino (G-13); el árbol, la caracola, el fósil, el pulpo, los globos y la casa club (G-14).
 import * as THREE from 'three';
 import { smooth, YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
@@ -31,11 +31,13 @@ export function cluster(name: string, list: readonly Placed[], m: Model, kit: Ki
 // Lo que choca con la pelota: apoya a la altura que usa la simulación (`blockY`), así se ve donde rebota.
 export function grounded(hole: Hole, l: Landmark, m: Model, kit: Kit): Wonder {
   const [main] = m.pieces.keys();
-  const list = [[main, l.x, l.y, l.turn, l.size] as const, ...(l.parts ?? [])].map(([piece, x, y, turn, size = 1]): Placed => ({ piece, x: x * YARD, y: hole.blockY - l.sink, z: -y * YARD, turn: turn * rad, size }));
+  const on = (piece: string, x: number, y: number, turn: number, size = 1): Placed => ({ piece, x: x * YARD, y: hole.height(x * YARD, -y * YARD) - l.sink, z: -y * YARD, turn: turn * rad, size });
+  const first = on(main, l.x, l.y, l.turn, l.size);
+  if (Number.isFinite(hole.blockY)) first.y = hole.blockY - l.sink;
+  const list = [first, ...(l.parts ?? []).map((p) => on(...p))];
   return cluster(l.file, list, m, kit);
 }
 
-// El molino: una vuelta de aspas cada 16 s, y unos barriletes que se mecen atados en la playa.
 const KITES = [[0xff6f61, 0xfff3d6, 0xffd25e], [0x28b9bd, 0xfff3d6, 0xff8f6b], [0xffd25e, 0xff6f61, 0x9a82d8]];
 function kite(tints: readonly number[]): THREE.BufferGeometry {
   const pts: number[] = [];
@@ -62,6 +64,36 @@ function kite(tints: readonly number[]): THREE.BufferGeometry {
   g.computeVertexNormals();
   return g;
 }
+// Barriletes que se mecen atados en la playa.
+export function flyKites(hole: Hole, l: Landmark, group: THREE.Group): (t: number) => void {
+  const cloth = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const thread = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 });
+  const kites = (l.kites ?? []).map(([x, y, high], i) => {
+    const from = new THREE.Vector3(x * YARD, Math.max(0, hole.height(x * YARD, -y * YARD)) + 0.9, -y * YARD);
+    const body = new THREE.Mesh(kite(KITES[i % 3]), cloth);
+    const line = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9 * 3), 3)), thread);
+    line.frustumCulled = false;
+    line.userData.noInk = true;
+    group.add(body, line);
+    return { from, body, line, high, i };
+  });
+  return (t) => {
+    const w = air.wind.value;
+    for (const { from, body, line, high, i } of kites) {
+      const a = t * (0.32 + i * 0.05) + i * 2.1;
+      // Se va con el viento y dibuja un ocho perezoso.
+      body.position.set(from.x + w.x * high * 0.5 + Math.sin(a) * 3.2 * MOVE, from.y + high + Math.sin(a * 2) * 1.1 * MOVE, from.z + w.z * high * 0.5 + Math.cos(a) * 1.4 * MOVE);
+      body.rotation.set(-0.25, 0.25 * Math.sin(a * 0.7), Math.sin(a + 0.6) * 0.24 * MOVE - w.x * 0.2);
+      const p = line.geometry.attributes.position as THREE.BufferAttribute;
+      for (let k = 0; k < 9; k++) {
+        const u = k / 8;
+        p.setXYZ(k, from.x + (body.position.x - from.x) * u, from.y + (body.position.y + 0.3 - from.y) * u - Math.sin(u * Math.PI) * 2.2, from.z + (body.position.z - from.z) * u);
+      }
+      p.needsUpdate = true;
+    }
+  };
+}
+// El molino: una vuelta de aspas cada 16 s, con barriletes en la playa.
 export function windmill(hole: Hole, l: Landmark, m: Model): Wonder {
   const group = new THREE.Group();
   const root = new THREE.Group();
@@ -74,34 +106,12 @@ export function windmill(hole: Hole, l: Landmark, m: Model): Wonder {
   for (const o of [tower, sails]) o.castShadow = o.receiveShadow = true;
   root.add(tower, sails);
   group.add(root);
-  const cloth = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
-  const thread = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 });
-  const kites = (l.kites ?? []).map(([x, y, high], i) => {
-    const from = new THREE.Vector3(x * YARD, Math.max(0, hole.height(x * YARD, -y * YARD)) + 0.9, -y * YARD);
-    const body = new THREE.Mesh(kite(KITES[i % 3]), cloth);
-    const line = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9 * 3), 3)), thread);
-    line.frustumCulled = false;
-    line.userData.noInk = true;
-    group.add(body, line);
-    return { from, body, line, high, i };
-  });
+  const fly = flyKites(hole, l, group);
   return {
     group,
     update(t) {
       sails.rotation.z = (reduced ? 0 : -t) * ((2 * Math.PI) / 16);
-      const w = air.wind.value;
-      for (const { from, body, line, high, i } of kites) {
-        const a = t * (0.32 + i * 0.05) + i * 2.1;
-        // Se va con el viento y dibuja un ocho perezoso.
-        body.position.set(from.x + w.x * high * 0.5 + Math.sin(a) * 3.2 * MOVE, from.y + high + Math.sin(a * 2) * 1.1 * MOVE, from.z + w.z * high * 0.5 + Math.cos(a) * 1.4 * MOVE);
-        body.rotation.set(-0.25, 0.25 * Math.sin(a * 0.7), Math.sin(a + 0.6) * 0.24 * MOVE - w.x * 0.2);
-        const p = line.geometry.attributes.position as THREE.BufferAttribute;
-        for (let k = 0; k < 9; k++) {
-          const u = k / 8;
-          p.setXYZ(k, from.x + (body.position.x - from.x) * u, from.y + (body.position.y + 0.3 - from.y) * u - Math.sin(u * Math.PI) * 2.2, from.z + (body.position.z - from.z) * u);
-        }
-        p.needsUpdate = true;
-      }
+      fly(t);
     },
   };
 }
@@ -301,4 +311,69 @@ void main() {
   };
   const steps = [one(l.size, 0, 0, 0), one(l.size * 0.48, 1.7, 8.5, 5.5)];
   return { group, update: (t) => steps.forEach((s) => s(t)) };
+}
+
+// La casa club del final, con barriletes de fiesta.
+export function clubhouse(hole: Hole, l: Landmark, m: Model, kit: Kit): Wonder {
+  const { group } = grounded(hole, l, m, kit);
+  return { group, update: flyKites(hole, l, group) };
+}
+
+// El pulpo: flota y se hamaca; los brazos se mecen cada uno a su tiempo, más en la punta que en la base.
+export function octopus(l: Landmark, m: Model, kit: Kit): Wonder {
+  const group = new THREE.Group();
+  const head = new THREE.Mesh(m.pieces.get('pulpo'), m.material);
+  head.position.set(l.x * YARD, -l.sink, -l.y * YARD);
+  head.rotation.order = 'YXZ';
+  head.scale.setScalar(l.size);
+  head.castShadow = head.receiveShadow = true;
+  const arm = m.material.clone();
+  arm.userData = {};
+  arm.customProgramCacheKey = () => 'golf-arm';
+  arm.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = air.time;
+    sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  float up = max(position.y, 0.0) * 0.115, late = modelMatrix[3].x * 0.37;
+  transformed.x += up * up * ${(1.5 * MOVE).toFixed(2)} * sin(uTime * 0.8 + late - up * 1.3);
+  transformed.z += up * up * ${(0.9 * MOVE).toFixed(2)} * sin(uTime * 0.6 + late * 1.7);`);
+  };
+  const arms = (l.parts ?? []).map(([piece, x, y, turn, size = 1]): Placed => ({ piece, x: x * YARD, y: 0, z: -y * YARD, turn: turn * rad, size }));
+  for (const p of arms) {
+    const o = new THREE.Mesh(m.pieces.get(p.piece), arm);
+    o.position.set(p.x, p.y, p.z);
+    o.rotation.y = p.turn;
+    o.scale.setScalar(p.size);
+    o.userData.noInk = true; // se deforma en el shader y ya trae su tinta pintada
+    group.add(o, foamRings(kit, [p], m.pieces.get(p.piece)));
+  }
+  group.add(head, foamRings(kit, [{ piece: 'pulpo', x: head.position.x, y: -l.sink, z: head.position.z, turn: l.turn * rad, size: l.size }], m.pieces.get('pulpo')));
+  return {
+    group,
+    update(t) {
+      head.position.y = -l.sink + 0.22 * Math.sin(t * 0.7) * MOVE;
+      head.rotation.set(0.03 * Math.sin(t * 0.7 + 0.8) * MOVE, l.turn * rad + 0.10 * Math.sin(t * 0.23) * MOVE, 0.035 * Math.sin(t * 0.5) * MOVE);
+    },
+  };
+}
+
+// Globos que suben, bajan y derivan muy despacio, todos lejos de la línea de juego.
+export function balloons(l: Landmark, m: Model): Wonder {
+  const group = new THREE.Group();
+  const kinds = [...m.pieces.values()];
+  const all = (l.kites ?? []).map(([x, y, high], i) => {
+    const o = new THREE.Mesh(kinds[i % kinds.length], m.material);
+    o.scale.setScalar(l.size * (0.92 + 0.08 * (i % 3)));
+    group.add(o);
+    return { o, x: x * YARD, y: high, z: -y * YARD, i };
+  });
+  return {
+    group,
+    update(t) {
+      for (const { o, x, y, z, i } of all) {
+        const a = t * 0.05 + i * 1.7;
+        o.position.set(x + Math.sin(a) * 3.5 * MOVE, y + Math.sin(t * 0.21 + i * 2.3) * 1.3 * MOVE, z + Math.cos(a * 0.8) * 3 * MOVE);
+        o.rotation.set(0.02 * Math.sin(t * 0.5 + i) * MOVE, i * 1.1 + t * 0.03 * MOVE, 0.025 * Math.sin(t * 0.43 + i * 1.3) * MOVE);
+      }
+    },
+  };
 }
