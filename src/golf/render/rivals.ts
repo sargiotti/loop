@@ -6,14 +6,16 @@ import { flightAt, flightTime } from '../sim/flight';
 import type { Flight } from '../sim/flight';
 import type { Hole } from '../sim/hole';
 import { SEAT_COLORS } from '../ui/style';
+import { trickName } from '../ui/text';
 import { createTrail } from './trail';
 
 const CSS = `
 .gr{position:fixed;inset:0;z-index:4;pointer-events:none;overflow:hidden;transition:opacity .25s}
 .gr span{position:absolute;left:0;top:0;will-change:transform}
 .gr b{display:block;max-width:130px;padding:2px 9px 2px 8px;border-radius:8px;border-bottom:3px solid var(--c);background:rgba(255,253,249,.92);color:var(--plum);font:800 15px/1.25 var(--gf);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 3px 8px rgba(84,66,92,.25)}
+.gr b.trick{max-width:230px}
 .gr i{position:absolute;left:50%;top:100%;width:2px;margin-left:-1px;background:var(--c)}
-.touch .gr b{max-width:84px;padding:1px 7px;font-size:12.5px}
+.touch .gr b{max-width:84px;padding:1px 7px;font-size:12.5px}.touch .gr b.trick{max-width:176px}
 `;
 const LINGER = 0.9; // s que se queda a la vista donde cayó, si ya no va a estar en ese lugar
 
@@ -25,6 +27,7 @@ interface Rival {
   trail: ReturnType<typeof createTrail>;
   tag: HTMLElement;
   text: HTMLElement;
+  name: string;
   stem: HTMLElement; // une el nombre con la pelota cuando tuvo que subir
   wide: number; // px del cartelito
   flight: Flight | null;
@@ -64,14 +67,21 @@ export function createRivals(scene: THREE.Scene, root: HTMLElement) {
       const tag = h('span', '', text, stem);
       tag.style.setProperty('--c', color);
       layer.append(tag);
-      r = { slot, root: g, ball, shade, trail, tag, text, stem, wide: 0, flight: null, t: 0, rest: null, at: new THREE.Vector3() };
+      r = { slot, root: g, ball, shade, trail, tag, text, name, stem, wide: 0, flight: null, t: 0, rest: null, at: new THREE.Vector3() };
       all.set(key, r);
     }
-    if (r.text.textContent !== name) {
-      r.text.textContent = name;
-      r.wide = 0;
-    }
+    r.name = name;
+    label(r);
     return r;
+  }
+  // Mientras vuela un golpe especial, su nombre va al lado del de quien pegó.
+  function label(r: Rival): void {
+    const trick = r.flight?.trick;
+    const text = trick ? `${r.name} · ${trickName(trick)}` : r.name;
+    if (r.text.textContent === text) return;
+    r.text.textContent = text;
+    r.text.className = trick ? 'trick' : '';
+    r.wide = 0;
   }
   function drop(key: string): void {
     const r = all.get(key);
@@ -100,6 +110,7 @@ export function createRivals(scene: THREE.Scene, root: HTMLElement) {
     fly(key: string, slot: number, name: string, flight: Flight): void {
       const r = get(key, slot, name);
       Object.assign(r, { flight, t: 0, rest: null });
+      label(r);
       r.trail.clear();
     },
     clear: (): void => [...all.keys()].forEach(drop),
@@ -121,7 +132,10 @@ export function createRivals(scene: THREE.Scene, root: HTMLElement) {
           if (over >= 0) {
             visible = f.end === 'rest';
             // Cayó: queda donde dice su aviso, que llega al rato.
-            if (r.rest || over > (f.end === 'rest' ? LINGER + 6 : LINGER)) r.flight = null;
+            if (r.rest || over > (f.end === 'rest' ? LINGER + 6 : LINGER)) {
+              r.flight = null;
+              label(r);
+            }
           }
         } else if (r.rest) r.at.set(r.rest.x, hole.height(r.rest.x, r.rest.z) + BALL_R, r.rest.z);
         else {

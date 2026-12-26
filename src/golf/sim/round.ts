@@ -1,6 +1,6 @@
 // Un Hoyo en juego: dónde está la pelota, cuántos Golpes van, qué palo conviene y qué sale de cada toque. Sin Three ni DOM.
 import { BALL_R, createBall, DT, GROUND, launchSpeed, puttSpeed, stepBall } from './ball';
-import type { Ball, BallEvent, Wind } from './ball';
+import type { Ball, BallEvent, Trick, Wind } from './ball';
 import { CLUBS, liePower, LIES, PUTT_SCALES, PUTTER } from './clubs';
 import { clamp, random, smooth, YARD } from './hole';
 import type { Hole, Surface } from './hole';
@@ -13,6 +13,7 @@ export interface Shot {
   top: number; // efecto -1..1
   side: number;
   impact: Impact;
+  trick?: Trick | 0; // la flecha que se apretó mientras volvía la barra
 }
 export interface PlayState {
   hole: Hole;
@@ -172,6 +173,11 @@ function launch(b: Ball, a: number, yards: number, club: number, top: number, si
   });
 }
 
+// Hacia dónde pide el golpe especial el efecto elegido: arriba, front spin; abajo, backspin. 0: poco corrido, no hay.
+export const trickSide = (top: number): Trick | 0 => (top >= 0.25 ? 1 : top <= -0.25 ? -1 : 0);
+// Sale si la flecha coincide con el efecto y se clavó. Si no, el Golpe de siempre.
+export const trickOf = (shot: Shot): Trick | 0 => (shot.trick && shot.club !== PUTTER && shot.impact.quality === 'perfect' && shot.trick === trickSide(shot.top) ? shot.trick : 0);
+
 export function strike(s: PlayState, shot: Shot): void {
   const { ball } = s;
   const { impact } = shot;
@@ -180,13 +186,15 @@ export function strike(s: PlayState, shot: Shot): void {
   s.from = { x: ball.x, z: ball.z };
   s.penalty = false;
   s.strokes++;
-  Object.assign(ball, { t: 0, drift: 0, top: 0, side: 0, at: s.clock });
+  Object.assign(ball, { t: 0, drift: 0, top: 0, side: 0, at: s.clock, trick: trickOf(shot) });
   if (shot.club === PUTTER) {
     const v = puttSpeed(yards * YARD);
     Object.assign(ball, { mode: 'roll', vx: Math.sin(a) * v, vz: -Math.cos(a) * v, vy: 0 });
     return;
   }
   launch(ball, a, yards, shot.club, shot.top, shot.side + impact.curve, impact.quality === 'bad' ? 6 : 0);
+  // El vuelo es el mismo: cambia solo lo que hace al picar.
+  if (ball.trick) ball.top = ball.trick * 1.2 + 1.6 * shot.top - 0.12;
 }
 
 export const moving = (b: Ball): boolean => b.mode === 'air' || b.mode === 'roll' || b.mode === 'float';

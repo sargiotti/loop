@@ -9,7 +9,7 @@ const CSS = `
 .gopt h2{text-align:center;margin-bottom:2px}
 .gopt-row{display:flex;align-items:center;gap:16px;min-height:44px}.gopt-row>span{flex:none;width:76px}
 .gopt-keys{font-size:15px;line-height:1.35;color:var(--soft);text-align:center}
-.touch .gopt-keys{display:none}
+.touch .gopt-keys.pc{display:none}
 @media(max-height:480px){.gopt .gf-panel{display:grid;grid-template-columns:1fr 1fr;gap:9px 12px;width:min(640px,calc(100vw - 20px));padding:12px 18px}.gopt h2,.gopt-row,.gopt-keys,.gopt .sun:last-child{grid-column:1/-1}.gopt .gf-btn{min-height:46px;font-size:18px}}
 `;
 export interface PauseActions { resume(): void; card(): void; restart: (() => void) | null; club(): void; friends: boolean } // con amigos no se repite el Hoyo, y se sale a la Sala
@@ -60,7 +60,8 @@ export function createOptions(root: HTMLElement, audio: GolfAudio) {
         t('golfPause'), gfButton(t('resume'), 'sun', leave(a.resume)),
         gfButton(t(a.friends ? 'golfTable' : 'golfSeeCard'), 'flat', leave(a.card), 'card', '#dff4e4'), ...(a.restart ? [gfButton(t('golfRestart'), 'flat', leave(a.restart), 'again', '#dcf1f8')] : []),
         gfButton(t(a.friends ? 'golfToRoom' : 'golfToClub'), 'flat', leave(a.club), a.friends ? 'friends' : 'home', '#fdebdc'),
-        ...sound(), h('p', 'gopt-keys', t('golfHelp')),
+        ...sound(), h('p', 'gopt-keys pc', t('golfHelp')),
+        h('p', 'gopt-keys', t(document.documentElement.classList.contains('touch') ? 'golfTrickHelpTouch' : 'golfTrickHelp')),
       );
     },
     settings(): void {

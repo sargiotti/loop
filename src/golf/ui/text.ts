@@ -1,6 +1,7 @@
 import { t } from '../../ui/strings';
 import type { StringKey } from '../../ui/strings';
 import { CLUBS } from '../sim/clubs';
+import type { Trick } from '../sim/ball';
 import type { HoleDef, Surface } from '../sim/hole';
 import type { ScoreTerm } from '../sim/round';
 
@@ -14,6 +15,7 @@ const HOLE: Record<string, StringKey> = { orilla: 'golfOrilla', galeon: 'golfGal
 
 // Lo que en la playa es agua, en las mesetas es el barranco y en la montaña es lo que queda fuera de la cancha.
 export const lieName = (s: Surface, def?: Pick<HoleDef, 'mesa' | 'place'>): string => t(s !== 'water' || !def?.mesa ? LIE[s] : def.place ? 'golfOut' : 'golfAbyss');
+export const trickName = (d: Trick): string => t(d > 0 ? 'golfFrontSpin' : 'golfBackspin');
 export const holeName = (id: string): string => t(HOLE[id] ?? 'golfHole');
 export const termName = (term: ScoreTerm, over: number): string => t(TERM[term]).replace('{n}', `+${over}`);
 export function clubName(i: number): string {

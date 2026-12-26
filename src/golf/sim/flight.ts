@@ -1,10 +1,11 @@
 // El recorrido de un Golpe, para mostrárselo a los demás: quien pega lo calcula entero apenas sale y lo manda una sola vez. Sin Three ni DOM.
 import { DT } from './ball';
+import type { Trick } from './ball';
 import { advance } from './round';
 import type { PlayState } from './round';
 
 export type End = 'rest' | 'lost' | 'holed';
-export interface Flight { path: number[]; end: End } // x, y, z en centímetros, un punto cada SAMPLE
+export interface Flight { path: number[]; end: End; trick?: Trick } // x, y, z en centímetros, un punto cada SAMPLE
 export const SAMPLE = 0.1; // s
 const PER = Math.round(SAMPLE / DT);
 const MAX_POINTS = 620; // la simulación corta sola a los 60 s
@@ -21,7 +22,7 @@ export function createScout(s: PlayState): (steps: number) => Flight | null {
     for (let i = 0; i < steps; i++) {
       const going = advance(copy, DT, () => {});
       if (!going || ++n % PER === 0) put();
-      if (!going) return { path, end: ball.mode === 'holed' ? 'holed' : ball.mode === 'lost' ? 'lost' : 'rest' };
+      if (!going) return { path, end: ball.mode === 'holed' ? 'holed' : ball.mode === 'lost' ? 'lost' : 'rest', ...(ball.trick ? { trick: ball.trick } : {}) };
     }
     return null;
   };
@@ -47,5 +48,6 @@ export function decodeFlight(v: unknown): Flight | null {
   const f = v as Partial<Record<keyof Flight, unknown>> | null;
   if (!f || !Array.isArray(f.path) || f.path.length < 6 || f.path.length % 3 || f.path.length > MAX_POINTS * 3) return null;
   if (!f.path.every((n) => Number.isSafeInteger(n) && Math.abs(n as number) < 1e6)) return null;
-  return f.end === 'rest' || f.end === 'lost' || f.end === 'holed' ? { path: f.path as number[], end: f.end } : null;
+  if (f.end !== 'rest' && f.end !== 'lost' && f.end !== 'holed') return null;
+  return { path: f.path as number[], end: f.end, ...(f.trick === 1 || f.trick === -1 ? { trick: f.trick } : {}) };
 }

@@ -31,3 +31,7 @@ export function saveRound(course: string, strokes: readonly number[]): boolean {
 const HELP = 'loop.golf.shots';
 export const shotsHit = (): number => Number(readPref(HELP)) || 0;
 export const saveShots = (n: number): void => writePref(HELP, String(n));
+// Front spin y backspin logrados: después de unos pocos no se recuerda más cómo se hacen.
+const TRICKS = 'loop.golf.tricks';
+export const tricksDone = (): number => Number(readPref(TRICKS)) || 0;
+export const saveTricks = (n: number): void => writePref(TRICKS, String(n));

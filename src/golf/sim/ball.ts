@@ -42,10 +42,12 @@ export interface Ball {
   t: number; // s desde el golpe
   drift: number; // avance por la corriente, 0..1
   at: number; // s del reloj del Hoyo al salir el golpe: dónde están las aspas mientras vuela
+  trick: Trick | 0; // salió con front spin o backspin
 }
+export type Trick = 1 | -1; // golpe especial: 1 = front spin, -1 = backspin
 export interface Wind { x: number; z: number } // m/s
 
-export const createBall = (x: number, y: number, z: number): Ball => ({ mode: 'rest', x, y: y + BALL_R, z, vx: 0, vy: 0, vz: 0, top: 0, side: 0, t: 0, drift: 0, at: 0 });
+export const createBall = (x: number, y: number, z: number): Ball => ({ mode: 'rest', x, y: y + BALL_R, z, vx: 0, vy: 0, vz: 0, top: 0, side: 0, t: 0, drift: 0, at: 0, trick: 0 });
 
 const n = { x: 0, y: 1, z: 0 };
 
@@ -280,12 +282,13 @@ export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) =
     const vt = Math.hypot(tx, ty, tz) || 1e-6;
     // El pasto le saca más a la que llega rápida y rasante; el efecto agrega o quita según lo fuerte que pica.
     const keep = mat.keep / (1 + vt / 60);
-    const grip = mat.keep * Math.min(9, -vn) * (b.top > 0 ? 0.42 : 0.62) * b.top;
+    const top = b.trick && s === 'ice' ? clamp(b.top, -1, 1) : b.top; // en el hielo el golpe especial no agarra más que el efecto común
+    const grip = mat.keep * Math.min(9, -vn) * (top > 0 ? 0.42 : 0.62) * top;
     const after = clamp(vt * keep + grip, s === 'green' || s === 'fringe' ? -3.2 : -0.6, 60);
     tx *= after / vt;
     ty *= after / vt;
     tz *= after / vt;
-    b.top *= 0.42;
+    b.top *= b.trick && after < 0 ? -0.42 : 0.42; // el backspin la dio vuelta: ahora va para atrás y el mismo efecto la empuja
     b.side *= 0.2;
     const up = -vn * mat.bounce * (1 - Math.min(0.45, -vn / 60));
     emit(mat === STONE ? { kind: 'stone', speed: -vn } : { kind: 'bounce', speed: -vn, surface: s });

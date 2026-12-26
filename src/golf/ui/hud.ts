@@ -8,12 +8,14 @@ import { pangyaCss, pangyaSvg } from './pangya';
 import type { BarView } from './bar';
 import { createWind } from './wind';
 import { FEET, PUTTER } from '../sim/clubs';
+import type { Trick } from '../sim/ball';
 import type { Surface } from '../sim/hole';
 
 export interface HudActions {
   tap(at: number): void; // `at`: hora del toque (performance.now)
   club(d: number): void;
   spin(top: number, side: number): void;
+  trick(): boolean; // tocar la pelota mientras vuelve la barra; false: no se está pegando
   view(): void;
   above(): void;
   pause(): void;
@@ -24,6 +26,7 @@ export interface HudView {
   wind: number; windAngle: number; // m/s y ángulo relativo a la mira (0 = a favor)
   club: number; reach: number; lie: Surface; power: number;
   top: number; side: number;
+  trick: Trick | 0; cue: 'idle' | 'now' | 'on'; // golpe especial que pide el efecto elegido, y si hay que apretar o ya está
   grade: number; down: number; // inclinación en grados y hacia dónde cae, contra la mira
   overhead: boolean;
   above: boolean;
@@ -57,6 +60,16 @@ const CSS = `
 .gh-ball.big{transform:scale(1.45);z-index:2}
 .gh-ball::after{content:"";position:absolute;left:12px;right:12px;top:50%;border-top:2px solid rgba(84,66,92,.12)}
 .gh-ball i{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 3px #fff,0 2px 5px rgba(84,66,92,.4)}
+/* Golpe especial: la flecha a apretar, en la mitad de la pelota que deja libre el punto. */
+.gh-ball svg{position:absolute;left:50%;top:73%;width:30%;transform:translate(-50%,-50%);opacity:.5;transition:opacity .15s}
+.gh-ball.back svg{top:27%;transform:translate(-50%,-50%) rotate(180deg)}
+.gh-ball.plain svg{display:none}
+.gh-ball.now svg{opacity:1;animation:ghcue .42s ease-in-out infinite alternate}
+.gh-ball.on svg{opacity:1;width:36%}.gh-ball.on path{fill:var(--sun)}
+@keyframes ghcue{to{scale:1.22}}
+.gh-tip.trick{font-size:18px;font-weight:800;animation:ghin .2s ease-out}.gh-tip svg{width:20px;height:20px;margin-left:-3px}
+@keyframes ghin{from{opacity:0;translate:0 -8px}}
+@media(prefers-reduced-motion:reduce){.gh-ball.now svg,.gh-tip.trick{animation:none}}
 .gbar{position:absolute;left:calc(var(--l) + var(--c) - 16px);bottom:calc(var(--b) + var(--c) * .5 - 55px);width:min(720px,calc(100vw - var(--l) - var(--r) - var(--c) + 16px));height:104px;cursor:pointer;touch-action:none}
 .gh-hit{display:none;flex:none;width:104px;height:104px;padding:0;border:0;border-radius:50%;background:var(--sun);box-shadow:0 5px 0 var(--sun2),0 12px 22px rgba(84,66,92,.26);color:var(--plum);font:800 25px/1 var(--gf);cursor:pointer;touch-action:none}
 .gh-hit:active{transform:translateY(3px);box-shadow:0 2px 0 var(--sun2)}
@@ -109,7 +122,7 @@ const CSS = `
 }
 @media(max-width:380px) and (orientation:portrait){.touch .gh-hit{width:84px;height:84px;font-size:20px}.gh-turn.less{left:100px}.gh-turn.more{left:calc(100vw - var(--r) - 144px)}.gh-name{left:142px;width:calc(100vw - var(--r) - 284px)}.gh-name b{font-size:14px}}
 ${pangyaCss}`;
-const ARROW = '<svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M0-17 12 1H5v15H-5V1h-7z" fill="#3f93e4" stroke="#54425c" stroke-width="3" stroke-linejoin="round"/></svg>';
+const arrow = (fill: string): string => `<svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M0-17 12 1H5v15H-5V1h-7z" fill="${fill}" stroke="#54425c" stroke-width="3" stroke-linejoin="round"/></svg>`;
 
 // `head`: canvas con la punta del palo elegido, que dibuja render/club-view.ts.
 export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanvasElement) {
@@ -145,14 +158,15 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
   const lie = h('span', 'gf-chip');
   const slope = h('span', 'gf-chip gh-slope');
   const slopeArrow = h('span');
-  slopeArrow.innerHTML = ARROW;
+  slopeArrow.innerHTML = arrow('#3f93e4');
   const slopeText = h('span');
   slope.append(slopeArrow, slopeText);
   head.className = 'gh-head';
 
   const dot = h('i');
-  const ball = h('button', 'gh-ball', dot);
+  const ball = h('button', 'gh-ball plain', dot);
   ball.type = 'button';
+  ball.insertAdjacentHTML('beforeend', arrow('#cfd6e2'));
   ball.setAttribute('aria-label', t('golfSpin'));
   // Al apretarla crece para que el dedo no la tape. Un toque marca ese punto; arrastrando, el punto se mueve lo mismo que el dedo.
   let grab: { x: number; y: number; top: number; side: number; k: number; moved: boolean } | null = null;
@@ -161,6 +175,7 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
     actions.spin(Math.abs(y / l) < 0.15 ? 0 : y / l, Math.abs(x / l) < 0.15 ? 0 : x / l);
   };
   ball.addEventListener('pointerdown', (e) => {
+    if (actions.trick()) return;
     ball.setPointerCapture(e.pointerId);
     const r = ball.getBoundingClientRect();
     const k = r.width * 0.33;
@@ -240,6 +255,10 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
     lie.textContent = `${lieName(v.lie)} · ${Math.round(v.power * 100)} %`;
     const k = ball.clientWidth * 0.4 || 30;
     dot.style.transform = `translate(${v.side * k}px,${-v.top * k}px)`;
+    ball.classList.toggle('plain', !v.trick);
+    ball.classList.toggle('back', v.trick < 0);
+    ball.classList.toggle('now', !!v.trick && v.cue === 'now');
+    ball.classList.toggle('on', !!v.trick && v.cue === 'on');
     slope.style.display = v.grade < 1 ? 'none' : '';
     slope.title = t('golfSlope');
     slopeText.textContent = `${Math.round(v.grade)}°`;
@@ -270,9 +289,14 @@ export function createHud(root: HTMLElement, actions: HudActions, head: HTMLCanv
     showBar(on: boolean): void {
       bar.canvas.style.visibility = left.style.visibility = on ? '' : 'hidden';
     },
-    tip(text: string): void {
+    tip(text: string, trick: Trick | 0 = 0): void {
       if (tip.textContent === text) return;
       tip.textContent = text;
+      tip.classList.toggle('trick', !!trick);
+      if (trick) {
+        tip.insertAdjacentHTML('afterbegin', arrow('var(--sun)'));
+        if (trick < 0) (tip.firstElementChild as SVGElement).style.transform = 'rotate(180deg)';
+      }
       room = null;
     },
     nailed(): void {

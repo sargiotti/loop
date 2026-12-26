@@ -13,8 +13,8 @@ import { CLUBS, FEET, liePower, PUTTER } from './sim/clubs';
 import { cursorAt, judge, puttCursorAt, swingConfig } from './sim/swing';
 import type { Quality, Zone } from './sim/swing';
 import { BALL_R, DT } from './sim/ball';
-import type { BallEvent } from './sim/ball';
-import { advance, lieAngle, lieOf, moving, headingTo, pinDistance, preview, reach, recover, scoreTerm, slopeAt, startHole, strike, suggest, zoneFor } from './sim/round';
+import type { BallEvent, Trick } from './sim/ball';
+import { advance, lieAngle, lieOf, moving, headingTo, pinDistance, preview, reach, recover, scoreTerm, slopeAt, startHole, strike, suggest, trickSide, zoneFor } from './sim/round';
 import type { PlayState, Preview } from './sim/round';
 import { buildWorld } from './render/world';
 import type { World } from './render/world';
@@ -44,8 +44,8 @@ import { createTable } from './ui/table';
 import { createScout } from './sim/flight';
 import type { Party, Progress } from './net/party';
 import { COURSES, parOf, pickedCourse } from './courses';
-import { saveRound, saveShots, shotsHit } from './records';
-import { holeName, lieName, termName } from './ui/text';
+import { saveRound, saveShots, saveTricks, shotsHit, tricksDone } from './records';
+import { holeName, lieName, termName, trickName } from './ui/text';
 
 const MIN_LOADING = 1700; // ms: que se alcance a leer
 const INTRO = 4.2; // s del vuelo de la bandera a la salida
@@ -54,6 +54,7 @@ const CATCH_UP = 1.1; // s que tarda la cámara en alcanzar la pelota después d
 const SETTLE = 1.15; // s entre que la pelota se queda quieta y el próximo Golpe
 const HOLED = 3.1; // s de festejo antes de la tarjeta
 const DROP = 0.2; // s que tarda la pelota en llegar al fondo del Hoyo
+const HELP_TRICKS = 3; // y cómo se hace el front spin o el backspin, hasta lograrlo estas veces
 const HELP_SHOTS = 3; // la ayuda sale solo en los primeros Golpes de todos; después está en la pausa
 
 type Phase = 'club' | 'loading' | 'intro' | 'aim' | 'swing' | 'flight' | 'settle' | 'holed' | 'card';
@@ -125,6 +126,11 @@ export function startGolf(root: HTMLElement): void {
     tap: (at) => tap(at),
     club: (d) => pickClub(d),
     spin: (top, side) => setSpin(top, side),
+    trick: () => {
+      if (phase !== 'swing') return false;
+      setTrick(trickSide(top));
+      return true;
+    },
     view: () => toggleView(),
     above: () => toggleAbove(),
     pause: () => pause(),
@@ -171,10 +177,12 @@ export function startGolf(root: HTMLElement): void {
   let party: Party | null = null; // jugando una Ronda con amigos; null: solo
   let scout: ReturnType<typeof createScout> | null = null; // calcula el recorrido del Golpe para mandárselo a los demás
   let shots = shotsHit(); // hasta HELP_SHOTS
+  let tricks = tricksDone(); // hasta HELP_TRICKS
   let clock = 0; // s desde que empezó la fase
   let heading = 0;
   let club = 0;
   let [top, side] = [0, 0];
+  let trick: Trick | 0 = 0; // flecha apretada mientras volvía la barra
   let overhead = false; // ojo de águila: la cámara va hasta donde cae el Golpe
   let eye = 0; // 0 = atrás de quien pega, 1 = donde cae
   let above = false; // y dentro de esa vista, desde arriba del todo
@@ -227,6 +235,7 @@ export function startGolf(root: HTMLElement): void {
     const onGreen = overhead && aim !== null && s.hole.field('green', aim.x, aim.z) < 6;
     world.setGrid(near ? s.ball : onGreen ? aim : null);
   }
+  const trickWanted = (): Trick | 0 => (putting() ? 0 : trickSide(top));
   function refreshHud(): void {
     if (!s) return;
     const lie = lieOf(s);
@@ -236,6 +245,7 @@ export function startGolf(root: HTMLElement): void {
       hole: index + 1, par: s.hole.def.par, length: s.hole.length, stroke: s.strokes + (phase === 'aim' || phase === 'swing' || phase === 'intro' ? 1 : 0), versus: played, above,
       wind: s.wind.speed, windAngle: s.wind.angle - viewNorth(),
       club, reach: reach(s, club), lie, power: putting() ? 1 : liePower(lie, club), top, side, overhead,
+      trick: trickWanted(), cue: phase === 'aim' || power === null ? 'idle' : trick && trick === trickWanted() ? 'on' : phase === 'swing' ? 'now' : 'idle',
       grade: putting() ? 0 : (Math.atan(tilt.grade) * 180) / Math.PI, down: tilt.down,
     });
   }
@@ -244,6 +254,7 @@ export function startGolf(root: HTMLElement): void {
     const a = suggest(s);
     ({ heading, club } = a);
     [top, side] = [0, 0];
+    trick = 0;
     power = impact = verdict = null;
     overhead = above = false;
     club0 = 0;
@@ -262,10 +273,7 @@ export function startGolf(root: HTMLElement): void {
   // Pausar en pleno swing lo suelta: no gasta el Golpe.
   function pause(tableOnly = false): void {
     if (!s || paused || card.isOpen || table.isOpen || phase === 'loading' || phase === 'club' || phase === 'card') return;
-    if (phase === 'swing') {
-      power = null;
-      go('aim');
-    }
+    if (phase === 'swing') letGo();
     paused = true;
     held.clear();
     const resume = (): void => void (paused = false);
@@ -301,6 +309,13 @@ export function startGolf(root: HTMLElement): void {
     if (t0 === top && s0 === side) return;
     [top, side] = [t0, s0];
     refreshAim(); // la línea se dobla y sube o baja con el efecto
+  };
+  // Front spin o backspin: la flecha cuenta desde que se fijó la fuerza hasta que se frena la barra. Vale la última.
+  const setTrick = (d: Trick | 0): void => {
+    if (phase !== 'swing' || paused || power === null || !d || d === trick || !trickWanted()) return;
+    trick = d;
+    if (d === trickWanted()) audio.play('tick', 0.35, 1.7);
+    refreshHud();
   };
   const viewBase = (): { x: number; z: number } => (above || !aim ? plan : putting() ? s!.hole.pin : aim);
   // m del ojo de águila: cuánto atrás, cuánto arriba y cuánto adelante mira. En PC, más atrás: así entra un cambio de palo sin correr la vista.
@@ -378,6 +393,7 @@ export function startGolf(root: HTMLElement): void {
       refreshHud();
       showGrid();
       swingAt = at;
+      trick = 0;
       go('swing');
       audio.play('tick', 0.5);
       return;
@@ -390,13 +406,21 @@ export function startGolf(root: HTMLElement): void {
       power = c.x;
       puttAt = performance.now() + PUTT_STROKE;
       audio.play('tick', 0.7, 1.25);
+      refreshHud(); // la flecha del efecto empieza a latir
     } else if (impact === null && !putting()) hitBall(c.x);
   }
   // La barra volvió y no se tocó nada: el Golpe no sale ni se cuenta, y se vuelve a apuntar.
   function letGo(): void {
     power = null;
     go('aim');
+    refreshHud();
   }
+  // Con efecto elegido y la fuerza fijada: qué apretar. Hasta que sale unas veces.
+  const trickHelp = (): string => {
+    const d = trickWanted();
+    if (!d || d === trick || power === null || tricks >= HELP_TRICKS) return '';
+    return `${touch ? t('golfTrickTap') : `${t('golfTrickNow')} ${d > 0 ? '↑' : '↓'}`}: ${trickName(d).toLowerCase()}`;
+  };
   function hitBall(x: number): void {
     if (!s || power === null) return;
     impact = x;
@@ -405,7 +429,9 @@ export function startGolf(root: HTMLElement): void {
     const meant = preview(s, heading, club, power, top, side);
     const putt = putting();
     const from = lieOf(s);
-    strike(s, { heading, club, power, top: putt ? 0 : top, side: putt ? 0 : side, impact: j });
+    strike(s, { heading, club, power, top: putt ? 0 : top, side: putt ? 0 : side, impact: j, trick });
+    const { trick: done } = s.ball;
+    if (done && tricks < HELP_TRICKS) saveTricks(++tricks);
     watch = clamp((s.ball.vy / 9.8) * 0.8, 0.45, 1.8); // casi hasta lo más alto; en un golpe corto, menos
     audio.strike({ kind: putt ? 'putt' : /W$/.test(CLUBS[club].id) && club < 3 ? 'wood' : 'iron', quality: putt ? 'good' : j.quality, power, sand: from === 'bunker' || from === 'sand', deep: from === 'rough' });
     if (j.quality === 'perfect' && !putt) hud.nailed();
@@ -420,7 +446,7 @@ export function startGolf(root: HTMLElement): void {
     go('flight');
     if (world) marks.aim(meant, s.hole, world.ground, putt, true);
     hud.playing(false);
-    hud.tip(j.quality === 'perfect' ? '' : t(x > 0 ? 'golfEarly' : 'golfLate'));
+    hud.tip(done ? trickName(done) : j.quality === 'perfect' ? '' : t(x > 0 ? 'golfEarly' : 'golfLate'), done);
     refreshHud();
   }
 
@@ -438,6 +464,7 @@ export function startGolf(root: HTMLElement): void {
       else if (k === 'KeyP') pause();
     }
     const step = k === 'ArrowUp' ? -1 : k === 'ArrowDown' ? 1 : 0;
+    if (step && phase === 'swing') return setTrick(step < 0 ? 1 : -1);
     // Con el ojo de águila acercan o alejan el punto, sin saltar del palo al putter.
     if (step) return overhead && (club + step === PUTTER || putting()) ? undefined : pickClub(step);
     if (overhead) return; // acá W A S D mueve la vista
@@ -898,7 +925,7 @@ export function startGolf(root: HTMLElement): void {
       const putt = putting();
       const c = (putt ? puttCursorAt : cursorAt)(now - swingAt);
       x = putt ? (power ?? c.x) : c.x;
-      hud.tip(shots < HELP_SHOTS ? power === null ? t('golfTapPower') : putt ? '' : t('golfTapImpact') : '');
+      hud.tip(shots < HELP_SHOTS ? power === null ? t('golfTapPower') : putt ? '' : t('golfTapImpact') : trickHelp());
       if (power === null && c.going === 'down' && c.x <= 0.02) {
         // Volvió sin fijar la fuerza: no cuenta.
         go('aim');
@@ -919,10 +946,9 @@ export function startGolf(root: HTMLElement): void {
       if (putt && power !== null && left <= 0) hitBall(0);
     } else if (phase !== 'aim' && phase !== 'intro') {
       struck += dt;
-      if (struck > 1.1 && struck - dt <= 1.1) {
-        hud.showBar(false);
-        hud.tip('');
-      }
+      if (struck > 1.1 && struck - dt <= 1.1) hud.showBar(false);
+      const read = s.ball.trick ? 2.2 : 1.1; // el nombre del golpe especial se lee con más calma
+      if (struck > read && struck - dt <= read) hud.tip('');
       const finish = putting() ? -(power ?? 0.5) * 0.7 : -1;
       const u = 1 - Math.exp(-struck * (putting() ? 7 : 9));
       club0 = finish * u;

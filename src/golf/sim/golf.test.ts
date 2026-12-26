@@ -68,6 +68,32 @@ describe('hoyos', () => {
     expect(Math.hypot(river.ball.x - 220 * YARD, river.ball.z + 221 * YARD)).toBeLessThan(1);
     expect(river.strokes).toBe(1);
   });
+  it('front spin y backspin: mismo vuelo, y al picar en el green siguen de largo o vuelven; con la otra flecha o sin clavarla, nada', () => {
+    // Un green llano y sin viento: yardas del primer pique a donde queda.
+    const h = { ...holes[0], height: () => 1, normal: (_x: number, _z: number, n: { x: number; y: number; z: number }) => Object.assign(n, { x: 0, y: 1, z: 0 }), surface: () => 'green' as const, trees: [], pillars: [], blocks: [] };
+    const roll = (club: number, top: number, trick: 0 | 1 | -1, impact = perfect): { carry: number; after: number } => {
+      const s = startHole(h, 1);
+      Object.assign(s, { wind: { speed: 0, angle: 0, x: 0, z: 0 } });
+      Object.assign(s.ball, { x: h.pin.x + 60, z: h.pin.z + 150, y: 1 });
+      const z = s.ball.z;
+      strike(s, { heading: 0, club, power: 1, top, side: 0, impact, trick });
+      let carry = 0;
+      for (let i = 0; i < 9000 && advance(s, 1 / 120, (e) => e.kind === 'bounce' && (carry ||= (z - s.ball.z) / YARD)); i++);
+      return { carry, after: (z - s.ball.z) / YARD - carry };
+    };
+    const [seven, wedge] = [6, 10]; // hierro 7 y cuña de arena
+    for (const club of [seven, wedge]) {
+      const [plain, back, front] = [roll(club, -1, 0), roll(club, -1, -1), roll(club, 1, 1)];
+      expect(back.carry).toBeCloseTo(plain.carry, 6);
+      expect(plain.after).toBeGreaterThan(0);
+      expect(back.after).toBeLessThan(club === wedge ? -4 : -1);
+      expect(back.after).toBeGreaterThan(-6.5);
+      expect(front.after).toBeGreaterThan(roll(club, 1, 0).after + 4);
+      expect(roll(club, -1, 1)).toEqual(plain);
+      const off = judge(0.05, normal);
+      expect(roll(club, -1, -1, off)).toEqual(roll(club, -1, 0, off));
+    }
+  });
   it('en la nieve: 18 y par 72; en el hielo la pelota sigue de largo y lo que se pasea la hace rebotar', () => {
     expect(new Set(snow.map((h) => h.def.id)).size).toBe(18);
     expect(snow.reduce((n, h) => n + h.def.par, 0)).toBe(72);
