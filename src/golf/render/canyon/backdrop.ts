@@ -23,7 +23,7 @@ export function toShots(hole: Hole, x: number, z: number): number {
 const toLand = (hole: Hole, x: number, z: number): number =>
   hole.field('land', x, z) + Math.hypot(Math.max(0, hole.x0 - x, x - hole.x0 - hole.nx), Math.max(0, hole.z0 - z, z - hole.z0 - hole.nz));
 
-export function backdrop(hole: Hole, scene: CanyonScene): Butte[] {
+export function backdrop(hole: Hole, scene: Pick<CanyonScene, 'buttes' | 'bare' | 'rail'> & { lone?: boolean }): Butte[] {
   const list: Butte[] = scene.buttes.map(([x, y, r, h, long, turn]) => ({ x: x * YARD, z: -y * YARD, r, h, long, turn }));
   if (scene.bare) return list;
   const r = random(hole.def.seed + 17);
@@ -49,6 +49,7 @@ export function backdrop(hole: Hole, scene: CanyonScene): Butte[] {
   };
   // De cerca, a la altura del juego; de lejos, altas, para que cierren el horizonte
   fill(low ? 9 : 14, 380, (x, z) => ({ x, z, r: 27 + r() * 24, h: clamp(hole.top(x, z) * (0.8 + 0.85 * r()) + 8, 26, 96), long: 1 + r() * 0.7, turn: r() * 3.1 }), 30);
+  if (scene.lone) return list; // el fondo lo cierran las cumbres
   fill(low ? 12 : 17, 980, (x, z) => ({ x, z, r: 58 + r() * 56, h: 72 + r() * 62, long: 1.1 + r() * 0.8, turn: r() * 3.1 }), 84);
   return list;
 }
@@ -75,7 +76,7 @@ export function board(hole: Hole): Prop {
   let [x, y] = [0, 0];
   for (let ahead = 15; ahead > 2; ahead--) { // en las mesetas chicas se arrima hasta que entra
     [x, y] = [tee[0] - 9.4 * c + ahead * s, tee[1] + ahead * c + 9.4 * s];
-    if (hole.field('land', x * YARD, -y * YARD) < -2) break;
+    if (hole.field('land', x * YARD, -y * YARD) < -2 && (!hole.def.place || hole.top(x * YARD, -y * YARD) > hole.def.teeRise! - 0.7)) break; // en la montaña, arriba de la loma de salida
   }
   return ['cartel', x, y, 16 - (a * 180) / Math.PI, 1.2];
 }

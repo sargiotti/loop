@@ -16,6 +16,7 @@ import { sign } from './beach/sign';
 import { beachStage, volcano } from './beach/sky';
 import { sea, stream } from './beach/water';
 import { canyon } from './canyon/build';
+import { snow } from './snow/build';
 import type { Stage } from './stage';
 
 export const CUP_DEPTH = 0.2;
@@ -26,7 +27,7 @@ export interface World {
   ground(x: number, z: number): number; // altura del suelo que se ve
   setGrid(ball: { x: number; z: number } | null): void; // caída del green alrededor del putt; null = apagada
   setWind(angle: number, speed: number): void;
-  update(time: number, camera: THREE.Camera, ball: { x: number; z: number }): void;
+  update(time: number, camera: THREE.Camera, ball: { x: number; z: number }, beat: number): void; // beat: el reloj de lo que se mueve a ritmo fijo
   dispose(): void;
 }
 
@@ -146,24 +147,25 @@ const nextPaint = (): Promise<void> => new Promise((r) => (document.hidden ? set
 export async function buildWorld(hole: Hole, step: (k: number) => void): Promise<World> {
   const group = new THREE.Group();
   const scene = sceneOf(hole.def.id);
-  const around = hole.mesa ? await canyon(hole) : null;
+  const snowy = hole.world === 'snow' ? await snow(hole) : null;
+  const around = snowy ?? (hole.mesa ? await canyon(hole) : null);
   const stage = around?.stage ?? beachStage();
   const kit = around?.kit ?? (await loadKit());
   const own = around ? null : await landmark(hole, scene, kit);
   step(0.25);
   const lay = around ? { near: [], far: [], keep: around.keep } : layProps(hole, scene, hole.def.seed);
-  const spots = layPlants(hole, hole.def.seed, lay.keep);
-  const tex = fieldTextures(hole, [...spots, ...lay.keep]);
+  const spots = snowy ? [] : layPlants(hole, hole.def.seed, lay.keep);
+  const tex = fieldTextures(hole, [...spots, ...lay.keep], snowy?.lamps);
   step(0.45);
   await nextPaint();
-  const land = terrain(hole, tex, kit);
+  const land = terrain(hole, tex, kit, stage.night);
   group.add(land.group);
   step(0.8);
   await nextPaint();
   const river = stream(hole, kit);
   if (river) group.add(river);
-  const field = meadow(hole, tex, kit);
-  group.add(...plants(hole, kit, spots), field.mesh);
+  const field = snowy ? null : meadow(hole, tex, kit);
+  if (field) group.add(...plants(hole, kit, spots), field.mesh);
   const things = around ? [] : props(kit, lay);
   const animals = around ? null : life(hole, scene, kit, hole.def.seed);
   if (around) group.add(around.group);
@@ -194,11 +196,11 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
       f.breeze.value = clamp(speed / 9, 0.12, 1);
       air.wind.value.set(Math.sin(angle), 0.4 + speed * 0.08, -Math.cos(angle)); // las hojas se inclinan para el mismo lado
     },
-    update(t, camera, ball) {
+    update(t, camera, ball, beat) {
       air.time.value = t;
-      field.update(camera, ball);
+      field?.update(camera, ball);
       animals?.update(t, camera);
-      around?.update(t);
+      around?.update(t, beat);
       // La utilería lejana no lleva línea de pantalla (ya la tiene pintada): se dibuja una sola vez.
       for (const m of things) if (m.name === 'utileria') m.userData.noInk = camera.position.distanceTo(m.geometry.boundingSphere!.center) - m.geometry.boundingSphere!.radius > 110;
       own?.update(t);

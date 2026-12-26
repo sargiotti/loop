@@ -21,6 +21,7 @@ export interface PlayState {
   strokes: number;
   from: { x: number; z: number }; // de dónde salió el último Golpe
   penalty: boolean; // el último Golpe se perdió
+  clock: number; // s del Hoyo: por dónde va lo que se mueve a ritmo fijo
 }
 
 export const WIND_MAX = 9; // m/s
@@ -30,7 +31,7 @@ export function startHole(hole: Hole, seed: number): PlayState {
   const angle = r() * Math.PI * 2 - Math.PI;
   const { x, y, z } = hole.tee;
   return {
-    hole, ball: createBall(x, y, z), strokes: 0, from: { x, z }, penalty: false,
+    hole, ball: createBall(x, y, z), strokes: 0, from: { x, z }, penalty: false, clock: 0,
     wind: { speed, angle, x: Math.sin(angle) * speed, z: -Math.cos(angle) * speed },
   };
 }
@@ -72,19 +73,37 @@ export function suggest(s: PlayState): { heading: number; club: number; distance
     return reach(s, longest) * (1 + 0.02 * Math.min(0, s.wind.x * Math.sin(a) - s.wind.z * Math.cos(a)));
   };
   let [tx, tz, distance] = [hole.pin.x, hole.pin.z, pin];
-  if (hole.mesa ? need(longest, pin, tx, tz) > far(tx, tz) * 0.95 : pin > far(tx, tz) * 1.04) {
+  // Entre montañas puede haber una pared en el medio: se va directo solo si algún palo llega volando.
+  const clear = (x: number, z: number, d: number): boolean => {
+    if (!hole.def.place) return true;
+    for (let i = longest; i < PUTTER && reach(s, i) >= need(i, d, x, z); i++) if (preview(s, headingTo(s, x, z), i, Math.min(1, need(i, d, x, z) / reach(s, i))).d > d * 0.88) return true;
+    return false;
+  };
+  if ((hole.mesa ? need(longest, pin, tx, tz) > far(tx, tz) * 0.95 : pin > far(tx, tz) * 1.04) || (pin > 45 && !clear(tx, tz, pin))) {
     // Punto de la ruta más adelantado al que se llega; si con este viento no se llega a ninguno, el que se alcanzaría sin viento
+    const walled = !!hole.def.place;
+    let passed = -1; // entre paredes el camino puede alejarse un rato de la bandera: no se vuelve a un punto por el que ya se pasó
+    if (walled) hole.def.route.forEach(([x, y], i) => Math.hypot(x * YARD - ball.x, -y * YARD - ball.z) < 45 * YARD && (passed = i));
     for (const windy of [true, false]) {
-      for (const [x, y] of hole.def.route) {
+      for (const [x, y] of hole.def.route.slice(passed + 1)) {
         const [wx, wz] = [x * YARD, -y * YARD];
         const d = Math.hypot(wx - ball.x, wz - ball.z) / YARD;
         const left = Math.hypot(wx - hole.pin.x, wz - hole.pin.z) / YARD;
-        if (d > 45 && (hole.mesa ? need(longest, d, wx, wz) : d) < (windy ? far(wx, wz) : reach(s, longest)) && left < pin - 25) [tx, tz, distance] = [wx, wz, d];
+        if (d > 45 && (hole.mesa ? need(longest, d, wx, wz) : d) < (windy ? far(wx, wz) : reach(s, longest)) && left < pin - (walled ? -20 : 25) && clear(wx, wz, d)) [tx, tz, distance] = [wx, wz, d];
       }
       if (distance !== pin) break;
     }
+    // Al pie de una pared que ningún palo pasa: se vuelve al punto más cercano desde donde se pueda.
+    if (walled && distance === pin && !clear(tx, tz, pin)) {
+      let near = Infinity;
+      for (const [x, y] of hole.def.route) {
+        const [wx, wz] = [x * YARD, -y * YARD];
+        const d = Math.hypot(wx - ball.x, wz - ball.z) / YARD;
+        if (d > 12 && d < near && d < reach(s, longest) && clear(wx, wz, d)) [near, tx, tz, distance] = [d, wx, wz, d];
+      }
+    }
     // Quedó cerca de ese punto (un Golpe corto): si más adelante hay dónde picar, conviene avanzar en vez de dar un pasito.
-    if (distance < reach(s, longest) * 0.6) {
+    if (distance < reach(s, longest) * 0.6 && !walled) {
       const next = headingTo(s, hole.pin.x, hole.pin.z);
       for (let i = longest; i < PUTTER; i++) {
         const d = reach(s, i) * 0.95;
@@ -100,7 +119,8 @@ export function suggest(s: PlayState): { heading: number; club: number; distance
   for (let i = longest; i < PUTTER; i++) if (reach(s, i) >= need(i, distance, tx, tz)) club = i;
   // Al pie de una loma o de una pared, el palo justo pega contra ella: se pasa a uno que salga más parado.
   const heading = headingTo(s, tx, tz);
-  const blocked = (c: number): boolean => preview(s, heading, c, Math.min(1, need(c, distance, tx, tz) / reach(s, c))).d < Math.min(distance, reach(s, c)) * 0.4;
+  const walls = hole.def.place ? 0.86 : 0.4;
+  const blocked = (c: number): boolean => preview(s, heading, c, Math.min(1, need(c, distance, tx, tz) / reach(s, c))).d < Math.min(distance, reach(s, c)) * walls;
   if (distance > 25) for (let i = club; i < PUTTER; i++) {
     if (blocked(i)) continue;
     club = i;
@@ -160,7 +180,7 @@ export function strike(s: PlayState, shot: Shot): void {
   s.from = { x: ball.x, z: ball.z };
   s.penalty = false;
   s.strokes++;
-  Object.assign(ball, { t: 0, drift: 0, top: 0, side: 0 });
+  Object.assign(ball, { t: 0, drift: 0, top: 0, side: 0, at: s.clock });
   if (shot.club === PUTTER) {
     const v = puttSpeed(yards * YARD);
     Object.assign(ball, { mode: 'roll', vx: Math.sin(a) * v, vz: -Math.cos(a) * v, vy: 0 });
@@ -204,7 +224,7 @@ export function preview(s: PlayState, heading: number, club: number, power: numb
   }
   const b = createBall(ball.x, ball.y - BALL_R, ball.z);
   launch(b, heading + (lieAngle(s, heading) * Math.PI) / 180, yards, club, top, side);
-  const open: Hole = { ...hole, trees: [], pin: { x: 1e6, y: 0, z: 1e6 } };
+  const open: Hole = { ...hole, trees: [], mills: [], movers: [], pin: { x: 1e6, y: 0, z: 1e6 } };
   let hit = false;
   for (let i = 0; i < 2400 && !hit; i++) {
     if (i % 12 === 0) path.push([b.x, b.y, b.z]);

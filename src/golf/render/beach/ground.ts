@@ -5,15 +5,16 @@ import { quality } from '../../../render/quality';
 import { CUP_R } from '../../sim/ball';
 import { clamp, smooth, SEMI, TEE_R } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
-import { air, SUN } from './kit';
+import { AURORA } from '../snow/sky';
+import { air, MOVE, SUN } from './kit';
 import type { Kit } from './kit';
 
 const TILE = 32;
 const BLOCK = 2; // piezas de terreno por lado que se dibujan juntas
 
 export interface Fields { a: THREE.DataTexture; b: THREE.DataTexture; box: THREE.Vector4 }
-// `spots`: dónde hay plantas o cosas apoyadas, para oscurecer el suelo debajo.
-export function fieldTextures(hole: Hole, spots: readonly { x: number; z: number; r: number }[]): Fields {
+// `spots`: dónde hay plantas o cosas apoyadas, para oscurecer el suelo debajo. `lamps`: dónde cae luz tibia de un farol.
+export function fieldTextures(hole: Hole, spots: readonly { x: number; z: number; r: number }[], lamps: readonly { x: number; z: number; r: number }[] = []): Fields {
   const { nx, nz, x0, z0, fields, heights } = hole;
   const make = (channels: readonly (ArrayLike<number> | null)[]): THREE.DataTexture => {
     const data = new Uint16Array(nx * nz * 4);
@@ -48,27 +49,56 @@ export function fieldTextures(hole: Hole, spots: readonly { x: number; z: number
   };
   for (const t of hole.trees) {
     const [sx, sz] = [(-SUN.x / SUN.y) * t.h, (-SUN.z / SUN.y) * t.h];
-    for (let u = 0.1; u < 0.9; u += 0.12) blot(shade, t.x + sx * u, t.z + sz * u, 1.1, 0.35);
-    blot(shade, t.x + sx, t.z + sz, t.r * 1.35, 0.85);
+    if (hole.world === 'snow') for (let u = 0; u < 0.95; u += 0.1) blot(shade, t.x + sx * u, t.z + sz * u, Math.max(1.1, t.r * 1.3 * (1 - u)), 0.8); // los pinos son un cono
+    else {
+      for (let u = 0.1; u < 0.9; u += 0.12) blot(shade, t.x + sx * u, t.z + sz * u, 1.1, 0.35);
+      blot(shade, t.x + sx, t.z + sz, t.r * 1.35, 0.85);
+    }
     blot(hollow, t.x, t.z, 1.7, 0.6);
   }
   for (const s of spots) blot(hollow, s.x, s.z, Math.max(1.2, s.r * 1.25), 0.55);
+  // La luz va en el mismo canal que la sombra, en negativo.
+  const warm = new Float32Array(nx * nz);
+  for (const l of lamps) blot(warm, l.x, l.z, l.r, 1);
+  if (lamps.length) for (let k = 0; k < warm.length; k++) if (warm[k] > 0.02) shade[k] = -warm[k];
   const y = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) y[j * nx + i] = hole.top(x0 + i, z0 + j);
-  return { a: make([fields.land, fields.fairway, fields.green, fields.bunker]), b: make([fields.stream, shade, y, hollow]), box: new THREE.Vector4(x0, z0, nx, nz) };
+  return { a: make([fields.land, fields.fairway, fields.green, fields.bunker]), b: make([hole.world === 'snow' ? fields.ice : fields.stream, shade, y, hollow]), box: new THREE.Vector4(x0, z0, nx, nz) };
 }
+
+// Piedra en capas donde la nieve no se agarra. Necesita `vUp`, `vW`, `n` y `uRock`; pinta sobre `c`.
+export const STONE = `  vec3 steep = normalize(vUp);
+  float wall = smoothstep(0.80, 0.70, steep.y + (n - 0.5) * 0.18);
+  if (wall > 0.0) {
+    float across = abs(steep.x) > abs(steep.z) ? vW.z : vW.x;
+    vec2 q = vec2(across, vW.y) * 0.075;
+    vec3 k = textureGrad(uRock, q, dFdx(q), dFdy(q)).rgb;
+    float bed = vW.y + 2.2 * sin(across * 0.045 + n2 * 5.0) + 0.5 * sin(across * 0.19) + (n - 0.5) * 3.4;
+    float cliff = smoothstep(0.66, 0.42, steep.y); // las capas se ven en la pared a pique; en la ladera la piedra es pareja
+    vec3 stone = mix(vec3(0.27, 0.34, 0.70), vec3(0.45, 0.54, 0.86), mix(smoothstep(0.35, 0.65, n2 * 0.6 + n * 0.4), step(0.5, fract(bed / 6.7)), cliff));
+    stone = mix(stone, vec3(0.62, 0.70, 0.94), (1.0 - smoothstep(0.10, 0.17, abs(fract(bed / 3.3) - 0.5) * 3.3)) * 0.6 * cliff * step(0.44, texture2D(uFoam, vec2(across, vW.y) * 0.011).b));
+    stone *= mix(1.0, k.r * 2.0, 0.62);
+    stone = mix(stone, vec3(0.10, 0.12, 0.34), smoothstep(0.35, 0.7, k.g) * 0.7);
+    c = mix(c, stone, wall);
+  }`;
+export const DRIFT = `float drift = smoothstep(0.34, 0.62, n * 0.45 + n2 * 0.55);
+  vec3 c = c_rough * mix(vec3(0.80, 0.87, 1.02), vec3(1.0), drift)`;
 
 const v3 = (hex: number): THREE.Color => new THREE.Color(hex);
 export const VARYING_W = (sh: { vertexShader: string }): void => {
   sh.vertexShader = 'varying vec3 vW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
 };
 
-export function terrain(hole: Hole, tex: Fields, kit: Kit): { group: THREE.Group; ground(x: number, z: number): number } {
+// `dark`: 1 = noche cerrada, para el reflejo de la aurora en el hielo.
+export function terrain(hole: Hole, tex: Fields, kit: Kit, dark = 0): { group: THREE.Group; ground(x: number, z: number): number } {
   const group = new THREE.Group();
   const low = quality.level === 'low';
+  const snow = hole.world === 'snow';
+  const edged = hole.mesa && !snow; // la meseta se corta en el borde; la montaña sigue
   const u = {
+    uDark: { value: dark }, uRock: { value: kit.roca ?? null },
     uA: { value: tex.a }, uB: { value: tex.b }, uBox: { value: tex.box }, uGrass: { value: kit.grass }, uSand: { value: kit.sand }, uFoam: { value: kit.foam }, uTime: air.time,
-    uBeach: { value: hole.mesa ? 0.9 : hole.beach }, // en las mesetas, una orla de tierra al borde del precipicio
+    uBeach: { value: snow ? -90 : hole.mesa ? 0.9 : hole.beach }, // en las mesetas, una orla de tierra al borde del precipicio
     uTee: { value: new THREE.Vector2(hole.tee.x, hole.tee.z) },
     uCup: { value: new THREE.Vector2(hole.pin.x, hole.pin.z) },
     ...Object.fromEntries(Object.entries(kit.palette).map(([k, c]) => [`c_${k}`, { value: v3(c) }])),
@@ -76,25 +106,27 @@ export function terrain(hole: Hole, tex: Fields, kit: Kit): { group: THREE.Group
   // La pieza donde está el Hoyo lleva un agujero de verdad; el resto no paga ese recorte.
   const groundMat = (cup: boolean): THREE.MeshLambertMaterial => {
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    mat.customProgramCacheKey = () => `golf-ground${cup ? '-cup' : ''}${hole.mesa ? '-mesa' : ''}`;
+    mat.customProgramCacheKey = () => `golf-ground${cup ? '-cup' : ''}${hole.mesa ? '-mesa' : ''}${snow ? '-snow' : ''}`;
     // Alfa 0 en el pase de normales: la tinta no marca las lomas del propio terreno, solo lo que está parado encima.
     const inkless = new THREE.MeshNormalMaterial({ transparent: true, opacity: 0, blending: THREE.NoBlending });
     mat.userData.inkNormal = inkless;
     const pierce = cup ? `\n  if (distance(vW.xz, uCup) < ${CUP_R.toFixed(3)}) discard;` : '';
     const brink = '\n  if (texture2D(uA, (vW.xz - uBox.xy + 0.5) / uBox.zw).r > 0.0) discard;'; // la meseta termina justo donde empieza la pared
-    if (cup || hole.mesa) {
-      inkless.customProgramCacheKey = () => `golf-ink-${cup}-${hole.mesa}`;
+    if (cup || edged) {
+      inkless.customProgramCacheKey = () => `golf-ink-${cup}-${edged}`;
       inkless.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, { uCup: u.uCup, uA: u.uA, uBox: u.uBox });
         VARYING_W(sh);
-        sh.fragmentShader = 'varying vec3 vW; uniform vec2 uCup; uniform sampler2D uA; uniform vec4 uBox;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${pierce}${hole.mesa ? brink : ''}`);
+        sh.fragmentShader = 'varying vec3 vW; uniform vec2 uCup; uniform sampler2D uA; uniform vec4 uBox;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${pierce}${edged ? brink : ''}`);
       };
     }
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
       VARYING_W(sh);
+      if (snow) sh.vertexShader = 'varying vec3 vUp;\n' + sh.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvUp = objectNormal;');
       sh.fragmentShader =
-        `varying vec3 vW; uniform sampler2D uA, uB, uGrass, uSand, uFoam; uniform vec4 uBox; uniform vec2 uTee, uCup; uniform float uTime, uBeach;
+        `${snow ? `varying vec3 vUp; uniform float uDark; uniform sampler2D uRock;${low ? '' : AURORA}
+` : ''}varying vec3 vW; uniform sampler2D uA, uB, uGrass, uSand, uFoam; uniform vec4 uBox; uniform vec2 uTee, uCup; uniform float uTime, uBeach;
 uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
 ` +
         sh.fragmentShader.replace(
@@ -103,7 +135,7 @@ uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
   vec2 P = vec2(vW.x, -vW.z);
   vec2 fuv = (vW.xz - uBox.xy + 0.5) / uBox.zw;
   vec4 F = texture2D(uA, fuv); // orilla, calle, green, búnker
-  ${hole.mesa ? 'if (F.x > 0.0) discard;' : ''}
+  ${edged ? 'if (F.x > 0.0) discard;' : ''}
   vec4 S = texture2D(uB, fuv); // corriente, sombra, altura, hondonada
   float aa = clamp((fwidth(vW.x) + fwidth(vW.z)) * 0.5, 0.03, 2.0);
   #define IN(d) (1.0 - smoothstep(-aa, aa, d))
@@ -116,7 +148,10 @@ uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
   ${low ? '' : 'grain *= mix(vec3(1.0), texture2D(uSand, P * mat2(0.94, 0.34, -0.34, 0.94) * 0.043).rgb * 2.0, 0.8);'}
   // Rough: verde que cambia de a manchones, con matas pintadas
   vec3 tone = mix(vec3(0.80, 0.93, 0.80), vec3(1.16, 1.06, 0.74), smoothstep(0.28, 0.72, n * 0.6 + n2 * 0.4));
-  vec3 c = c_rough * tone * mix(vec3(1.0), blades, 0.85);
+  ${snow ? `// Nieve: ondas del viento, hondonadas celestes y algún destello
+  ${DRIFT} * mix(vec3(1.0), grain, 0.30);
+  float glint = fract(sin(dot(floor(P * 6.0), vec2(12.99, 78.23))) * 43758.5);
+  c += vec3(0.9) * step(0.9965, glint) * (1.0 - smoothstep(0.05, 0.16, aa)) * step(0.55, fract(glint * 311.0 + uTime * 0.15));` : 'vec3 c = c_rough * tone * mix(vec3(1.0), blades, 0.85);'}
   // Arena: el pasto la muerde en flecos y le hace sombra al borde
   float e = F.x + uBeach + (n - 0.5) * 2.4 + (blade.g - 1.0) * 1.5;
   vec3 sand = c_sand * mix(vec3(0.95, 0.96, 1.0), vec3(1.03, 1.0, 0.95), n2) * mix(vec3(1.0), grain, 0.95);
@@ -134,16 +169,42 @@ uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
   c = mix(c, c_fairway * mix(0.93, 1.06, band) * mix(0.96, 1.05, n) * mown, IN(mix(F.y, ragged + 0.35, shore)));
   c = mix(c, c_tee * (0.95 + 0.09 * step(0.5, fract(vW.x * 0.5))) * mown, IN(length(vW.xz - uTee) - ${TEE_R.toFixed(1)}));
   c = mix(c, c_fringe * mix(vec3(1.0), blade, 0.22), IN(F.z - 2.6));
+  ${snow ? `// Escarcha en el borde de la calle, piedra en las paredes y el hielo
+  float frost = smoothstep(0.52, 0.64, n * 0.42 + blade.g * 0.26 + 0.22 * smoothstep(-0.6, ${SEMI.toFixed(1)}, F.y));
+  c = mix(c, c_rough * 0.98, frost * smoothstep(-0.8, 0.4, F.y) * IN(F.y - ${SEMI.toFixed(1)}) * smoothstep(1.0, 4.0, F.z));
+${STONE}
+  if (S.r < 5.0) {
+    float rim = S.r + (n - 0.5) * 0.9;
+    c = mix(c, c * vec3(0.66, 0.78, 1.0), exp(-max(rim, 0.0) * 0.9) * 0.8);
+    if (rim < aa) {
+      vec3 V = normalize(vW - cameraPosition);
+      vec2 deep = P + vec2(V.x, -V.z) / max(-V.y, 0.12) * 0.35; // las vetas de abajo se corren al mirar de costado: se nota el espesor
+      vec3 ice = mix(vec3(0.66, 0.96, 1.0), vec3(0.20, 0.64, 0.88), smoothstep(0.0, 9.0, -S.r + (n2 - 0.5) * 7.0));
+      float under = textureGrad(uFoam, deep * 0.031 + 0.2, gx * 0.031, gy * 0.031).g;
+      ice = mix(ice, vec3(0.42, 0.84, 0.97), smoothstep(0.30, 0.62, under) * 0.55);
+      float crack = textureGrad(uFoam, P * 0.017 + n * 0.05, gx * 0.017, gy * 0.017).g;
+      ice = mix(ice, vec3(0.90, 0.98, 1.0), smoothstep(0.52, 0.64, crack) * 0.85);
+      float slip = fract((P.x * 0.55 + P.y) * 0.047 + n2 * 0.35);
+      ice = mix(ice, vec3(0.94, 0.99, 1.0), (1.0 - smoothstep(0.016, 0.028, abs(slip - 0.5))) * step(0.52, textureGrad(uFoam, P * 0.009 + 0.7, gx * 0.009, gy * 0.009).b) * 0.7);
+      vec3 R = reflect(V, normalize(vec3((n - 0.5) * 0.06, 1.0, (n2 - 0.5) * 0.06)));
+      float shine = pow(1.0 - max(R.y, 0.0), 2.6);
+      ice = mix(ice, mix(vec3(0.70, 0.66, 0.96), vec3(0.34, 0.46, 0.90), smoothstep(0.02, 0.3, R.y)), shine * 0.55);
+      ${low ? '' : `ice += aurora(R, uTime * ${MOVE.toFixed(1)}, uFoam) * uDark * 0.75;`}
+      ice = mix(ice, c_rough, smoothstep(0.62, 0.70, n2 * 0.55 + n * 0.45) * 0.85); // nieve que voló encima
+      ice = mix(ice, vec3(0.93, 0.98, 1.0), 1.0 - smoothstep(0.25, 0.55, -rim));
+      c = mix(c, ice, IN(rim));
+    }
+  }` : ''}
   // Orilla del arroyo: el pasto se deshace en una franja angosta de arena mojada
-  if (S.r < 4.0 && F.x < 0.0) {
+  if (${snow ? 'false' : 'S.r < 4.0 && F.x < 0.0'}) {
     float bank = S.r - 1.5 + (n - 0.5) * 2.2 + (blade.g - 1.0) * 1.3;
     c *= 1.0 - 0.30 * IN(bank - 0.7);
     c = mix(c, c_sand * mix(vec3(0.70, 0.66, 0.62), vec3(0.93), smoothstep(-1.4, 0.1, bank)) * mix(vec3(1.0), grain, 0.9), IN(bank));
   }
   // Búnker: labio de pasto con sombra y arena rastrillada
   float lip = IN(F.w - mix(0.35, 0.6, shore)) * (1.0 - IN(F.w));
-  c = mix(c, mix(c_rough * 0.82, c_sand * vec3(0.56, 0.50, 0.53), shore), lip * 0.8); // en plena playa el labio es de arena
-  c = mix(c, c_bunker * mix(vec3(1.0), grain, 0.8) * (1.0 - mix(0.20, 0.34, shore) * smoothstep(-1.2, 0.0, F.w)), IN(F.w));
+  c = mix(c, ${snow ? 'c_rough * vec3(0.56, 0.66, 0.92)' : 'mix(c_rough * 0.82, c_sand * vec3(0.56, 0.50, 0.53), shore)'}, lip * 0.8); // en plena playa el labio es de arena
+  c = mix(c, c_bunker * mix(vec3(1.0), grain, ${snow ? '0.45) * 1.22' : '0.8)'} * (1.0 - mix(0.20, 0.34, shore) * smoothstep(-1.2, 0.0, F.w)), IN(F.w));
   c = mix(c, c_green * (0.98 + 0.045 * step(0.5, fract(vW.x * 0.4))) * mix(vec3(1.0), blade, 0.10), IN(F.z));
   ${hole.mesa ? '' : `// Orilla: arena mojada y una lámina de agua que sube y baja
   float wet = smoothstep(-3.6, -1.3, F.x + (n - 0.5) * 2.0) * step(S.r * -1.0, 0.5) * smoothstep(-0.2, 0.6, F.w);
@@ -170,8 +231,8 @@ uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
     vec2 edge = min(sc.xy, 1.0 - sc.xy);
     live = smoothstep(0.0, 0.04, min(edge.x, edge.y));
   #endif
-  c *= mix(vec3(1.0), vec3(0.52, 0.62, 0.66), S.g * (1.0 - live));
-  c *= 1.0 - 0.42 * S.a;
+  c *= mix(vec3(1.0), ${snow ? 'vec3(0.56, 0.64, 0.90)' : 'vec3(0.52, 0.62, 0.66)'}, max(S.g, 0.0) * (1.0 - live));
+  c *= ${snow ? 'mix(vec3(1.0), vec3(0.50, 0.62, 0.92), clamp(S.a, -0.1, 0.7))' : '1.0 - 0.42 * S.a'};${snow ? '\n  c *= 1.0 + vec3(1.15, 0.50, 0.02) * max(-S.g, 0.0);' : ''}
   diffuseColor.rgb = max(c, 0.0);`,
         );
     };
@@ -205,10 +266,15 @@ uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
           for (let j = 0; j <= d; j += 4) {
             for (let i = 0; i <= w; i += 4) {
               const [x, z] = [ax + i, az + j];
-              wet &&= hole.field('land', x, z) > (hole.mesa ? 5 : 24);
+              const land = hole.field('land', x, z);
+              wet &&= !snow && land > (hole.mesa ? 5 : 24);
               const [green, tee] = [hole.field('green', x, z), Math.hypot(x - hole.tee.x, z - hole.tee.z)];
               need(1, green < (low ? 4 : 14) || tee < (low ? 6 : 20) || (!low && hole.field('bunker', x, z) < 4));
-              need(2, green < 14 || tee < 20 || hole.field('bunker', x, z) < 4 || hole.field('stream', x, z) < 12 || hole.field('fairway', x, z) < (low ? 0 : 14));
+              if (snow && hole.normal(x, z, n).y < 0.88) { // en la pared, fino solo al lado del corredor
+                const near = Math.min(land, hole.field('land', x + 8, z), hole.field('land', x - 8, z), hole.field('land', x, z + 8), hole.field('land', x, z - 8));
+                if (near < (low ? -10 : 0)) need(low || near > -24 ? 2 : 1, true);
+              }
+              need(2, hole.field('ice', x, z) < 8 || green < 14 || tee < 20 || hole.field('bunker', x, z) < 4 || hole.field('stream', x, z) < 12 || hole.field('fairway', x, z) < (low ? 0 : 14));
             }
           }
           steps[tj * cx + ti] = step;
@@ -250,7 +316,7 @@ uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
   }
   // Altura del suelo que se ve: los triángulos no pasan justo por la curva de la física, y sin esto la pelota se hundía o flotaba.
   const ground = (x: number, z: number): number => {
-    if (hole.mesa && hole.field('land', x, z) > 0) return hole.height(x, z);
+    if (hole.mesa && hole.field('land', x, z) > 0) return snow ? hole.far(x, z) : hole.height(x, z);
     const ti = clamp(Math.floor((x - hole.x0) / TILE), 0, cx - 1);
     const tj = clamp(Math.floor((z - hole.z0) / TILE), 0, cz - 1);
     const step = steps[tj * cx + ti] || 1;

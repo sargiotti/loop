@@ -1,6 +1,6 @@
 // Física de la pelota (G-01): vuelo con aire y viento, pique, rodada, corriente, palmeras y copa. Paso fijo y sin azar.
-import { clamp, YARD } from './hole';
-import type { Hole, Surface } from './hole';
+import { clamp, MILL, YARD } from './hole';
+import type { Hole, Surface, Walker } from './hole';
 
 export const DT = 1 / 120;
 export const BALL_R = 0.03;
@@ -21,11 +21,15 @@ export const GROUND: Record<Surface, { bounce: number; keep: number; roll: numbe
   fairway: { bounce: 0.36, keep: 0.55, roll: 0.2 },
   semi: { bounce: 0.29, keep: 0.47, roll: 0.42 },
   rough: { bounce: 0.2, keep: 0.38, roll: 0.75 },
+  ice: { bounce: 0.4, keep: 0.72, roll: 0.07 }, // patina: sigue mucho más que en la calle
   sand: { bounce: 0.12, keep: 0.28, roll: 1.1 },
   bunker: { bounce: 0, keep: 0.08, roll: 2.6 },
   stream: { bounce: 0, keep: 0, roll: 9 },
   water: { bounce: 0, keep: 0, roll: 9 },
 };
+
+const STONE = { bounce: 0.5, keep: 0.72, roll: 0.04 };
+const SLOPE = { bounce: 0.24, keep: 0.6, roll: 0.13 };
 
 export type BallMode = 'air' | 'roll' | 'float' | 'rest' | 'holed' | 'lost';
 export type BallEvent = { kind: 'bounce'; speed: number; surface: Surface } | { kind: 'tree' | 'stone' | 'sand' | 'pole' | 'splash' | 'cup' | 'lip' | 'bank' | 'abyss'; speed: number };
@@ -37,10 +41,11 @@ export interface Ball {
   side: number; // -1..1 (+ = derecha)
   t: number; // s desde el golpe
   drift: number; // avance por la corriente, 0..1
+  at: number; // s del reloj del Hoyo al salir el golpe: dónde están las aspas mientras vuela
 }
 export interface Wind { x: number; z: number } // m/s
 
-export const createBall = (x: number, y: number, z: number): Ball => ({ mode: 'rest', x, y: y + BALL_R, z, vx: 0, vy: 0, vz: 0, top: 0, side: 0, t: 0, drift: 0 });
+export const createBall = (x: number, y: number, z: number): Ball => ({ mode: 'rest', x, y: y + BALL_R, z, vx: 0, vy: 0, vz: 0, top: 0, side: 0, t: 0, drift: 0, at: 0 });
 
 const n = { x: 0, y: 1, z: 0 };
 
@@ -133,7 +138,7 @@ function hitTrees(b: Ball, from: { x: number; y: number; z: number }, hole: Hole
     const hit = hitPost(b, from, t.x, t.z, trunk, t.y, t.y + t.h, 0.45);
     if (hit > 0.3) emit({ kind: 'tree', speed: hit });
     if (hit || b.mode !== 'air') continue;
-    if (Math.hypot(d, (y - t.h) * 1.6) < t.r) {
+    if (hole.world === 'snow' ? y > 1 && d < t.r * (1 - (y - 1) / (t.h - 1)) : Math.hypot(d, (y - t.h) * 1.6) < t.r) {
       // La copa frena: la pelota cae cerca en vez de atravesarla.
       const speed = Math.hypot(b.vx, b.vy, b.vz);
       const k = Math.exp(-5.5 * DT);
@@ -142,6 +147,56 @@ function hitTrees(b: Ball, from: { x: number; y: number; z: number }, hole: Hole
       b.vz *= k;
       b.vy *= k;
     }
+  }
+}
+
+// Aspas de un molino: cuánto giraron a los `time` segundos. Ritmo fijo y sin azar, así el que mira puede elegir el momento.
+export const millTurn = (every: number, time: number): number => (time / every) * Math.PI * 2;
+function hitMills(b: Ball, from: { x: number; y: number; z: number }, hole: Hole, emit: (e: BallEvent) => void): void {
+  for (const m of hole.mills) {
+    const [nx, nz] = [Math.sin(m.turn), Math.cos(m.turn)];
+    const [x, z] = [m.x + nx * MILL.front * m.size, m.z + nz * MILL.front * m.size];
+    const [d0, d1] = [(from.x - x) * nx + (from.z - z) * nz, (b.x - x) * nx + (b.z - z) * nz];
+    if (d0 * d1 > 0 || d0 === d1) continue; // no cruzó el plano donde giran
+    const k = d0 / (d0 - d1);
+    const [hx, hy, hz] = [from.x + (b.x - from.x) * k, from.y + (b.y - from.y) * k, from.z + (b.z - from.z) * k];
+    const [u, v] = [(hx - x) * nz - (hz - z) * nx, hy - m.y]; // visto de frente: derecha y arriba
+    if (Math.hypot(u, v) > (MILL.to + 1) * m.size) continue;
+    const a = millTurn(m.every, b.at + b.t);
+    for (let i = 0; i < 4; i++) {
+      const [c, s] = [Math.cos(a + i * 1.5708), Math.sin(a + i * 1.5708)];
+      const [across, along] = [(u * c - v * s) / m.size, (u * s + v * c) / m.size];
+      if (across < -0.3 || across > MILL.wide + 0.1 || along < MILL.from || along > MILL.to) continue;
+      const speed = Math.hypot(b.vx, b.vz);
+      const w = (Math.PI * 2) / m.every; // la tela la frena y la empuja para donde va girando
+      const vn = b.vx * nx + b.vz * nz;
+      [b.x, b.y, b.z] = [from.x, from.y, from.z];
+      const push = w * v * 0.6;
+      b.vx = (b.vx - 1.3 * vn * nx) * 0.5 + push * nz;
+      b.vz = (b.vz - 1.3 * vn * nz) * 0.5 - push * nx;
+      b.vy = b.vy * 0.4 - w * u * 0.6;
+      emit({ kind: 'tree', speed });
+      return;
+    }
+  }
+}
+
+// Dónde está a los `time` segundos lo que se pasea, siempre al mismo paso. En las puntas de un cable entra y sale de la montaña.
+export function walkerAt(w: Walker, time: number, out: { x: number; y: number; z: number; ahead: number }): void {
+  const u = (((time / w.every + w.late) % 1) + 1) % 1;
+  const k = u * (w.pts.length - 1);
+  const i = Math.min(w.pts.length - 2, Math.floor(k));
+  const [a, b] = [w.pts[i], w.pts[i + 1]];
+  [out.x, out.y, out.z] = [a.x + (b.x - a.x) * (k - i), a.y + (b.y - a.y) * (k - i), a.z + (b.z - a.z) * (k - i)];
+  out.ahead = Math.atan2(b.x - a.x, b.z - a.z);
+}
+const spot = { x: 0, y: 0, z: 0, ahead: 0 };
+function hitWalkers(b: Ball, from: { x: number; y: number; z: number }, hole: Hole, emit: (e: BallEvent) => void): void {
+  for (const w of hole.movers) {
+    walkerAt(w, b.at + b.t, spot);
+    if (Math.hypot(b.x - spot.x, b.z - spot.z) > w.r + 1) continue;
+    const hit = hitPost(b, from, spot.x, spot.z, w.r + SEEN_R, spot.y, spot.y + w.h, 0.5);
+    if (hit > 0.3) emit({ kind: w.kind === 'gondola' ? 'stone' : 'tree', speed: hit });
   }
 }
 
@@ -181,13 +236,15 @@ export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) =
   if (b.mode === 'air') {
     [from.x, from.y, from.z] = [b.x, b.y, b.z];
     fly(b, wind);
-    if (hole.mesa) hitCliff(b, from, hole, emit);
+    if (hole.mesa && !hole.def.place) hitCliff(b, from, hole, emit);
     hitTrees(b, from, hole, emit);
+    if (hole.mills.length) hitMills(b, from, hole, emit);
+    if (hole.movers.length) hitWalkers(b, from, hole, emit);
     hitPole(b, from, hole, emit);
   }
   const s = hole.surface(b.x, b.z);
   const ground = hole.height(b.x, b.z);
-  if (s === 'water' && b.y < (hole.mesa ? ABYSS : BALL_R)) {
+  if (s === 'water' && b.y < (hole.def.place ? ground + BALL_R : hole.mesa ? ABYSS : BALL_R) + 1e-6) {
     b.mode = 'lost';
     emit({ kind: hole.mesa ? 'abyss' : 'splash', speed: Math.hypot(b.vx, b.vy, b.vz) });
     return;
@@ -202,7 +259,13 @@ export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) =
       return;
     }
   }
-  const mat = GROUND[s];
+  // En la montaña lo empinado manda: la piedra devuelve la pelota, y en una ladera de nieve resbala hasta abajo.
+  let mat = GROUND[s];
+  if (hole.world === 'snow' && s !== 'green' && s !== 'ice') {
+    hole.normal(b.x, b.z, n);
+    if (n.y < 0.62) mat = STONE;
+    else if (n.y < 0.87) mat = SLOPE;
+  }
   const dPin = Math.hypot(b.x - hole.pin.x, b.z - hole.pin.z);
 
   if (b.mode === 'air') {
@@ -225,7 +288,7 @@ export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) =
     b.top *= 0.42;
     b.side *= 0.2;
     const up = -vn * mat.bounce * (1 - Math.min(0.45, -vn / 60));
-    emit({ kind: 'bounce', speed: -vn, surface: s });
+    emit(mat === STONE ? { kind: 'stone', speed: -vn } : { kind: 'bounce', speed: -vn, surface: s });
     if (up < 0.75) {
       b.mode = 'roll';
       [b.vx, b.vy, b.vz] = [tx, ty, tz];
@@ -262,6 +325,7 @@ export function stepBall(b: Ball, hole: Hole, wind: Wind, emit: (e: BallEvent) =
   b.x += b.vx * DT;
   b.z += b.vz * DT;
   hitTrees(b, from, hole, emit);
+  if (hole.movers.length) hitWalkers(b, from, hole, emit);
   hitPole(b, from, hole, emit);
   const next = hole.height(b.x, b.z);
   const fall = b.y - BALL_R - next;

@@ -141,6 +141,18 @@ const crickets = (): Float32Array => {
   return loopLevel(d);
 };
 
+// Hielo que se acomoda: campanitas muy finas y sueltas, cada tanto.
+const crystals = (): Float32Array => {
+  const d = new Float32Array(SR * 11);
+  for (const [at, hz, amp] of [[0.7, 3136, 0.8], [0.86, 4186, 0.5], [3.9, 3520, 0.6], [4.02, 4699, 0.35], [4.2, 2794, 0.5], [7.6, 3951, 0.7], [7.75, 3136, 0.45], [9.4, 4699, 0.4]]) {
+    for (let i = 0; i < SR * 1.5; i++) {
+      const t = i / SR;
+      d[Math.floor(at * SR) + i] += amp * (Math.sin(TAU * hz * t) + 0.3 * Math.sin(TAU * hz * 1.52 * t) * Math.exp(-t * 8)) * Math.min(1, t * 200) * Math.exp(-t * 3.6);
+    }
+  }
+  return loopLevel(d);
+};
+
 const AHEAD = 1.5; // s de música agendados por adelantado
 const AHEAD_LOADING = 7; // mientras se arma el Hoyo el navegador se traba: la música ya quedó escrita
 const MUSIC_GAIN = 1.4;
@@ -213,12 +225,13 @@ export function createGolfAudio(tune: PieceId) {
   };
 
   // Lo que se escucha de fondo en cada lugar: el mar en la playa; en el cañón, viento y agua lejos, y grillos cuando anochece.
-  let place: { at: 'beach' | 'canyon'; night: number } = { at: 'beach', night: 0 };
-  let air: { beach: GainNode; wind: GainNode | null; night: GainNode | null; load(d: Float32Array): AudioBuffer } | null = null;
+  let place: { at: 'beach' | 'canyon' | 'snow'; night: number } = { at: 'beach', night: 0 };
+  let air: { beach: GainNode; wind: GainNode | null; night: GainNode | null; ice: GainNode | null; load(d: Float32Array): AudioBuffer } | null = null;
   const setAir = (): void => {
     if (!ctx || !master || !air) return;
     const canyon = place.at === 'canyon';
-    if (canyon && !air.wind) {
+    const windy = place.at !== 'beach';
+    if (windy && !air.wind) {
       const loop = (d: Float32Array): GainNode => {
         const [s, g] = [ctx!.createBufferSource(), ctx!.createGain()];
         s.buffer = air!.load(d);
@@ -230,9 +243,11 @@ export function createGolfAudio(tune: PieceId) {
       };
       air.wind = loop(breeze());
       air.night = loop(crickets());
+      air.ice = loop(crystals());
     }
-    air.beach.gain.setTargetAtTime(canyon ? 0 : 1, ctx.currentTime, 0.8);
-    air.wind?.gain.setTargetAtTime(canyon ? 0.075 : 0, ctx.currentTime, 0.8);
+    air.beach.gain.setTargetAtTime(windy ? 0 : 1, ctx.currentTime, 0.8);
+    air.wind?.gain.setTargetAtTime(windy ? 0.075 : 0, ctx.currentTime, 0.8);
+    air.ice?.gain.setTargetAtTime(place.at === 'snow' ? 0.022 : 0, ctx.currentTime, 0.8);
     air.night?.gain.setTargetAtTime(canyon ? 0.05 * Math.max(0, Math.min(1, (place.night - 0.45) / 0.45)) : 0, ctx.currentTime, 0.8);
   };
 
@@ -274,7 +289,7 @@ export function createGolfAudio(tune: PieceId) {
       sea.connect(g).connect(beach).connect(master);
       sea.start();
       lfo.start();
-      air = { beach, wind: null, night: null, load: put };
+      air = { beach, wind: null, night: null, ice: null, load: put };
       setAir();
       apply();
       startMusic();
@@ -315,7 +330,7 @@ export function createGolfAudio(tune: PieceId) {
         setTimeout(prepare, 30);
       }
     },
-    setPlace(at: 'beach' | 'canyon', night = 0): void {
+    setPlace(at: 'beach' | 'canyon' | 'snow', night = 0): void {
       place = { at, night };
       setAir();
     },

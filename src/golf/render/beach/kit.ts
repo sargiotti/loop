@@ -32,6 +32,7 @@ export interface Kit {
   foam: THREE.Texture; // R encaje de espuma, G red de luz, B ruido
   pieces: Map<string, THREE.BufferGeometry>;
   solid: THREE.MeshLambertMaterial;
+  roca?: THREE.Texture; // piedra de las paredes, en las Pistas de mesetas
 }
 
 // Rincones del atlas de plantas: [x, y, ancho, alto] sobre 1024, contados desde arriba.

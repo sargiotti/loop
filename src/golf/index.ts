@@ -532,7 +532,7 @@ export function startGolf(root: HTMLElement): void {
     }
     lost = ball.mode === 'lost';
     if (!lost) report();
-    if (lost) hud.pop(t(s.hole.mesa ? 'golfLostAbyss' : 'golfLost'), '', false, 1.6);
+    if (lost) hud.pop(t(s.hole.def.place ? 'golfLostOut' : s.hole.mesa ? 'golfLostAbyss' : 'golfLost'), '', false, 1.6);
     else if (!putting()) {
       const y = Math.hypot(ball.x - s.from.x, ball.z - s.from.z) / YARD;
       hud.pop(`${Math.round(y)} y`, lieName(lieOf(s)), false, 1.3);
@@ -995,7 +995,9 @@ export function startGolf(root: HTMLElement): void {
     else if (camera.view?.enabled) camera.clearViewOffset();
     frameCamera(dt);
     stage.sky.position.copy(camera.position);
-    world.update(time, camera, s.ball);
+    // Mientras vuela, las aspas van con el reloj de la pelota: lo que se ve es lo que la frena.
+    s.clock = phase === 'flight' && moving(s.ball) ? s.ball.at + s.ball.t + acc : s.clock + dt;
+    world.update(time, camera, s.ball, s.clock);
     marks.update({ ball: s.ball, ...shown }, s.hole, world.ground, camera, time, putting());
     // El viento se ve al apuntar y, más tenue, con la pelota en el aire. En el green no cuenta, y durante el swing no nacen trazos: distraerían.
     const airy = !putting() && phase !== 'holed' && phase !== 'card';
@@ -1008,7 +1010,7 @@ export function startGolf(root: HTMLElement): void {
     let fall: Label | null = null;
     if (eye > 0.9 && aim && !putting()) {
       pinAt.set(aim.x, aim.y, aim.z).project(camera);
-      if (Math.abs(pinAt.x) < 1 && Math.abs(pinAt.y) < 1) fall = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${Math.round(aim.d)} y · ${lieName(s.hole.surface(aim.x, aim.z), !!s.hole.def.mesa)}` };
+      if (Math.abs(pinAt.x) < 1 && Math.abs(pinAt.y) < 1) fall = { x: (pinAt.x + 1) * 0.5 * vw, y: (1 - pinAt.y) * 0.5 * vh, text: `${Math.round(aim.d)} y · ${lieName(s.hole.surface(aim.x, aim.z), s.hole.def)}` };
     }
     // Cartelito de la bandera: cuánto falta y si está más arriba o más abajo. Si la bandera se sale de la pantalla, queda en el borde.
     let flag: Label | null = null;

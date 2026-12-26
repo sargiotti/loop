@@ -70,6 +70,8 @@ const bar = (partials: readonly [ratio: number, amp: number, decay: number][], s
 };
 const marimba = bar([[1, 1, 3.6], [3.98, 0.24, 13], [9.9, 0.08, 34]], 1.5, 1.1);
 const kalimba = bar([[1, 1, 3.1], [2, 0.16, 5], [5.4, 0.13, 20], [8.6, 0.05, 32]], 1.7, 0.8);
+// Cajita de música: peine de metal, limpio y cortito, con un tic al soltar la púa.
+const bell = bar([[1, 1, 2.3], [2.002, 0.1, 4], [6.27, 0.17, 17], [11.3, 0.05, 40]], 2.4, 0.3);
 // Tambor de acero, suave: la octava entra un poco después y tiembla.
 const steel: Tone = (f) => shot(SR, 1.9, (t) => (Math.sin(TAU * f * t) * Math.exp(-t * 3) + 0.5 * Math.min(1, t * 45) * Math.sin(TAU * 2.003 * f * t) * Math.exp(-t * 3.6) + 0.2 * Math.sin(TAU * 3.01 * f * t) * Math.exp(-t * 8) + 0.1 * Math.sin(TAU * 4.2 * f * t) * Math.exp(-t * 16)) * (1 + 0.1 * Math.sin(TAU * 5.6 * t)) * Math.min(1, t * 240));
 const flute: Tone = (f, seed) => {
@@ -95,7 +97,7 @@ const felt: Tone = (f, seed) => {
 const TONES: Partial<Record<Inst, { make: Tone; at: readonly number[]; loop?: boolean }>> = {
   keys: { make: keys, at: [53, 59, 65, 71] }, guitar: { make: guitar, at: [53, 58, 63, 68, 73] }, uke: { make: uke, at: [65, 70, 75, 80] },
   pad: { make: pad, at: [56, 64], loop: true }, bass: { make: bass, at: [35, 42] }, marimba: { make: marimba, at: [62, 70, 78] }, steel: { make: steel, at: [68, 74, 80] },
-  flute: { make: flute, at: [71, 76, 81] }, kalimba: { make: kalimba, at: [68, 75, 82] }, felt: { make: felt, at: [70, 76, 81] },
+  flute: { make: flute, at: [71, 76, 81] }, kalimba: { make: kalimba, at: [68, 75, 82] }, felt: { make: felt, at: [70, 76, 81] }, bell: { make: bell, at: [70, 77, 84] },
 };
 const DRUMS: Partial<Record<Inst, () => Float32Array>> = {
   kick: () => shot(SR, 0.34, (t) => Math.tanh(1.6 * Math.sin(TAU * (47 * t + 2.1 * (1 - Math.exp(-t * 34)))) * Math.exp(-t * 11))),
@@ -112,6 +114,12 @@ const DRUMS: Partial<Record<Inst, () => Float32Array>> = {
     const [r, f] = [rng(33), filter(SR)];
     return shot(SR, 0.13, (t) => f(r(), 5600, 1.2).band * Math.min(1, t * 42) * Math.exp(-t * 34));
   },
+  // Cascabeles: muchas campanitas que no afinan entre sí, sacudidas dos veces.
+  sleigh: () => {
+    const r = rng(34);
+    const jingle = Array.from({ length: 14 }, () => ({ f: 5200 + r() * 2600, p: r() * 3, d: 15 + 7 * Math.abs(r()) }));
+    return shot(SR, 0.32, (t) => jingle.reduce((v, j) => v + Math.sin(TAU * j.f * t + j.p) * (Math.min(1, t * 90) * Math.exp(-t * j.d) + (t > 0.075 ? 0.6 * Math.exp(-(t - 0.075) * j.d) : 0)), 0) * 0.16);
+  },
 };
 // Disco viejo: soplido parejo y algún chasquido.
 function dust(): Float32Array {
@@ -126,10 +134,10 @@ function dust(): Float32Array {
 }
 
 const LEVEL: Record<Inst, number> = {
-  keys: 0.2, guitar: 0.23, uke: 0.13, pad: 0.17, bass: 0.36, marimba: 0.34, steel: 0.2, flute: 0.19, kalimba: 0.24, felt: 0.3, kick: 0.46, snare: 0.24, rim: 0.13, hat: 0.11, shaker: 0.13,
+  keys: 0.2, guitar: 0.23, uke: 0.13, pad: 0.17, bass: 0.36, marimba: 0.34, steel: 0.2, flute: 0.19, kalimba: 0.24, felt: 0.3, bell: 0.25, kick: 0.46, snare: 0.24, rim: 0.13, hat: 0.11, shaker: 0.13, sleigh: 0.1,
 };
-const PAN: Partial<Record<Inst, number>> = { keys: -0.12, guitar: -0.22, uke: 0.32, marimba: 0.14, kalimba: 0.26, steel: 0.1, hat: 0.24, shaker: -0.32, rim: 0.2 };
-const ECHO: Partial<Record<Inst, number>> = { keys: 0.22, guitar: 0.16, uke: 0.16, pad: 0.2, marimba: 0.32, steel: 0.36, flute: 0.42, kalimba: 0.42, felt: 0.34, snare: 0.12, rim: 0.22 };
+const PAN: Partial<Record<Inst, number>> = { keys: -0.12, guitar: -0.22, uke: 0.32, marimba: 0.14, kalimba: 0.26, steel: 0.1, hat: 0.24, shaker: -0.32, rim: 0.2, bell: 0.2, sleigh: -0.26 };
+const ECHO: Partial<Record<Inst, number>> = { keys: 0.22, guitar: 0.16, uke: 0.16, pad: 0.2, marimba: 0.32, steel: 0.36, flute: 0.42, kalimba: 0.42, felt: 0.34, bell: 0.46, snare: 0.12, rim: 0.22, sleigh: 0.2 };
 
 // La música no se corta en toda la Ronda: según el momento, bajan o vuelven instrumentos.
 export type Mood = 'full' | 'aim' | 'swing' | 'green' | 'putt' | 'travel';
@@ -141,7 +149,7 @@ const MOODS: Record<Mood, { drums: number; lead: number; uke: number }> = {
   putt: { drums: 0, lead: 0.3, uke: 0.35 },
   travel: { drums: 0, lead: 0.4, uke: 0.8 },
 };
-const LEADS: readonly Inst[] = ['marimba', 'steel', 'flute', 'kalimba', 'felt'];
+const LEADS: readonly Inst[] = ['marimba', 'steel', 'flute', 'kalimba', 'felt', 'bell'];
 const partOf = (inst: Inst): 'drums' | 'lead' | 'uke' | null => (inst in DRUMS ? 'drums' : LEADS.includes(inst) ? 'lead' : inst === 'uke' ? 'uke' : null);
 
 export interface Sounds { tones: Map<string, Float32Array>; dust: Float32Array }

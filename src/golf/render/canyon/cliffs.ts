@@ -114,6 +114,11 @@ export function addWall(w: Wall, loop: Loop, o: { foot: number; grow: number; bl
     const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
     return [(b.z - a.z) / l, -(b.x - a.x) / l]; // hacia el vacío
   });
+  // Donde el borde se empina (de una terraza a otra) no cuelga nada: es pared
+  const flat = loop.map((_, i) => {
+    const [a, b] = [loop[(i - 1 + n) % n], loop[(i + 1) % n]];
+    return Math.abs(b.y - a.y) < 0.7 * Math.hypot(b.x - a.x, b.z - a.z);
+  });
   const highest = Math.max(...loop.map((p) => p.y));
   const lowest = Math.min(...loop.map((p) => p.y));
   const rings: { y: (i: number) => number; out: (i: number) => number }[] = [];
@@ -158,7 +163,7 @@ export function addWall(w: Wall, loop: Loop, o: { foot: number; grow: number; bl
     for (let i = 0; i < n; i++) {
       const [y, d] = [ring.y(i), ring.out(i)];
       w.pos.push(loop[i].x + face[i][0] * d, y, loop[i].z + face[i][1] * d);
-      w.low.push(o.sod > 0 ? loop[i].y - y : 50);
+      w.low.push(o.sod > 0 && flat[i] ? loop[i].y - y : 50);
     }
     if (!k) return;
     for (let i = 0; i < n; i++) {
@@ -180,12 +185,16 @@ export function addCap(w: Wall, loop: Loop): void {
   for (let i = 0; i < loop.length; i++) w.index.push(first, first + 1 + ((i + 1) % loop.length), first + 1 + i);
 }
 
-const ROCK = { cream: 0xf6c08c, orange: 0xe58350, rust: 0xc4553f, deep: 0x7a4a86, sod: 0x7cc04a, sodDark: 0x3f8a4c };
-export function rockMaterial(roca: THREE.Texture, dusk: number, distant: boolean, grain = distant ? 0.018 : 0.075): THREE.MeshLambertMaterial {
+// Colores de la piedra de una Pista. `snow`: la nieve cubre las repisas y cuelga redonda del borde, en vez del pasto en flecos.
+export interface RockLook { snow?: boolean; crack: string; under: string; colors: Record<'cream' | 'orange' | 'rust' | 'deep' | 'sod' | 'sodDark', number> }
+const ROCK: RockLook['colors'] = { cream: 0xf6c08c, orange: 0xe58350, rust: 0xc4553f, deep: 0x7a4a86, sod: 0x7cc04a, sodDark: 0x3f8a4c };
+const CANYON_ROCK: RockLook = { crack: '0.30, 0.10, 0.16', under: '0.55, 0.42, 0.52', colors: ROCK };
+export const SNOW_ROCK: RockLook = { snow: true, crack: '0.12, 0.14, 0.36', under: '0.58, 0.62, 0.86', colors: { cream: 0xb9c6f0, orange: 0x8f9fdc, rust: 0x7484ca, deep: 0x5358a8, sod: 0xf4f8ff, sodDark: 0xa9bcee } };
+export function rockMaterial(roca: THREE.Texture, dusk: number, distant: boolean, grain = distant ? 0.018 : 0.075, look = CANYON_ROCK): THREE.MeshLambertMaterial {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, side: distant ? THREE.DoubleSide : THREE.FrontSide });
-  mat.customProgramCacheKey = () => `golf-rock-${distant}-${grain}`;
+  mat.customProgramCacheKey = () => `golf-rock-${distant}-${grain}-${!!look.snow}`;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uRock: { value: roca }, uLayers: { value: LAYER_TEX }, uGlow: { value: hour('low', dusk) }, ...Object.fromEntries(Object.entries(ROCK).map(([k, c]) => [`c_${k}`, { value: new THREE.Color(c) }])) });
+    Object.assign(sh.uniforms, { uRock: { value: roca }, uLayers: { value: LAYER_TEX }, uGlow: { value: hour('low', dusk) }, ...Object.fromEntries(Object.entries(look.colors).map(([k, c]) => [`c_${k}`, { value: new THREE.Color(c) }])) });
     VARYING_W(sh);
     sh.vertexShader = 'attribute float low_; varying float vLow;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLow = low_;');
     sh.fragmentShader = `varying vec3 vW; varying float vLow; uniform sampler2D uRock, uLayers; uniform vec3 uGlow, ${Object.keys(ROCK).map((k) => `c_${k}`).join(', ')};\n` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
@@ -203,19 +212,20 @@ export function rockMaterial(roca: THREE.Texture, dusk: number, distant: boolean
     float line = abs(fract(vein / 2.7 + L.g) - 0.5) * 2.7;
     c = mix(c, c_cream, (1.0 - smoothstep(0.10, 0.17, line)) * 0.55 * step(0.42, fract(sin(floor(vein / 2.7 + L.g) * 41.3) * 91.7)) * (L.r > 0.5 && L.r < 1.5 ? 0.0 : 1.0));
     c *= mix(1.0, k.r * 2.0, 0.62) * mix(0.90, 1.10, wide);
-    c = mix(c, vec3(0.30, 0.10, 0.16), smoothstep(0.35, 0.7, k.g) * ${distant ? '0.0' : '0.62'});
+    c = mix(c, vec3(${look.crack}), smoothstep(0.35, 0.7, k.g) * ${distant ? '0.0' : '0.62'});
     c *= 1.0 - 0.34 * exp(-L.a * 1.5) ; // bajo la repisa, sombra
     // Hacia el fondo la piedra se enfría: el cañón se lee hondo
     float sink = 1.0 - smoothstep(${distant ? '0.0, 46.0' : '0.0, 34.0'}, vW.y);
     c = mix(c, c_rust * (0.7 + 0.6 * k.b), smoothstep(0.30, 0.55, g.y) * step(vW.y, 14.0) * 0.8); // la falda de escombros
     c = mix(c, c_deep * (0.75 + 0.5 * k.r), sink * 0.74);
+    ${look.snow ? `c = mix(c, mix(c_sodDark, c_sod, smoothstep(0.35, 0.62, g.y)), smoothstep(0.30, 0.38, g.y + (wide - 0.5) * 0.3) * step(0.02, vLow) * smoothstep(0.44, 0.52, texture2D(uRock, vec2(across * 0.011, floor(vW.y / 5.0) * 0.37)).b));` : ''}
     // Pasto que cae en flecos
     float tooth = abs(fract(across * 0.62 + wide * 3.0) - 0.5) * 2.0, tuft = abs(fract(across * 1.7) - 0.5) * 2.0;
-    float hem = 0.34 + 0.34 * tooth + 0.14 * tuft;
+    float hem = ${look.snow ? '0.42 + 0.34 * sqrt(1.0 - tooth * tooth * 0.96) + 0.5 * smoothstep(0.80, 1.0, tuft) * step(0.55, wide)' : '0.34 + 0.34 * tooth + 0.14 * tuft'};
     if (vLow < 40.0) {
       float in_ = hem - vLow;
       if (vLow < 0.0) c = mix(c_sod, c_sodDark, 0.25 + 0.5 * wide) * mix(1.0, k.r * 2.0, 0.4);
-      else { c = mix(c, c * vec3(0.55, 0.42, 0.52), smoothstep(-0.55, 0.0, in_) * 0.8); if (in_ > 0.0) c = mix(c_sodDark, c_sod, smoothstep(0.02, 0.34, in_)) * mix(0.9, 1.1, tuft); }
+      else { c = mix(c, c * vec3(${look.under}), smoothstep(-0.55, 0.0, in_) * 0.8); if (in_ > 0.0) c = mix(c_sodDark, c_sod, smoothstep(0.02, 0.34, in_)) * mix(0.9, 1.1, tuft); }
     }
     diffuseColor.rgb = c;
   }`);
@@ -233,11 +243,11 @@ export function wallMesh(w: Wall, mat: THREE.Material, name: string): THREE.Mesh
   return m;
 }
 
-export function cliffs(hole: Hole, roca: THREE.Texture, dusk: number): THREE.Mesh {
+export function cliffs(hole: Hole, roca: THREE.Texture, dusk: number, look?: RockLook): THREE.Mesh {
   const w = emptyWall();
   const step = low ? 1.9 : 1.15;
   rims(hole, step).forEach((loop, i) => addWall(w, loop, { foot: 8, grow: 5, block: Math.round(6.5 / step), rough: 1.5, seed: hole.def.seed + i * 13, sod: 1, scree: 12 }));
-  const m = wallMesh(w, rockMaterial(roca, dusk, false), 'paredes');
+  const m = wallMesh(w, rockMaterial(roca, dusk, false, undefined, look), 'paredes');
   m.receiveShadow = true;
   m.castShadow = !low;
   return m;
@@ -256,7 +266,7 @@ export function rim(b: Butte, dx: number, dz: number): number { // m del centro 
 const growOf = (b: Butte): number => 0.16 * b.r + 4;
 export const batterOf = (b: Butte, y: number): number => (growOf(b) * (b.h - y)) / Math.max(20, b.h) + 1; // cuánto se ensancha la pared a esa altura
 // Mesetas del fondo: contornos irregulares, más angostas arriba.
-export function buttes(list: readonly Butte[], roca: THREE.Texture, dusk: number, seed: number): THREE.Mesh {
+export function buttes(list: readonly Butte[], roca: THREE.Texture, dusk: number, seed: number, look?: RockLook): THREE.Mesh {
   const w = emptyWall();
   list.forEach((b, i) => {
     const n = Math.round(clamp(b.r * 0.9, 18, low ? 34 : 60));
@@ -271,7 +281,7 @@ export function buttes(list: readonly Butte[], roca: THREE.Texture, dusk: number
     addCap(w, loop);
     addWall(w, loop, { foot: b.h > 20 ? 9 : -1, grow: growOf(b), block: 3, rough: Math.min(5, 0.07 * b.r + 1.2), seed: seed + i * 7, sod: 0, scree: b.h > 20 ? 0.12 * b.r + 9 : 0 });
   });
-  const m = wallMesh(w, rockMaterial(roca, dusk, true), 'lejanas');
+  const m = wallMesh(w, rockMaterial(roca, dusk, true, undefined, look), 'lejanas');
   m.userData.noInk = false;
   return m;
 }

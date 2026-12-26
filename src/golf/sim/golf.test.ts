@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { buildHole, YARD } from './hole';
 import { CANON_HOLES } from './canon';
 import { ISLA_HOLES } from './holes';
+import { NIEVE_HOLES } from './nieve';
+import { walkerAt } from './ball';
 import { advance, lieOf, preview, reach, recover, startHole, strike, suggest, zoneFor } from './round';
 import { PUTTER } from './clubs';
 import { cursorAt, judge, puttCursorAt, swingConfig } from './swing';
@@ -9,6 +11,7 @@ import type { PlayState } from './round';
 
 const holes = ISLA_HOLES.map(buildHole);
 const canyon = CANON_HOLES.map(buildHole);
+const snow = NIEVE_HOLES.map(buildHole);
 const run = (s: PlayState): void => {
   for (let i = 0; i < 4000 && advance(s, 1 / 60, () => {}); i++);
 };
@@ -42,7 +45,7 @@ describe('barra', () => {
 });
 
 describe('hoyos', () => {
-  it.each([...holes, ...canyon].map((h) => [h.def.id, h] as const))('%s: salida, ruta y bandera donde corresponden', (_, h) => {
+  it.each([...holes, ...canyon, ...snow].map((h) => [h.def.id, h] as const))('%s: salida, ruta y bandera donde corresponden', (_, h) => {
     expect(h.surface(h.tee.x, h.tee.z)).toBe('tee');
     expect(h.surface(h.pin.x, h.pin.z)).toBe('green');
     for (const [x, y] of h.def.route) expect(h.surface(x * YARD, -y * YARD)).toBe('fairway');
@@ -64,6 +67,28 @@ describe('hoyos', () => {
     expect(river.ball.mode).toBe('rest');
     expect(Math.hypot(river.ball.x - 220 * YARD, river.ball.z + 221 * YARD)).toBeLessThan(1);
     expect(river.strokes).toBe(1);
+  });
+  it('en la nieve: 18 y par 72; en el hielo la pelota sigue de largo y lo que se pasea la hace rebotar', () => {
+    expect(new Set(snow.map((h) => h.def.id)).size).toBe(18);
+    expect(snow.reduce((n, h) => n + h.def.par, 0)).toBe(72);
+    const rink = snow.find((h) => h.def.id === 'pinguinos')!;
+    // Rasante, a 9 m/s: sobre el hielo llega bastante más lejos que en la calle de la playa.
+    const slide = (h: (typeof snow)[number], x: number, y: number): number => {
+      const s = startHole(h, 1);
+      Object.assign(s.ball, { mode: 'roll', x: x * YARD, z: -y * YARD, y: h.height(x * YARD, -y * YARD), vx: 9, vy: 0, vz: 0, t: 0 });
+      run(s);
+      return s.ball.x - x * YARD;
+    };
+    expect(slide({ ...rink, movers: [] }, 60, 118)).toBeGreaterThan(2 * slide(holes[0], ...holes[0].def.route[0]));
+    const w = rink.movers[0];
+    const at = { x: 0, y: 0, z: 0, ahead: 0 };
+    const s = startHole(rink, 1);
+    walkerAt(w, 0.1, at);
+    const kinds: string[] = [];
+    Object.assign(s.ball, { mode: 'air', at: 0, t: 0, x: at.x - 2, z: at.z, y: at.y + 0.8, vx: 20, vy: 0, vz: 0 });
+    for (let i = 0; i < 40; i++) advance(s, 1 / 120, (e) => kinds.push(e.kind));
+    expect(kinds.some((k) => k === 'stone' || k === 'tree')).toBe(true);
+    expect(s.ball.vx).toBeLessThan(0);
   });
   it('en el cañón: 18 y par 72; al barranco es un Golpe más y se repite, y la pared de una meseta no se atraviesa', () => {
     expect(new Set(canyon.map((h) => h.def.id)).size).toBe(18);
@@ -216,7 +241,7 @@ describe('hoyos', () => {
     return s.strokes;
   };
   // Un Jugador que sigue la sugerencia y clava todo tiene que andar cerca del Par.
-  it.each([...holes, ...canyon].map((h) => [h.def.id, h] as const))('%s: se juega siguiendo la sugerencia', (_, h) => {
+  it.each([...holes, ...canyon, ...snow].map((h) => [h.def.id, h] as const))('%s: se juega siguiendo la sugerencia', (_, h) => {
     expect(play(h, 0, 0)).toBeLessThanOrEqual(h.def.par + 1);
   });
   it('con 9 de viento la sugerencia no propone un cruce imposible ni un palo que pega contra la loma', () => {

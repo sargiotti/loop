@@ -31,7 +31,7 @@ function loadCanyon(): Promise<Kit & { roca: THREE.Texture }> {
   }));
 }
 
-export interface Around { kit: Kit; stage: Stage; keep: { x: number; z: number; r: number }[]; group: THREE.Group; board?: { x: number; y: number; turn: number; size: number }; update(t: number): void }
+export interface Around { kit: Kit; stage: Stage; keep: { x: number; z: number; r: number }[]; group: THREE.Group; board?: { x: number; y: number; turn: number; size: number }; update(t: number, beat: number): void }
 const ROOM: Record<string, number> = { cartel: 1.2, casita: 7.5, piedra1: 2.6, piedra2: 2, poste: 0.8, nido: 5, tetera: 3, reloj: 3.2, farolon: 5.5, serpiente: 6 };
 
 export async function canyon(hole: Hole): Promise<Around> {
