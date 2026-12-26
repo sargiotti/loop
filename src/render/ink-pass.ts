@@ -132,7 +132,9 @@ void main() {
     }
     // Una loma contra otra no lleva línea: solo las cosas (el terreno va marcado con alfa 0).
     // Y la orilla contra el agua, apenas insinuada.
-    if (edge > 0.0 && textureLod(tNormal, uvC + from / inkSize, 0.0).a < 0.5) edge *= here.a < 0.5 ? 0.0 : 0.35;
+    // La nube (alfa 0,3) tapa la línea de lo que tiene atrás y no lleva ninguna.
+    float over = edge > 0.0 ? textureLod(tNormal, uvC + from / inkSize, 0.0).a : 1.0;
+    if (over < 0.5) edge *= here.a < 0.5 || over > 0.2 ? 0.0 : 0.35;
     vec3 tone = edge > 0.0 ? textureLod(tColor, uvC + from * 1.35 / inkSize, 0.0).rgb : col.rgb;
     // Los pliegues de adentro: finos y solo donde el quiebre es fuerte, para que el trazo termine en punta.
     if (zc < 42.0 && edge < 0.8 && here.a > 0.5) {

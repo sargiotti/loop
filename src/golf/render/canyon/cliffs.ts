@@ -192,7 +192,7 @@ const CANYON_ROCK: RockLook = { crack: '0.30, 0.10, 0.16', under: '0.55, 0.42, 0
 export const SNOW_ROCK: RockLook = { snow: true, crack: '0.12, 0.14, 0.36', under: '0.58, 0.62, 0.86', colors: { cream: 0xb9c6f0, orange: 0x8f9fdc, rust: 0x7484ca, deep: 0x5358a8, sod: 0xf4f8ff, sodDark: 0xa9bcee } };
 export function rockMaterial(roca: THREE.Texture, dusk: number, distant: boolean, grain = distant ? 0.018 : 0.075, look = CANYON_ROCK): THREE.MeshLambertMaterial {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, side: distant ? THREE.DoubleSide : THREE.FrontSide });
-  mat.customProgramCacheKey = () => `golf-rock-${distant}-${grain}-${!!look.snow}`;
+  mat.customProgramCacheKey = () => `golf-rock-${distant}-${grain}-${!!look.snow}-${look.crack}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uRock: { value: roca }, uLayers: { value: LAYER_TEX }, uGlow: { value: hour('low', dusk) }, ...Object.fromEntries(Object.entries(look.colors).map(([k, c]) => [`c_${k}`, { value: new THREE.Color(c) }])) });
     VARYING_W(sh);

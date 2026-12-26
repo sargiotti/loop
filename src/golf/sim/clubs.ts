@@ -30,6 +30,7 @@ export const LIES: Record<Surface, { power: number; zone: number }> = {
   semi: { power: 0.95, zone: 0.97 },
   rough: { power: 0.86, zone: 0.93 },
   ice: { power: 0.95, zone: 0.93 },
+  path: { power: 1, zone: 1 },
   sand: { power: 0.76, zone: 0.92 },
   bunker: { power: 0.62, zone: 0.89 },
   stream: { power: 0.6, zone: 0.88 },

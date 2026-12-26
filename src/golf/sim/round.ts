@@ -37,7 +37,7 @@ export function startHole(hole: Hole, seed: number): PlayState {
   };
 }
 
-export const lieOf = (s: PlayState): Surface => s.hole.surface(s.ball.x, s.ball.z);
+export const lieOf = (s: PlayState): Surface => (s.hole.deck(s.ball.x, s.ball.z, s.ball.y) > s.hole.height(s.ball.x, s.ball.z) + 0.05 ? 'fairway' : s.hole.surface(s.ball.x, s.ball.z));
 export const pinDistance = (s: PlayState): number => Math.hypot(s.hole.pin.x - s.ball.x, s.hole.pin.z - s.ball.z) / YARD; // yardas
 export const headingTo = (s: PlayState, x: number, z: number): number => Math.atan2(x - s.ball.x, -(z - s.ball.z));
 
@@ -186,7 +186,7 @@ export function strike(s: PlayState, shot: Shot): void {
   s.from = { x: ball.x, z: ball.z };
   s.penalty = false;
   s.strokes++;
-  Object.assign(ball, { t: 0, drift: 0, top: 0, side: 0, at: s.clock, trick: trickOf(shot) });
+  Object.assign(ball, { t: 0, drift: 0, top: 0, side: 0, at: s.clock, trick: trickOf(shot), boost: false });
   if (shot.club === PUTTER) {
     const v = puttSpeed(yards * YARD);
     Object.assign(ball, { mode: 'roll', vx: Math.sin(a) * v, vz: -Math.cos(a) * v, vy: 0 });
@@ -197,7 +197,7 @@ export function strike(s: PlayState, shot: Shot): void {
   if (ball.trick) ball.top = ball.trick * 1.2 + 1.6 * shot.top - 0.12;
 }
 
-export const moving = (b: Ball): boolean => b.mode === 'air' || b.mode === 'roll' || b.mode === 'float';
+export const moving = (b: Ball): boolean => b.mode === 'air' || b.mode === 'roll' || b.mode === 'float' || b.mode === 'ride';
 // Adelanta hasta el próximo cuadro. Devuelve false cuando la pelota ya quedó.
 export function advance(s: PlayState, seconds: number, emit: (e: BallEvent) => void): boolean {
   const steps = Math.round(seconds / DT);
@@ -212,7 +212,7 @@ export function recover(s: PlayState): void {
   s.strokes++;
   s.penalty = true;
   const { x, z } = s.from;
-  s.ball = createBall(x, s.hole.height(x, z), z);
+  s.ball = createBall(x, s.hole.floor(x, z), z);
 }
 
 // Por dónde iría el Golpe, con el efecto elegido, sin viento ni error: para dibujar la mira. `path` va de la pelota al primer pique.
@@ -225,20 +225,20 @@ export function preview(s: PlayState, heading: number, club: number, power: numb
     const n = 24;
     for (let i = 0; i <= n; i++) {
       const [x, z] = [ball.x + (Math.sin(heading) * yards * YARD * i) / n, ball.z - (Math.cos(heading) * yards * YARD * i) / n];
-      path.push([x, hole.height(x, z), z]);
+      path.push([x, hole.floor(x, z, ball.y), z]);
     }
     const [x, y, z] = path[n];
     return { x, y, z, d: yards, path };
   }
   const b = createBall(ball.x, ball.y - BALL_R, ball.z);
   launch(b, heading + (lieAngle(s, heading) * Math.PI) / 180, yards, club, top, side);
-  const open: Hole = { ...hole, trees: [], mills: [], movers: [], pin: { x: 1e6, y: 0, z: 1e6 } };
+  const open: Hole = { ...hole, trees: [], mills: [], movers: [], rings: hole.rings.filter((r) => !r.to), pin: { x: 1e6, y: 0, z: 1e6 } };
   let hit = false;
   for (let i = 0; i < 2400 && !hit; i++) {
     if (i % 12 === 0) path.push([b.x, b.y, b.z]);
     stepBall(b, open, { x: 0, z: 0 }, () => (hit = true));
   }
-  return { x: b.x, y: Math.max(0, hole.height(b.x, b.z)), z: b.z, d: Math.hypot(b.x - ball.x, b.z - ball.z) / YARD, path };
+  return { x: b.x, y: Math.max(0, hole.floor(b.x, b.z, b.y)), z: b.z, d: Math.hypot(b.x - ball.x, b.z - ball.z) / YARD, path };
 }
 
 // Cómo se llama el resultado de un Hoyo.

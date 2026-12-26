@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { CANON_HOLES } from '../../sim/canon';
 import { ISLA_HOLES } from '../../sim/holes';
+import { CIELO_HOLES } from '../../sim/cielo';
 import { NIEVE_HOLES } from '../../sim/nieve';
 import { YARD } from '../../sim/hole';
 import type { Hole } from '../../sim/hole';
@@ -28,7 +29,7 @@ export function sign(hole: Hole, at: { x: number; y: number; turn: number; size:
     g.stroke();
     g.font = '800 104px Golf, sans-serif';
     g.lineWidth = 12;
-    const n = String(({ beach: ISLA_HOLES, canyon: CANON_HOLES, snow: NIEVE_HOLES }[hole.world]).findIndex((d) => d.id === hole.def.id) + 1);
+    const n = String(({ beach: ISLA_HOLES, canyon: CANON_HOLES, snow: NIEVE_HOLES, sky: CIELO_HOLES }[hole.world]).findIndex((d) => d.id === hole.def.id) + 1);
     g.strokeText(n, 92, H / 2 + 8);
     g.fillStyle = '#fffaf0';
     g.fillText(n, 92, H / 2 + 8);

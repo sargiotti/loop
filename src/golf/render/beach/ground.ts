@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { quality } from '../../../render/quality';
 import { CUP_R } from '../../sim/ball';
 import { clamp, smooth, SEMI, TEE_R } from '../../sim/hole';
-import type { Hole } from '../../sim/hole';
+import type { Hole, Tree } from '../../sim/hole';
 import { AURORA } from '../snow/sky';
 import { air, MOVE, SUN } from './kit';
 import type { Kit } from './kit';
@@ -12,9 +12,9 @@ import type { Kit } from './kit';
 const TILE = 32;
 const BLOCK = 2; // piezas de terreno por lado que se dibujan juntas
 
-export interface Fields { a: THREE.DataTexture; b: THREE.DataTexture; box: THREE.Vector4 }
+export interface Fields { a: THREE.DataTexture; b: THREE.DataTexture; box: THREE.Vector4; road?: THREE.DataTexture } // `road`: m hasta el borde de una calzada antigua, cada 2 m
 // `spots`: dónde hay plantas o cosas apoyadas, para oscurecer el suelo debajo. `lamps`: dónde cae luz tibia de un farol.
-export function fieldTextures(hole: Hole, spots: readonly { x: number; z: number; r: number }[], lamps: readonly { x: number; z: number; r: number }[] = []): Fields {
+export function fieldTextures(hole: Hole, spots: readonly { x: number; z: number; r: number }[], lamps: readonly { x: number; z: number; r: number }[] = [], extra: { trees: readonly Tree[]; road: ((x: number, z: number) => number) | null } = { trees: [], road: null }): Fields {
   const { nx, nz, x0, z0, fields, heights } = hole;
   const make = (channels: readonly (ArrayLike<number> | null)[]): THREE.DataTexture => {
     const data = new Uint16Array(nx * nz * 4);
@@ -47,7 +47,7 @@ export function fieldTextures(hole: Hole, spots: readonly { x: number; z: number
       }
     }
   };
-  for (const t of hole.trees) {
+  for (const t of [...hole.trees, ...extra.trees]) {
     const [sx, sz] = [(-SUN.x / SUN.y) * t.h, (-SUN.z / SUN.y) * t.h];
     if (hole.world === 'snow') for (let u = 0; u < 0.95; u += 0.1) blot(shade, t.x + sx * u, t.z + sz * u, Math.max(1.1, t.r * 1.3 * (1 - u)), 0.8); // los pinos son un cono
     else {
@@ -63,11 +63,20 @@ export function fieldTextures(hole: Hole, spots: readonly { x: number; z: number
   if (lamps.length) for (let k = 0; k < warm.length; k++) if (warm[k] > 0.02) shade[k] = -warm[k];
   const y = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) y[j * nx + i] = hole.top(x0 + i, z0 + j);
-  return { a: make([fields.land, fields.fairway, fields.green, fields.bunker]), b: make([hole.world === 'snow' ? fields.ice : fields.stream, shade, y, hollow]), box: new THREE.Vector4(x0, z0, nx, nz) };
+  let road: THREE.DataTexture | undefined;
+  if (extra.road) {
+    const [w, h] = [Math.ceil(nx / 2) + 1, Math.ceil(nz / 2) + 1];
+    const data = new Uint16Array(w * h);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) data[j * w + i] = THREE.DataUtils.toHalfFloat(Math.min(60, extra.road(x0 + i * 2, z0 + j * 2)));
+    road = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.HalfFloatType);
+    road.magFilter = road.minFilter = THREE.LinearFilter;
+    road.needsUpdate = true;
+  }
+  return { road, a: make([fields.land, fields.fairway, fields.green, fields.bunker]), b: make([hole.world === 'snow' ? fields.ice : hole.world === 'sky' ? fields.path : fields.stream, shade, y, hollow]), box: new THREE.Vector4(x0, z0, nx, nz) };
 }
 
 // Piedra en capas donde la nieve no se agarra. Necesita `vUp`, `vW`, `n` y `uRock`; pinta sobre `c`.
-export const STONE = `  vec3 steep = normalize(vUp);
+const stone = (dark: string, pale: string, vein: string, crack: string): string => `  vec3 steep = normalize(vUp);
   float wall = smoothstep(0.80, 0.70, steep.y + (n - 0.5) * 0.18);
   if (wall > 0.0) {
     float across = abs(steep.x) > abs(steep.z) ? vW.z : vW.x;
@@ -75,11 +84,67 @@ export const STONE = `  vec3 steep = normalize(vUp);
     vec3 k = textureGrad(uRock, q, dFdx(q), dFdy(q)).rgb;
     float bed = vW.y + 2.2 * sin(across * 0.045 + n2 * 5.0) + 0.5 * sin(across * 0.19) + (n - 0.5) * 3.4;
     float cliff = smoothstep(0.66, 0.42, steep.y); // las capas se ven en la pared a pique; en la ladera la piedra es pareja
-    vec3 stone = mix(vec3(0.27, 0.34, 0.70), vec3(0.45, 0.54, 0.86), mix(smoothstep(0.35, 0.65, n2 * 0.6 + n * 0.4), step(0.5, fract(bed / 6.7)), cliff));
-    stone = mix(stone, vec3(0.62, 0.70, 0.94), (1.0 - smoothstep(0.10, 0.17, abs(fract(bed / 3.3) - 0.5) * 3.3)) * 0.6 * cliff * step(0.44, texture2D(uFoam, vec2(across, vW.y) * 0.011).b));
+    vec3 stone = mix(vec3(${dark}), vec3(${pale}), mix(smoothstep(0.35, 0.65, n2 * 0.6 + n * 0.4), step(0.5, fract(bed / 6.7)), cliff));
+    stone = mix(stone, vec3(${vein}), (1.0 - smoothstep(0.10, 0.17, abs(fract(bed / 3.3) - 0.5) * 3.3)) * 0.6 * cliff * step(0.44, texture2D(uFoam, vec2(across, vW.y) * 0.011).b));
     stone *= mix(1.0, k.r * 2.0, 0.62);
-    stone = mix(stone, vec3(0.10, 0.12, 0.34), smoothstep(0.35, 0.7, k.g) * 0.7);
+    stone = mix(stone, vec3(${crack}), smoothstep(0.35, 0.7, k.g) * 0.7);
     c = mix(c, stone, wall);
+  }`;
+export const STONE = stone('0.27, 0.34, 0.70', '0.45, 0.54, 0.86', '0.62, 0.70, 0.94', '0.10, 0.12, 0.34');
+const SKY_STONE = stone('0.74, 0.58, 0.47', '0.90, 0.75, 0.56', '0.99, 0.90, 0.72', '0.40, 0.24, 0.30');
+// Río de nube: espuma blanca que baja por el canal. Las franjas siguen la altura, así corren cuesta abajo sin saber el recorrido.
+const CLOUD_RIVER = `if (S.r < 3.4) {
+    float rim = S.r + (n - 0.5) * 0.9 + (blade.g - 1.0) * 0.25;
+    c *= 1.0 - 0.34 * exp(-max(rim, 0.0) * 1.3);
+    if (rim < aa) {
+      float puff = texture2D(uFoam, P * 0.052 + vec2(0.0, uTime * 0.010)).b, curl = texture2D(uFoam, P.yx * 0.13 - uTime * 0.014).b;
+      float run = fract(vW.y * 0.42 + uTime * 1.05 + (puff - 0.5) * 2.6 + n * 1.5);
+      vec3 milk = mix(vec3(0.60, 0.79, 1.0), vec3(1.0, 1.02, 1.05), smoothstep(0.36, 0.56, puff * 0.6 + curl * 0.4 + 0.10 * smoothstep(0.0, 1.6, -rim)));
+      milk = mix(milk, vec3(0.46, 0.70, 0.98), (1.0 - smoothstep(0.05, 0.16, abs(run - 0.5))) * smoothstep(0.35, 0.60, curl) * 0.75);
+      milk = mix(milk, vec3(1.06), 1.0 - smoothstep(0.10, 0.75, -rim)); // copetes en la orilla
+      c = mix(c, milk, IN(rim));
+    }
+  }`;
+// Jardín de los dioses: praderas de flores que cambian de color de una loma a otra, y calzadas de losas comidas por el pasto.
+const GARDEN = (road: boolean): string => `float bloom = smoothstep(0.52, 0.61, n2 * 0.6 + n * 0.4) * smoothstep(${(SEMI + 0.5).toFixed(1)}, ${(SEMI + 2).toFixed(1)}, F.y) * smoothstep(3.6, 6.0, F.z) * smoothstep(1.0, 2.4, S.r) * smoothstep(-1.2, -3.0, F.x);
+  if (bloom > 0.0) {
+    vec2 g = P * 3.1, id = floor(g);
+    float h = fract(sin(dot(id, vec2(12.99, 78.23))) * 43758.5), kind = texture2D(uFoam, P * 0.0037 + 0.61).b + (h - 0.5) * 0.10;
+    vec3 meadow = kind < 0.47 ? vec3(1.0, 0.42, 0.64) : kind < 0.53 ? vec3(1.0, 0.84, 0.30) : vec3(0.74, 0.50, 1.0);
+    vec3 petal = mix(meadow, vec3(1.0, 0.98, 0.94), step(0.72, fract(h * 13.7)));
+    float w = aa * 3.1, near = 1.0 - smoothstep(0.35, 1.1, w);
+    vec2 to = fract(g) - 0.30 - 0.40 * vec2(fract(h * 17.0), fract(h * 91.0));
+    float away = length(to), size = (0.19 + 0.09 * fract(h * 7.3)) * (0.78 + 0.22 * cos(atan(to.y, to.x) * 5.0 + h * 40.0)); // cinco pétalos
+    float dot_ = 1.0 - smoothstep(size - w, size + w, away);
+    petal = mix(petal, vec3(1.0, 0.72, 0.16), (1.0 - smoothstep(0.045, 0.045 + w, away)) * near);
+    float clump = smoothstep(0.47, 0.60, texture2D(uFoam, P * 0.045 + 0.2).b * 0.75 + n * 0.25) * bloom; // de lejos se ven manchas de color, no un gris
+    c = mix(c, mix(meadow * vec3(1.0, 1.02, 1.0), petal, near), mix(clump * 0.86, max(dot_ * step(fract(h * 5.9), bloom * 0.7), clump * 0.18), near));
+  }
+  ${road ? `float way = texture2D(uRoad, ((vW.xz - uBox.xy) * 0.5 + 0.5) / uRoadN).r;
+  if (way < 1.0) {
+    vec2 q = P / vec2(1.7, 1.15); q.x += 0.5 * mod(floor(q.y), 2.0);
+    vec2 id = floor(q), f = fract(q), w = vec2(aa / 1.7, aa / 1.15) + 0.03;
+    float h = fract(sin(dot(id, vec2(26.65, 47.13))) * 43758.5), near = 1.0 - smoothstep(0.35, 1.0, aa);
+    float there = step(h, 0.93 - 0.75 * smoothstep(-1.3, 0.5, way + (n - 0.5) * 1.4));
+    vec2 e = min(f, 1.0 - f) - 0.05 - 0.05 * fract(h * 9.0);
+    float slab = smoothstep(-w.x, w.x, e.x) * smoothstep(-w.y, w.y, e.y) * there;
+    vec3 tile = mix(vec3(0.84, 0.76, 0.64), vec3(0.97, 0.91, 0.78), fract(h * 31.0));
+    c *= 1.0 - 0.22 * IN(way) * near;
+    c = mix(c, tile * mix(1.0, grain.g, 0.5), mix(0.72 * IN(way + 0.4), slab, near));
+  }` : ''}`;
+// Paredes de sillares: hiladas derechas, alguna piedra más oscura y enredaderas que cuelgan.
+const ASHLAR = `if (wall > 0.0) {
+    float along = abs(steep.x) > abs(steep.z) ? vW.z : vW.x;
+    vec2 q = vec2(along / 2.1, vW.y / 1.05); q.x += 0.5 * mod(floor(q.y), 2.0);
+    vec2 id = floor(q), f = fract(q), w = fwidth(q) * 1.1 + vec2(0.022, 0.045);
+    float h = fract(sin(dot(id, vec2(12.99, 78.23))) * 43758.5), near = 1.0 - smoothstep(0.25, 0.7, max(w.x, w.y));
+    float joint = 1.0 - smoothstep(0.0, w.x, min(f.x, 1.0 - f.x)) * smoothstep(0.0, w.y, min(f.y, 1.0 - f.y));
+    vec3 block = mix(vec3(1.02, 0.88, 0.68), vec3(1.16, 1.04, 0.84), h);
+    block = mix(block, vec3(0.84, 0.70, 0.60), step(0.88, h) * near);
+    block = mix(block, vec3(0.34, 0.20, 0.26), joint * near * 0.6);
+    float ivy = texture2D(uFoam, vec2(along * 0.045, vW.y * 0.012)).b * 0.7 + blade.g * 0.15;
+    block = mix(block, vec3(0.26, 0.58, 0.24) * mix(0.8, 1.25, blade.g - 0.5), smoothstep(0.52, 0.56, ivy));
+    c = mix(c, block, smoothstep(0.25, 0.6, wall));
   }`;
 export const DRIFT = `float drift = smoothstep(0.34, 0.62, n * 0.45 + n2 * 0.55);
   vec3 c = c_rough * mix(vec3(0.80, 0.87, 1.02), vec3(1.0), drift)`;
@@ -94,11 +159,14 @@ export function terrain(hole: Hole, tex: Fields, kit: Kit, dark = 0): { group: T
   const group = new THREE.Group();
   const low = quality.level === 'low';
   const snow = hole.world === 'snow';
+  const sky = hole.world === 'sky';
+  const steep = snow || sky; // donde se empina asoma la piedra
   const edged = hole.mesa && !snow; // la meseta se corta en el borde; la montaña sigue
   const u = {
     uDark: { value: dark }, uRock: { value: kit.roca ?? null },
     uA: { value: tex.a }, uB: { value: tex.b }, uBox: { value: tex.box }, uGrass: { value: kit.grass }, uSand: { value: kit.sand }, uFoam: { value: kit.foam }, uTime: air.time,
     uBeach: { value: snow ? -90 : hole.mesa ? 0.9 : hole.beach }, // en las mesetas, una orla de tierra al borde del precipicio
+    ...(tex.road ? { uRoad: { value: tex.road }, uRoadN: { value: new THREE.Vector2(tex.road.image.width, tex.road.image.height) } } : {}),
     uTee: { value: new THREE.Vector2(hole.tee.x, hole.tee.z) },
     uCup: { value: new THREE.Vector2(hole.pin.x, hole.pin.z) },
     ...Object.fromEntries(Object.entries(kit.palette).map(([k, c]) => [`c_${k}`, { value: v3(c) }])),
@@ -106,7 +174,7 @@ export function terrain(hole: Hole, tex: Fields, kit: Kit, dark = 0): { group: T
   // La pieza donde está el Hoyo lleva un agujero de verdad; el resto no paga ese recorte.
   const groundMat = (cup: boolean): THREE.MeshLambertMaterial => {
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    mat.customProgramCacheKey = () => `golf-ground${cup ? '-cup' : ''}${hole.mesa ? '-mesa' : ''}${snow ? '-snow' : ''}`;
+    mat.customProgramCacheKey = () => `golf-ground${cup ? '-cup' : ''}${hole.mesa ? '-mesa' : ''}${snow ? '-snow' : sky ? `-sky-${!!tex.road}-${!!hole.def.walled}` : ''}`;
     // Alfa 0 en el pase de normales: la tinta no marca las lomas del propio terreno, solo lo que está parado encima.
     const inkless = new THREE.MeshNormalMaterial({ transparent: true, opacity: 0, blending: THREE.NoBlending });
     mat.userData.inkNormal = inkless;
@@ -123,10 +191,10 @@ export function terrain(hole: Hole, tex: Fields, kit: Kit, dark = 0): { group: T
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
       VARYING_W(sh);
-      if (snow) sh.vertexShader = 'varying vec3 vUp;\n' + sh.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvUp = objectNormal;');
+      if (steep) sh.vertexShader = 'varying vec3 vUp;\n' + sh.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvUp = objectNormal;');
       sh.fragmentShader =
-        `${snow ? `varying vec3 vUp; uniform float uDark; uniform sampler2D uRock;${low ? '' : AURORA}
-` : ''}varying vec3 vW; uniform sampler2D uA, uB, uGrass, uSand, uFoam; uniform vec4 uBox; uniform vec2 uTee, uCup; uniform float uTime, uBeach;
+        `${steep ? `varying vec3 vUp; uniform float uDark; uniform sampler2D uRock;${low || sky ? '' : AURORA}
+` : ''}varying vec3 vW; uniform sampler2D uA, uB, uGrass, uSand, uFoam; uniform vec4 uBox; uniform vec2 uTee, uCup; uniform float uTime, uBeach;${tex.road ? ' uniform sampler2D uRoad; uniform vec2 uRoadN;' : ''}
 uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
 ` +
         sh.fragmentShader.replace(
@@ -152,6 +220,7 @@ uniform vec3 ${Object.keys(kit.palette).map((k) => `c_${k}`).join(', ')};
   ${DRIFT} * mix(vec3(1.0), grain, 0.30);
   float glint = fract(sin(dot(floor(P * 6.0), vec2(12.99, 78.23))) * 43758.5);
   c += vec3(0.9) * step(0.9965, glint) * (1.0 - smoothstep(0.05, 0.16, aa)) * step(0.55, fract(glint * 311.0 + uTime * 0.15));` : 'vec3 c = c_rough * tone * mix(vec3(1.0), blades, 0.85);'}
+  ${sky ? GARDEN(!!tex.road) : ''}
   // Arena: el pasto la muerde en flecos y le hace sombra al borde
   float e = F.x + uBeach + (n - 0.5) * 2.4 + (blade.g - 1.0) * 1.5;
   vec3 sand = c_sand * mix(vec3(0.95, 0.96, 1.0), vec3(1.03, 1.0, 0.95), n2) * mix(vec3(1.0), grain, 0.95);
@@ -195,8 +264,11 @@ ${STONE}
       c = mix(c, ice, IN(rim));
     }
   }` : ''}
+  ${sky ? `${SKY_STONE}
+  ${hole.def.walled ? ASHLAR : ''}
+  ${CLOUD_RIVER}` : ''}
   // Orilla del arroyo: el pasto se deshace en una franja angosta de arena mojada
-  if (${snow ? 'false' : 'S.r < 4.0 && F.x < 0.0'}) {
+  if (${steep ? 'false' : 'S.r < 4.0 && F.x < 0.0'}) {
     float bank = S.r - 1.5 + (n - 0.5) * 2.2 + (blade.g - 1.0) * 1.3;
     c *= 1.0 - 0.30 * IN(bank - 0.7);
     c = mix(c, c_sand * mix(vec3(0.70, 0.66, 0.62), vec3(0.93), smoothstep(-1.4, 0.1, bank)) * mix(vec3(1.0), grain, 0.9), IN(bank));
@@ -273,6 +345,11 @@ ${STONE}
               if (snow && hole.normal(x, z, n).y < 0.88) { // en la pared, fino solo al lado del corredor
                 const near = Math.min(land, hole.field('land', x + 8, z), hole.field('land', x - 8, z), hole.field('land', x, z + 8), hole.field('land', x, z - 8));
                 if (near < (low ? -10 : 0)) need(low || near > -24 ? 2 : 1, true);
+              }
+              if (sky) {
+                need(1, hole.field('path', x, z) < (low ? 1 : 4));
+                need(1, hole.wall(x, z) < 5);
+                need(2, hole.field('path', x, z) < 10 || (land < 4 && hole.normal(x, z, n).y < 0.94));
               }
               need(2, hole.field('ice', x, z) < 8 || green < 14 || tee < 20 || hole.field('bunker', x, z) < 4 || hole.field('stream', x, z) < 12 || hole.field('fairway', x, z) < (low ? 0 : 14));
             }

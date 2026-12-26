@@ -258,7 +258,7 @@ export function toLine(hole: Hole, x: number, z: number): number {
   return best;
 }
 // Dónde crece cada cosa: solo sobre el pasto. En la playa no hay más plantas que las palmeras. `keep`: lugares ocupados.
-export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; z: number; r: number }[]): Spot[] {
+export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; z: number; r: number }[], road: ((x: number, z: number) => number) | null = null): Spot[] {
   const r = random(seed + 7);
   const out: Spot[] = [];
   const k = low ? 0.45 : 1;
@@ -266,7 +266,7 @@ export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; 
   const GRASS = 1.7; // el borde dibujado ondula: desde acá es pasto seguro
   // `room`: m libres hasta la calle; el green y la salida piden más.
   const free = (x: number, z: number, room: number): boolean =>
-    inland(x, z) > GRASS && hole.field('fairway', x, z) > room && hole.field('green', x, z) > room + 4.5 && hole.field('bunker', x, z) > 1.6 && hole.field('stream', x, z) > 1.8 &&
+    inland(x, z) > GRASS && hole.field('fairway', x, z) > room && (!road || road(x, z) > 0.7) && hole.field('green', x, z) > room + 4.5 && hole.field('bunker', x, z) > 1.6 && hole.field('stream', x, z) > 1.8 && hole.field('path', x, z) > 2.2 && (hole.world !== 'sky' || hole.normal(x, z, { x: 0, y: 1, z: 0 }).y > 0.86) &&
     Math.hypot(x - hole.tee.x, z - hole.tee.z) > 8 + room && !keep.some((q) => Math.hypot(x - q.x, z - q.z) < q.r);
   const put = (x: number, z: number, kind: Spot['kind'], name: Cell, size: number): void => void out.push({ x, z, r: size * 0.5, kind, cell: name, size, turn: r() * 6.283, tint: 0.9 + 0.2 * r() });
   for (const t of hole.trees) {
@@ -324,7 +324,7 @@ export function layPlants(hole: Hole, seed: number, keep: readonly { x: number; 
       const [a, d] = [r() * 6.283, 1.9 * Math.sqrt(r())];
       const [u, w] = [f + Math.cos(a) * d * 1.5, wide + Math.sin(a) * d];
       const [x, z] = [hole.tee.x + fx * u - fz * w, hole.tee.z + fz * u + fx * w];
-      if (inland(x, z) < GRASS || hole.field('fairway', x, z) < SEMI + 0.7 || hole.field('bunker', x, z) < 2 || hole.field('stream', x, z) < 2 || hole.field('green', x, z) < 7 || keep.some((q) => Math.hypot(x - q.x, z - q.z) < q.r + 0.6)) continue;
+      if (inland(x, z) < GRASS || (road && road(x, z) < 0.7) || hole.field('fairway', x, z) < SEMI + 0.7 || hole.field('bunker', x, z) < 2 || hole.field('stream', x, z) < 2 || hole.field('green', x, z) < 7 || keep.some((q) => Math.hypot(x - q.x, z - q.z) < q.r + 0.6)) continue;
       if (n === 0 && Math.abs(w) > 9) put(x, z, 'bush', flowers ? 'hibisco' : 'redonda', 0.8 + 0.35 * r());
       else put(x, z, 'grass', flowers && n % 3 ? 'flores' : 'pasto', 0.55 + 0.4 * r());
     }
@@ -388,14 +388,15 @@ export function meadow(hole: Hole, tex: Fields, kit: Kit): { mesh: THREE.Mesh; u
   const [ball, mid] = [new THREE.Vector2(1e5, 1e5), new THREE.Vector2()];
   const look = new THREE.Vector3();
   const mat = new THREE.MeshLambertMaterial({ map: kit.leaves, alphaTest: 0.5, side: THREE.DoubleSide });
-  mat.customProgramCacheKey = () => 'golf-meadow';
+  mat.customProgramCacheKey = () => `golf-meadow-${hole.world === 'sky'}-${!!tex.road}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
+      ...(tex.road ? { uRoad: { value: tex.road }, uRoadN: { value: new THREE.Vector2(tex.road.image.width, tex.road.image.height) } } : {}),
       uA: { value: tex.a }, uB: { value: tex.b }, uBox: { value: tex.box }, uFoam: { value: kit.foam }, uTime: air.time, uWind: air.wind,
       uBall: { value: ball }, uMid: { value: mid }, uTeeAt: { value: new THREE.Vector2(hole.tee.x, hole.tee.z) }, uRough: { value: new THREE.Color(kit.palette.rough) },
       uBlade: { value: new THREE.Vector4(...cell('pasto')) }, uBloom: { value: new THREE.Vector4(...cell('flores')) },
     });
-    sh.vertexShader = `attribute vec4 spot; uniform sampler2D uA, uB, uFoam; uniform vec4 uBox, uBlade, uBloom; uniform float uTime; uniform vec3 uWind; uniform vec2 uTeeAt, uBall, uMid; varying vec4 vG; varying vec3 vTone;\n` + sh.vertexShader
+    sh.vertexShader = `${tex.road ? 'uniform sampler2D uRoad; uniform vec2 uRoadN; ' : ''}attribute vec4 spot; uniform sampler2D uA, uB, uFoam; uniform vec4 uBox, uBlade, uBloom; uniform float uTime; uniform vec3 uWind; uniform vec2 uTeeAt, uBall, uMid; varying vec4 vG; varying vec3 vTone;\n` + sh.vertexShader
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nbool flower = spot.w > 0.955;\nvMapUv = (flower ? uBloom.xy : uBlade.xy) + uv * (flower ? uBloom.zw : uBlade.zw);')
       .replace('#include <begin_vertex>', `
   vec2 w = uMid + mod(spot.xy - uMid + ${R.toFixed(1)}, ${(2 * R).toFixed(1)}) - ${R.toFixed(1)};
@@ -407,6 +408,8 @@ export function meadow(hole: Hole, tex: Fields, kit: Kit): { mesh: THREE.Mesh; u
   float eye = length(w - cameraPosition.xz);
   float k = smoothstep(${(-hole.beach - 1).toFixed(1)}, ${(-hole.beach - 2.4).toFixed(1)}, F.x) * smoothstep(${SEMI.toFixed(1)}, ${(SEMI + 1).toFixed(1)}, F.y) * smoothstep(2.9, 4.4, F.z) * smoothstep(0.5, 1.2, F.w) * smoothstep(0.6, 1.8, S.r) * smoothstep(4.4, 5.4, length(w - uTeeAt));
   k *= (1.0 - smoothstep(${(R * 0.7).toFixed(1)}, ${R.toFixed(1)}, length(w - uMid))) * smoothstep(0.8, 1.8, eye) * mix(0.12, 1.0, smoothstep(0.35, 2.2, length(w - uBall)));
+  ${hole.world === 'sky' ? 'k *= 1.0 - smoothstep(0.45, 0.62, length(vec2(texture2D(uB, fuv + vec2(1.5 / uBox.z, 0.0)).b, texture2D(uB, fuv + vec2(0.0, 1.5 / uBox.w)).b) - S.b) / 1.5); // en la piedra no crece' : ''}
+  ${tex.road ? 'k *= smoothstep(-0.2, 0.6, texture2D(uRoad, ((w - uBox.xy) * 0.5 + 0.5) / uRoadN).r);' : ''}
   float tall = (0.13 + 0.13 * spot.z * spot.z) * (flower ? 1.35 : 1.0) * k;
   float a = spot.z * 40.0;
   vec3 p = position; p.xz = mat2(cos(a), sin(a), -sin(a), cos(a)) * p.xz * 1.7;

@@ -4,7 +4,8 @@ import { air, shared } from '../beach/kit';
 import { hour } from './light';
 
 let clouds: THREE.Texture | null = null;
-export function canyonSky(dusk: number, sunTurn: number): THREE.Mesh {
+// `tone`: los colores de otra Pista; `stars`: cuánto asoman; `lift`: a qué altura está el disco, en radianes.
+export function canyonSky(dusk: number, sunTurn: number, { tone = hour, stars = dusk, lift = 0.13 - 0.1 * dusk } = {}): THREE.Mesh {
   if (!clouds) {
     clouds = shared(new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}models/golf/nubes.webp`));
     clouds.wrapS = THREE.RepeatWrapping;
@@ -12,10 +13,10 @@ export function canyonSky(dusk: number, sunTurn: number): THREE.Mesh {
     clouds.minFilter = THREE.LinearFilter;
   }
   const a = (sunTurn * Math.PI) / 180;
-  const [el, flat] = [Math.sin(0.13 - 0.1 * dusk), Math.cos(0.13 - 0.1 * dusk)]; // el disco se ve más abajo que de donde viene la luz
+  const [el, flat] = [Math.sin(lift), Math.cos(lift)]; // el disco se ve más abajo que de donde viene la luz
   const u = {
-    uClouds: { value: clouds }, uTime: air.time, uSun: { value: new THREE.Vector3(-Math.sin(a) * flat, el, -Math.cos(a) * flat) }, uDusk: { value: dusk },
-    ...Object.fromEntries((['zenith', 'high', 'low', 'horizon', 'sun', 'cloudLit', 'cloudMid', 'cloudDark'] as const).map((k) => [`c_${k}`, { value: hour(k, dusk) }])),
+    uClouds: { value: clouds }, uTime: air.time, uSun: { value: new THREE.Vector3(-Math.sin(a) * flat, el, -Math.cos(a) * flat) }, uDusk: { value: stars },
+    ...Object.fromEntries((['zenith', 'high', 'low', 'horizon', 'sun', 'cloudLit', 'cloudMid', 'cloudDark'] as const).map((k) => [`c_${k}`, { value: tone(k, dusk) }])),
   };
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false, uniforms: u,

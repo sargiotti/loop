@@ -112,7 +112,7 @@ export function shrubs(kit: Kit, list: readonly { x: number; y: number; z: numbe
   return [m];
 }
 let shapes: { trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry; wood: THREE.MeshLambertMaterial; leaf: THREE.MeshLambertMaterial } | null = null;
-export function trees(kit: Kit, list: readonly Tree[], seed: number, autumn = 0.55): THREE.InstancedMesh[] {
+export function trees(kit: Kit, list: readonly Tree[], seed: number, autumn = 0.55, tints = { warm: TINTS.slice(2, 5), cool: [TINTS[0], TINTS[1], TINTS[5]] }): THREE.InstancedMesh[] {
   const s = getShapes(kit);
   const c = new THREE.Color();
   return blocks(list).flatMap((group, b) => {
@@ -130,8 +130,8 @@ export function trees(kit: Kit, list: readonly Tree[], seed: number, autumn = 0.
       o.scale.setScalar(t.r * 1.08);
       o.updateMatrix();
       d.setMatrixAt(i, o.matrix);
-      const pick = r() < autumn ? 2 + Math.floor(r() * 3) : [0, 1, 5][Math.floor(r() * 3)];
-      d.setColorAt(i, c.set(TINTS[pick]).multiplyScalar(1.05 + 0.12 * r()));
+      const from = r() < autumn ? tints.warm : tints.cool;
+      d.setColorAt(i, c.set(from[Math.floor(r() * from.length)]).multiplyScalar(1.05 + 0.12 * r()));
     });
     [a.name, d.name] = ['troncos', 'copas'];
     a.receiveShadow = true;

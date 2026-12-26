@@ -69,7 +69,7 @@ export function peaks(list: readonly Peak[], hour: number, seed: number): THREE.
 }
 
 // Mar de nubes: lomas redondas que se mueven apenas, con la luz por arriba y la sombra lila en los huecos.
-export function cloudSea(hole: Hole, kit: Kit, hour: number): THREE.Mesh {
+export function cloudSea(hole: Hole, kit: Kit, hour: number, tone = { lit: night('cloud', hour), dark: night('cloudDark', hour), fog: night('low', hour).lerp(night('horizon', hour), 0.45), cut: 0 }): THREE.Mesh {
   const n = low ? 60 : 130;
   const g = new THREE.PlaneGeometry(2600, 2600, n, n).rotateX(-Math.PI / 2);
   // Más fino cerca del Hoyo
@@ -102,7 +102,7 @@ void main() {
   vec3 A = billow((q + bend) / 64.0);
   ${low ? 'vec3 B = vec3(0.0, 0.0, 0.5);' : 'vec3 B = billow((q + bend * 0.7) / 23.0);'}
   vec3 n = normalize(vec3(A.x + 0.55 * B.x, 0.55 + 0.5 * A.z, A.y + 0.55 * B.y));
-  float lit = dot(n, uSun) * 0.62 + A.z * 0.34 + B.z * 0.20 + (vH - 0.5) * 0.9;
+  float lit = dot(n, uSun) * 0.62 + A.z * 0.34 + B.z * 0.20 + (vH - 0.5) * 0.9 - ${tone.cut.toFixed(2)};
   float far = 1.0 - smoothstep(260.0, 900.0, vFogDepth);
   vec3 mid = mix(cDark, cLit, 0.60);
   vec3 c = mix(mix(cDark, mid, 0.35), mid, smoothstep(0.16, 0.34, lit));
@@ -112,7 +112,7 @@ void main() {
   #include <colorspace_fragment>
 }`,
   });
-  Object.assign(mat.uniforms, { uTime: air.time, uNoise: { value: kit.foam }, cLit: { value: night('cloud', hour) }, cDark: { value: night('cloudDark', hour) }, cFog: { value: night('low', hour).lerp(night('horizon', hour), 0.45) }, uSun: { value: SUN } });
+  Object.assign(mat.uniforms, { uTime: air.time, uNoise: { value: kit.foam }, cLit: { value: tone.lit }, cDark: { value: tone.dark }, cFog: { value: tone.fog }, uSun: { value: SUN } });
   const m = new THREE.Mesh(g, mat);
   m.position.set(hole.x0 + hole.nx / 2, 2, hole.z0 + hole.nz / 2);
   m.name = 'nubes';

@@ -26,7 +26,7 @@ import { createHoledFx } from './render/holed-fx';
 import { createClubView } from './render/club-view';
 import { createGolfer } from './render/golfer';
 import type { Mood } from './render/golfer';
-import { createGolfCamera } from './render/camera';
+import { createGolfCamera, followPath } from './render/camera';
 import { createRivals } from './render/rivals';
 import { createResolution } from './render/resolution';
 import { celLight } from './render/cel';
@@ -224,7 +224,7 @@ export function startGolf(root: HTMLElement): void {
     const was = overhead && aim ? { x: viewBase().x + pan.x, z: viewBase().z + pan.z } : null;
     aim = preview(s, heading, club, 1, top, side);
     if (was) holdView(was.x, was.z);
-    if (world) marks.aim(aim, s.hole, world.ground, putting());
+    if (world) marks.aim(aim, s.hole, aim ? floorAt(aim.y) : world.ground, putting());
     refreshHud();
     showGrid();
   }
@@ -444,7 +444,7 @@ export function startGolf(root: HTMLElement): void {
     lost = holedCut = false;
     brink = null;
     go('flight');
-    if (world) marks.aim(meant, s.hole, world.ground, putt, true);
+    if (world) marks.aim(meant, s.hole, meant ? floorAt(meant.y) : world.ground, putt, true);
     hud.playing(false);
     hud.tip(done ? trickName(done) : j.quality === 'perfect' ? '' : t(x > 0 ? 'golfEarly' : 'golfLate'), done);
     refreshHud();
@@ -540,6 +540,11 @@ export function startGolf(root: HTMLElement): void {
     else if (e.kind === 'pole') audio.play('pole', clamp(e.speed / 14, 0.3, 1));
     else if (e.kind === 'lip') audio.play('pole', 0.3, 0.7);
     else if (e.kind === 'cup') audio.play('cup', 1);
+    else if (e.kind === 'ring') {
+      audio.play('ring', 0.9);
+      world?.flare();
+    } else if (e.kind === 'cloud') audio.play('cloud', 0.75);
+    else if (e.kind === 'bell') audio.play('bell', clamp(0.45 + e.speed / 30, 0.5, 1));
   }
   function landed(): void {
     if (!s) return;
@@ -673,7 +678,7 @@ export function startGolf(root: HTMLElement): void {
     const next = startHole(hole, seed + i);
     if (from?.hole === i && from.now > 0 && from.ball) {
       const [x, z] = from.ball;
-      Object.assign(next.ball, { x, z, y: hole.height(x, z) + BALL_R, mode: 'rest' });
+      Object.assign(next.ball, { x, z, y: hole.floor(x, z) + BALL_R, mode: 'rest' });
       Object.assign(next, { strokes: from.now, from: { x, z } });
     }
     loading.chips([`${t('golfPar')} ${def.par}`, `${hole.length} y`, `${t('golfWind')} ${next.wind.speed} m/s`]);
@@ -757,13 +762,15 @@ export function startGolf(root: HTMLElement): void {
   }
   const pinFrom = (): number => (s ? Math.hypot(s.hole.pin.x - s.from.x, s.hole.pin.z - s.from.z) : 0);
 
+  // El suelo que se ve, o el puente si está justo abajo de `y`.
+  const floorAt = (y: number) => (x: number, z: number): number => Math.max(world!.ground(x, z), s!.hole.decks.length ? s!.hole.deck(x, z, y) : -Infinity);
   // ---- cámara ------------------------------------------------------------------------------------------------
   function frameCamera(dt: number): void {
     if (!s) return;
     const { hole } = s;
     const f = (a: number, forward: number, right: number): [number, number] => [Math.sin(a) * forward + Math.cos(a) * right, -Math.cos(a) * forward + Math.sin(a) * right];
     const b = shown;
-    const ground = Math.max(0, hole.height(b.x, b.z));
+    const ground = Math.max(0, hole.floor(b.x, b.z, b.y));
     if (phase === 'intro') {
       // De la bandera a la salida, por la ruta.
       const pts = [hole.pin, ...[...hole.def.route].reverse().map(([x, y]) => ({ x: x * YARD, z: -y * YARD })), hole.tee].map((p) => ({ x: p.x, z: p.z, y: Math.max(0, hole.height(p.x, p.z)) }));
@@ -832,7 +839,7 @@ export function startGolf(root: HTMLElement): void {
     // Bajita y casi quieta: quien pegó termina el movimiento abajo y la pelota se va achicando arriba.
     const tall = camera.aspect < 1;
     const [ox0, oz0] = f(heading, tall ? -7.4 : -6.6, tall ? 0.2 : 0.8);
-    const stood = [s.from.x + ox0, hole.height(s.from.x, s.from.z) + 1.75, s.from.z + oz0] as const;
+    const stood = [s.from.x + ox0, hole.floor(s.from.x, s.from.z) + 1.75, s.from.z + oz0] as const;
     const away = Math.hypot(b.x - stood[0], b.z - stood[2]);
     const turned = out * (tall ? 0.85 : 0.6); // si sale torcida gira un poco, pero sin perder de vista a quien pegó
     const seen = [b.x - Math.cos(heading) * turned, b.y - away * (tall ? 0.15 : 0.17) * smooth(0, 0.6, ball.t), b.z - Math.sin(heading) * turned] as const;
@@ -865,6 +872,17 @@ export function startGolf(root: HTMLElement): void {
       brink ??= [camera.position.x, camera.position.y, camera.position.z];
       cam.want(brink, [b.x, brink[1] + (b.y - brink[1]) * 0.5, b.z]);
       cam.update(dt, hole, 3, 6, 46);
+      return;
+    }
+    // Subida a un río de nube, o bajando por un caminito: de atrás y por arriba, así los bordes no la tapan.
+    if (ball.mode === 'ride' || (ball.mode === 'roll' && hole.chutes.length && hole.surface(b.x, b.z) === 'path' && Math.hypot(ball.vx, ball.vz) > 1.5)) {
+      const way = Math.atan2(ball.vx, -ball.vz);
+      const [ox, oz] = f(way, -8, 0);
+      const [lx, lz] = f(way, 5, 0);
+      const path = followPath(ball.mode === 'ride' ? hole.flumes.map((q) => q.pts) : hole.chutes, b, 8, 5);
+      if (path) cam.want([path[0][0], Math.max(path[0][1], b.y) + 3.8, path[0][2]], path[1]);
+      else cam.want([b.x + ox, b.y + 3.8, b.z + oz], [b.x + lx, b.y, b.z + lz]);
+      cam.update(dt, hole, 4, 5, 52);
       return;
     }
     const h = Math.max(0, b.y - ground);
@@ -1007,9 +1025,10 @@ export function startGolf(root: HTMLElement): void {
     const scenePhase = phase as Phase;
     if (scenePhase !== 'card' && scenePhase !== 'club' && scenePhase !== 'loading') {
       const over = s.strokes - s.hole.def.par;
+      const floor = floorAt(Infinity);
       golfer.update(dt, time, {
-        phase: scenePhase, clock, s: club0, club, heading, at: { x: stand.x, y: world.ground(stand.x, stand.z), z: stand.z },
-        ball: shown, pin: s.hole.pin, camera: camera.position, mood: (over < 0 ? 'great' : over === 0 ? 'good' : 'bad') as Mood, sorry: lost, ground: world.ground,
+        phase: scenePhase, clock, s: club0, club, heading, at: { x: stand.x, y: floor(stand.x, stand.z), z: stand.z },
+        ball: shown, pin: s.hole.pin, camera: camera.position, mood: (over < 0 ? 'great' : over === 0 ? 'good' : 'bad') as Mood, sorry: lost, ground: floor,
       });
     }
 
@@ -1024,7 +1043,7 @@ export function startGolf(root: HTMLElement): void {
     // Mientras vuela, las aspas van con el reloj de la pelota: lo que se ve es lo que la frena.
     s.clock = phase === 'flight' && moving(s.ball) ? s.ball.at + s.ball.t + acc : s.clock + dt;
     world.update(time, camera, s.ball, s.clock);
-    marks.update({ ball: s.ball, ...shown }, s.hole, world.ground, camera, time, putting());
+    marks.update({ ball: s.ball, ...shown }, s.hole, floorAt(shown.y), camera, time, putting());
     // El viento se ve al apuntar y, más tenue, con la pelota en el aire. En el green no cuenta, y durante el swing no nacen trazos: distraerían.
     const airy = !putting() && phase !== 'holed' && phase !== 'card';
     gusts.update(dt, time, camera, world.ground, airy && phase !== 'swing' && phase !== 'settle', !airy ? 0 : phase === 'flight' ? 0.5 : 1);
@@ -1087,7 +1106,7 @@ export function startGolf(root: HTMLElement): void {
     (window as unknown as { __golf: unknown }).__golf = {
       get s() { return s; }, get phase() { return phase; }, get aim() { return aim; }, get pan() { return pan; }, get shots() { return s?.strokes; }, ballAt: marks.ball.position, audio, scene, camera, renderer, ink, rivals, tap,
       wind(speed: number, angle: number) { if (s && world) { s.wind = { speed, angle, x: Math.sin(angle) * speed, z: -Math.cos(angle) * speed }; world.setWind(angle, speed); gusts.set(angle, speed); refreshHud(); } },
-      place(x: number, z: number) { if (s) { Object.assign(s.ball, { x, z, y: s.hole.height(x, z) + BALL_R, mode: 'rest' }); nextShot(true); } },
+      place(x: number, z: number) { if (s) { Object.assign(s.ball, { x, z, y: s.hole.floor(x, z) + BALL_R, mode: 'rest' }); nextShot(true); } },
     };
   }
   requestAnimationFrame(frame);

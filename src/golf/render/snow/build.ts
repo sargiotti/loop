@@ -35,7 +35,7 @@ function loadSnow(): Promise<Kit & { roca: THREE.Texture }> {
 
 interface Glow { x: number; y: number; z: number; size: number }
 // Resplandor tibio: una mancha de luz que siempre mira a la cámara.
-function glows(list: readonly Glow[], power: number): THREE.Mesh {
+export function glows(list: readonly Glow[], power: number): THREE.Mesh {
   const g = new THREE.InstancedBufferGeometry();
   const quad = new THREE.PlaneGeometry(1, 1);
   g.index = quad.index;

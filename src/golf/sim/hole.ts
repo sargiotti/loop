@@ -2,13 +2,13 @@
 // y hacia la bandera), y de ahí salen una grilla de distancias a cada zona y otra de alturas. La simulación y el dibujo leen lo mismo.
 // Mundo: metros, x a la derecha, z = -y (hacia adelante es -z).
 export const YARD = 0.9144;
-export type Surface = 'tee' | 'green' | 'fringe' | 'fairway' | 'semi' | 'rough' | 'bunker' | 'sand' | 'ice' | 'stream' | 'water';
+export type Surface = 'tee' | 'green' | 'fringe' | 'fairway' | 'semi' | 'rough' | 'bunker' | 'sand' | 'ice' | 'path' | 'stream' | 'water';
 
 export type Shape = { tube: readonly (readonly [x: number, y: number, r: number])[] } | { oval: readonly [x: number, y: number, a: number, b: number, rot: number] };
 export interface HoleDef {
   id: string;
   par: number;
-  world?: 'snow'; // qué lugar es, si no es la playa ni el cañón
+  world?: 'snow' | 'sky'; // qué lugar es, si no es la playa ni el cañón
   seed: number;
   tee: readonly [x: number, y: number];
   teeRise: number; // m del lugar de salida sobre el mar
@@ -23,10 +23,19 @@ export interface HoleDef {
   crag?: number; // m de alto de la pared antes de volverse ladera
   edge?: number; // m en que el corredor se une con el lugar: pocos = pared a pique, muchos = loma suave
   cuts?: readonly { shape: Shape; to: number }[]; // grietas que bajan hasta esa altura
+  gulfs?: readonly Shape[]; // vacíos que muerden la tierra: golfos y gargantas sin fondo
+  // Pliegues suaves a lo largo de una línea (h en metros, `r` en yardas hasta donde se siente): con h > 0 un lomo que desvía la pelota, con h < 0 una canaleta que la junta.
+  // `flat`: medio ancho de la parte plana, para caminar por arriba
+  folds?: readonly { path: readonly (readonly [x: number, y: number, h: number])[]; r: number; flat?: number }[];
+  walled?: boolean; // lo empinado se ve como muralla de sillares, no como roca
   ridges?: readonly { shape: Shape; h: number }[]; // paredes de piedra sueltas, h en metros sobre el suelo
   movers?: readonly Mover[]; // lo que se pasea a ritmo fijo y desvía la pelota
   ice?: readonly { shape: Shape; rise: number; out?: Shape }[]; // lagos y ríos congelados: planos y a su altura, la pelota patina. `out`: una isla en el medio
   mills?: readonly Mill[]; // molinos que giran a ritmo fijo: las aspas frenan la pelota
+  rings?: readonly Ring[]; // aros en el aire: la pelota que pasa por adentro gana velocidad y pica más alto
+  peaks?: readonly { at: readonly [x: number, y: number]; r: number; h: number }[]; // montañas sobre el terreno: radio al pie (yardas) y alto (m)
+  decks?: readonly Deck[];
+  chutes?: readonly Chute[]; // caminitos que bajan de una cima: llevan la pelota rodando hasta el final
   fairway: readonly Shape[];
   green: Shape;
   greenRise: number; // m sobre el mar
@@ -40,14 +49,22 @@ export interface HoleDef {
   trees: readonly (readonly [x: number, y: number, count: number, spread: number])[];
   pillars?: readonly (readonly [x: number, y: number, h: number])[]; // columnas de piedra, h en metros: la pelota rebota
   blocks?: readonly Block[]; // lo que choca de la pieza propia del Hoyo
+  solids?: readonly Block[]; // lo mismo, para los edificios de alrededor: se suman al final y no corren los árboles de lugar
 }
 // Cilindro parado, en metros sobre el pie de la pieza; con `base`, cuelga en el aire; con `own`, está suelto y apoya en su propio suelo.
 // La arena y las hojas casi no devuelven.
-export interface Block { at: readonly [x: number, y: number]; r: number; h: number; base?: number; of?: Stuff; own?: boolean }
-export type Stuff = 'stone' | 'sand' | 'tree';
+export interface Block { at: readonly [x: number, y: number]; r: number; h: number; to?: number; base?: number; of?: Stuff; own?: boolean } // `to`: altura fija de arriba, en vez de `h` desde el suelo
+export type Stuff = 'stone' | 'sand' | 'tree' | 'bell';
 export interface Mill { at: readonly [x: number, y: number]; turn: number; size: number; every: number } // turn: grados hacia donde miran las aspas (0 = a la salida); every: s por vuelta
+// Aro: centro a `h` metros (misma altura que las mesetas), `r` en metros, `turn` en grados hacia donde mira (0 = a la bandera). Con `to` va y viene hasta ahí cada `every` segundos.
+export interface Ring { at: readonly [x: number, y: number]; h: number; r: number; turn: number; to?: readonly [x: number, y: number, h: number]; every?: number }
+// Caminito: puntos de la cima hacia abajo, con su altura en m. Arriba hay una hoya de `bowl` yardas que junta la pelota; `r`: medio ancho en yardas.
+// Con `air` no está tallado en el suelo: es un río de nube que vuela, cruza por arriba de lo que haya y también puede subir. La pelota que le cae encima viaja
+// hasta la punta y sale con `out` m/s.
+export interface Chute { path: readonly (readonly [x: number, y: number, h: number])[]; r?: number; bowl?: number; air?: boolean; out?: number }
+export interface Deck { path: readonly (readonly [x: number, y: number, h: number])[]; r: number } // puente: se juega arriba y se pasa por abajo; `r`: medio ancho en yardas
 // Recorrido en yardas. Sin altura es una vuelta cerrada por el suelo; con altura (m) es un cable de torre a torre. `every`: s que tarda en hacerlo entero.
-export interface Mover { kind: 'pinguino' | 'gondola'; path: readonly (readonly [x: number, y: number, h?: number])[]; every: number; count?: number }
+export interface Mover { kind: 'pinguino' | 'gondola' | 'islote'; path: readonly (readonly [x: number, y: number, h?: number])[]; every: number; count?: number }
 export interface Walker { kind: Mover['kind']; pts: { x: number; y: number; z: number }[]; every: number; late: number; r: number; h: number } // late: 0..1 de la vuelta
 export interface Tree { x: number; z: number; y: number; h: number; r: number; turn: number } // r: radio de la copa
 export interface Hole {
@@ -55,10 +72,11 @@ export interface Hole {
   length: number; // yardas de la salida a la bandera, por la ruta
   beach: number; // m de arena desde la orilla
   mesa: boolean; // el borde es un precipicio y abajo pasa el río
-  world: 'beach' | 'canyon' | 'snow';
+  world: 'beach' | 'canyon' | 'snow' | 'sky';
+  abyss: number; // m: más abajo de esto, la pelota que cayó al vacío ya está perdida
   x0: number; z0: number; nx: number; nz: number; // grilla de 1 m
   heights: Float32Array;
-  fields: Record<'land' | 'fairway' | 'green' | 'bunker' | 'stream' | 'ice', Float32Array>; // m al borde (negativo = adentro)
+  fields: Record<'land' | 'fairway' | 'green' | 'bunker' | 'stream' | 'ice' | 'path', Float32Array>; // m al borde (negativo = adentro)
   tee: { x: number; y: number; z: number };
   pin: { x: number; y: number; z: number };
   trees: Tree[];
@@ -66,6 +84,14 @@ export interface Hole {
   blocks: { x: number; z: number; r: number; base: number; top: number; of: Stuff }[];
   mills: { x: number; y: number; z: number; foot: number; turn: number; size: number; every: number }[]; // y: altura del eje
   movers: Walker[];
+  rings: { x: number; y: number; z: number; r: number; nx: number; nz: number; to?: { x: number; y: number; z: number }; every: number }[]; // nx, nz: hacia dónde mira
+  decks: { pts: { x: number; y: number; z: number }[]; r: number }[];
+  wall(x: number, z: number): number; // m hasta la muralla más cercana
+  floor(x: number, z: number, y?: number): number; // el piso, contando el puente que está abajo de `y`
+  deck(x: number, z: number, y: number): number; // altura del puente que está justo abajo de `y`; -Infinity si no hay
+  flumes: { pts: { x: number; y: number; z: number }[]; r: number; out: number }[]; // ríos de nube que vuelan
+  chutes: { x: number; y: number; z: number }[][]; // el medio de cada caminito, de la cima hacia abajo
+  base(x: number, z: number): number; // altura de la meseta, sin lomas ni montañas
   blockY: number; // el pie de la pieza que choca: el punto más bajo donde apoya
   streamPath: { x: number; y: number; z: number; r: number }[]; // de arriba hacia el mar, a nivel del agua
   height(x: number, z: number): number;
@@ -87,6 +113,8 @@ const OUT = 33; // m que se puede jugar montaña adentro
 export const REACH = 520; // m de montaña alrededor del Hoyo
 const FAR = 60;
 const DEEP = -0.5; // m: fondo del cañón, bajo el río
+const CHUTE = 2.3; // yardas del medio al borde de un caminito
+const FALL = 26; // m que se ve caer la pelota bajo la isla más baja
 export const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 export const smooth = (a: number, b: number, v: number): number => {
   const u = clamp((v - a) / (b - a), 0, 1);
@@ -116,7 +144,7 @@ function noise2(seed: number): (x: number, y: number) => number {
 
 // Curva suave por los puntos de un tubo, en metros del mundo.
 type Path = { x: number; z: number; r: number }[];
-function smoothPath(pts: readonly (readonly [number, number, number])[], per = 10): Path {
+export function smoothPath(pts: readonly (readonly [number, number, number])[], per = 10): Path {
   const p = [pts[0], ...pts, pts[pts.length - 1]].map((q, i, a) =>
     i === 0 ? a[1].map((v, k) => 2 * v - a[2][k]) : i === a.length - 1 ? a[i - 1].map((v, k) => 2 * v - a[i - 2][k]) : [...q],
   );
@@ -135,22 +163,51 @@ function smoothPath(pts: readonly (readonly [number, number, number])[], per = 1
   out.push({ x: l[0] * YARD, z: -l[1] * YARD, r: l[2] * YARD });
   return out;
 }
-// Distancia al borde de un tubo; `near` devuelve en qué parte del recorrido (0..1).
-function tubeDistance(path: Path, x: number, z: number, near?: { u: number }): number {
-  let best = FAR * 4;
-  for (let i = 0; i < path.length - 1; i++) {
-    const a = path[i];
-    const b = path[i + 1];
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-    const d = Math.hypot(x - a.x - dx * t, z - a.z - dz * t) - mix(a.r, b.r, t);
-    if (d < best) {
-      best = d;
-      if (near) near.u = (i + t) / (path.length - 1);
-    }
+// Qué tan lejos queda, como mínimo, la caja que encierra una curva: 0 si el punto está adentro.
+interface Box { xa: number; xb: number; za: number; zb: number }
+function boxOf(path: Path, from = 0, to = path.length - 1, wide = false): Box {
+  const b = { xa: Infinity, xb: -Infinity, za: Infinity, zb: -Infinity };
+  for (let i = from; i <= to; i++) {
+    const { x, z, r } = path[i];
+    const m = wide ? Math.max(0, r) : 0;
+    Object.assign(b, { xa: Math.min(b.xa, x - m), xb: Math.max(b.xb, x + m), za: Math.min(b.za, z - m), zb: Math.max(b.zb, z + m) });
   }
-  return best;
+  return b;
+}
+function boxDistance(b: Box, x: number, z: number): number {
+  const dx = x < b.xa ? b.xa - x : x > b.xb ? x - b.xb : 0;
+  const dz = z < b.za ? b.za - z : z > b.zb ? z - b.zb : 0;
+  return dx || dz ? Math.sqrt(dx * dx + dz * dz) : 0;
+}
+// Distancia al borde de un tubo, si es menor que `best`; `near` devuelve en qué parte del recorrido (0..1).
+// La curva va en tramos con su caja: el que queda más lejos que lo ya encontrado no se mira. Armar un Hoyo pregunta esto millones de veces.
+const RUN = 8;
+type Tube = (x: number, z: number, best?: number, near?: { u: number }) => number;
+function tubeField(path: Path): Tube {
+  const n = path.length - 1;
+  const runs = Array.from({ length: Math.ceil(n / RUN) }, (_, k) => {
+    const [from, to] = [k * RUN, Math.min(n, (k + 1) * RUN)];
+    return { from, to, box: boxOf(path, from, to, true), deep: -Math.max(...path.slice(from, to + 1).map((p) => p.r)) };
+  });
+  return (x, z, best = FAR * 4, near) => {
+    for (const { from, to, box, deep } of runs) {
+      if ((boxDistance(box, x, z) || deep) >= best) continue;
+      for (let i = from; i < to; i++) {
+        const a = path[i];
+        const b = path[i + 1];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        const [ex, ez] = [x - a.x - dx * t, z - a.z - dz * t];
+        const d = Math.sqrt(ex * ex + ez * ez) - mix(a.r, b.r, t);
+        if (d < best) {
+          best = d;
+          if (near) near.u = (i + t) / n;
+        }
+      }
+    }
+    return best;
+  };
 }
 function ovalDistance(o: readonly [number, number, number, number, number], x: number, z: number): number {
   const c = Math.cos((o[4] * Math.PI) / 180);
@@ -164,23 +221,36 @@ function ovalDistance(o: readonly [number, number, number, number, number], x: n
   return k < 1e-4 ? -Math.min(o[2], o[3]) * YARD : ((k - 1) * k) / g; // distancia de primer orden: pareja en todo el borde
 }
 type Field = (x: number, z: number) => number;
-function shapeField(shapes: readonly Shape[]): Field {
-  const fs = shapes.map((s): Field => {
-    if ('oval' in s) return (x, z) => ovalDistance(s.oval, x, z);
-    const path = smoothPath(s.tube);
-    return (x, z) => tubeDistance(path, x, z);
-  });
-  return (x, z) => Math.min(FAR * 4, ...fs.map((f) => f(x, z)));
+export function shapeField(shapes: readonly Shape[]): Field {
+  const fs = shapes.map((s): Tube => ('oval' in s ? (x, z, best = FAR * 4) => Math.min(best, ovalDistance(s.oval, x, z)) : tubeField(smoothPath(s.tube))));
+  return (x, z) => {
+    let best = FAR * 4;
+    for (const f of fs) best = f(x, z, best);
+    return best;
+  };
 }
 
 export function buildHole(def: HoleDef): Hole {
   const rough = noise2(def.seed);
-  const landF = shapeField(def.land);
+  const earth = shapeField(def.land);
+  const gulfF = def.gulfs && shapeField(def.gulfs);
+  const landF: Field = gulfF ? (x, z) => Math.max(earth(x, z), -gulfF(x, z)) : earth;
+  const folds = (def.folds ?? []).map((q) => {
+    const path = smoothPath(q.path.map(([x, y, h]) => [x, y, h / YARD] as const)); // `r` de cada punto lleva la altura
+    return { path, box: boxOf(path), r: q.r * YARD, flat: (q.flat ?? 0) * YARD };
+  });
   const fairF = shapeField(def.fairway);
   const greenF = shapeField([def.green]);
   const bunkF = shapeField(def.bunkers);
   const stream = def.stream && smoothPath(def.stream.tube);
+  const streamF = stream && tubeField(stream);
   const ices = (def.ice ?? []).map((q) => ({ far: shapeField([q.shape]), isle: q.out && shapeField([q.out]), rise: q.rise }));
+  const course = (path: readonly (readonly [number, number, number])[]): { x: number; y: number; z: number }[] => smoothPath(path.map(([x, y, h]) => [x, y, h / YARD] as const)).map((p) => ({ x: p.x, y: p.r, z: p.z }));
+  const decks = (def.decks ?? []).map((q) => ({ pts: course(q.path), r: q.r * YARD }));
+  const chutes = (def.chutes ?? []).filter((q) => !q.air).map((q) => {
+    const path = smoothPath(q.path.map(([x, y, h]) => [x, y, h / YARD] as const)); // `r` lleva la altura
+    return { path, box: boxOf(path), wide: (q.r ?? CHUTE) * YARD, bowl: (q.bowl ?? 7) * YARD };
+  });
   const ridges = (def.ridges ?? []).map((q) => ({ far: shapeField([q.shape]), h: q.h }));
   // Orilla y calle un poco irregulares: sin esto se notan los círculos.
   const edge = (x: number, z: number, k: number): number => (rough(x / 23 + 7, z / 23) * 0.7 + rough(x / 9, z / 9 + 5) * 0.3) * k;
@@ -196,7 +266,7 @@ export function buildHole(def: HoleDef): Hole {
   const nx = Math.ceil(xb + MARGIN) - x0 + 1;
   const nz = Math.ceil(zb + MARGIN) - z0 + 1;
   const make = (): Float32Array => new Float32Array(nx * nz);
-  const fields = { land: make(), fairway: make(), green: make(), bunker: make(), stream: make(), ice: make() };
+  const fields = { land: make(), fairway: make(), green: make(), bunker: make(), stream: make(), ice: make(), path: make() };
   const heights = make();
 
   const [tx, tz] = [def.tee[0] * YARD, -def.tee[1] * YARD];
@@ -228,13 +298,14 @@ export function buildHole(def: HoleDef): Hole {
       return sum / all;
     } };
   });
+  const walls: number[] = [];
   const mesaRise = (x: number, z: number): number => {
-    const d = mesas!.map((m, i) => m.far(x, z) + (def.cliff ? rough(x / 13 + i * 9, z / 13) * 2.6 : 0)); // la pared no es una curva perfecta
-    const least = Math.min(...d);
+    let least = Infinity;
+    for (let i = 0; i < mesas!.length; i++) least = Math.min(least, (walls[i] = mesas![i].far(x, z) + (def.cliff ? rough(x / 13 + i * 9, z / 13) * 2.6 : 0))); // la pared no es una curva perfecta
     const soft = (def.cliff ?? 5) + (def.place ? Math.max(0, least) * 0.7 : 0); // lejos del corredor, un escalón entre dos terrazas se vuelve ladera
     let [sum, all] = [0, 0];
     mesas!.forEach((m, i) => {
-      const w = Math.exp((least - d[i]) / soft);
+      const w = Math.exp((least - walls[i]) / soft);
       if (w < 0.002) return;
       sum += w * m.rise(x, z);
       all += w;
@@ -268,13 +339,13 @@ export function buildHole(def: HoleDef): Hole {
     return mix(sum / all + a * (crest * 26 + rough(x / 37 + 1, z / 37 + 8) * 11) + clamp(f / 26, 0, 1) * rough(x / 15 + 6, z / 15) * 2.4, -18, smooth(REACH - 150, REACH - 20, beyond));
   };
   const streamLevel = (u: number): number => (def.stream ? def.stream.rise * (1 - u) : 0);
-  const cell = { land: 0, fairway: 0, green: 0, bunker: 0, stream: 0, ice: 0 };
+  const cell = { land: 0, fairway: 0, green: 0, bunker: 0, stream: 0, ice: 0, path: 0 };
   const survey = (x: number, z: number): number => {
     const land = landF(x, z) + edge(x, z, 5);
     const fair = fairF(x, z) + edge(x + 40, z, 1.6);
     const green = greenF(x, z);
     const bunk = bunkF(x, z) + edge(x, z + 90, 0.8);
-    const river = stream ? tubeDistance(stream, x, z, near) + edge(x + 90, z, 1.2) : FAR;
+    const river = streamF ? streamF(x, z, FAR * 4, near) + edge(x + 90, z, 1.2) : FAR;
     cell.land = land;
     cell.fairway = fair;
     cell.green = green;
@@ -285,6 +356,23 @@ export function buildHole(def: HoleDef): Hole {
     const calm = mix(1, 0.35, smooth(6, -4, fair));
     y += (rough(x / 38, z / 38) * 1.5 + rough(x / 15 + 3, z / 15) * 0.45) * inland * calm;
     for (const b of def.bumps) y += b[3] * Math.exp(-((x - b[0] * YARD) ** 2 + (z + b[1] * YARD) ** 2) / (b[2] * YARD) ** 2) * (mesas ? 1 : smooth(2, -BEACH, land));
+    for (const { path, box, r, flat } of folds) {
+      if (boxDistance(box, x, z) >= flat + r * 2.5) continue; // hasta acá no llega
+      let [best, h] = [Infinity, 0];
+      for (let i = 0; i < path.length - 1; i++) {
+        const [a, b] = [path[i], path[i + 1]];
+        const [dx, dz] = [b.x - a.x, b.z - a.z];
+        const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        const d = (x - a.x - dx * t) ** 2 + (z - a.z - dz * t) ** 2;
+        if (d < best) [best, h] = [d, mix(a.r, b.r, t)];
+      }
+      const d = Math.max(0, Math.sqrt(best) - flat) / r;
+      if (d < 2.5) y += h * Math.exp(-d * d);
+    }
+    for (const p of def.peaks ?? []) {
+      const u = (Math.hypot(x - p.at[0] * YARD, z + p.at[1] * YARD) / (p.r * YARD)) * (1 + 0.2 * rough(x / 19 + 4, z / 19 + 1));
+      if (u < 1) y += p.h * (1 - u) ** 1.25 * (1 + 0.9 * u * (0.5 - Math.abs(rough(x / 13 + 8, z / 13 + 6)) * 1.6)); // filos y quebradas
+    }
     // Green: plano con caída suave y una onda.
     const g = smooth(13, 0.5, green);
     if (g > 0) {
@@ -318,6 +406,28 @@ export function buildHole(def: HoleDef): Hole {
       const f = q.far(x, z) + edge(x + 5, z + 44, 3);
       if (f < 0) y = Math.max(Math.min(q.to, y), y + f * 5);
     }
+    // Caminito: un canal con los bordes levantados. Arranca en una hoya en la cima y se deshace al llegar abajo.
+    let way = FAR;
+    for (const { path, box, wide, bowl } of chutes) {
+      if (boxDistance(box, x, z) > Math.max(wide * 1.25, bowl) + 6) continue;
+      let [d, h, u] = [Infinity, 0, 0];
+      for (let i = 0; i < path.length - 1; i++) {
+        const [a, b] = [path[i], path[i + 1]];
+        const [dx, dz] = [b.x - a.x, b.z - a.z];
+        const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        const e = Math.hypot(x - a.x - dx * t, z - a.z - dz * t);
+        if (e < d) [d, h, u] = [e, mix(a.r, b.r, t), i + t];
+      }
+      const [first, last] = [path[0], path[path.length - 1]];
+      const pit = Math.hypot(x - first.x, z - first.z);
+      const f = Math.min(d - wide * 1.25, pit - bowl);
+      if (f > 6) continue;
+      const inside = Math.min(h + 0.62 * Math.min(1.25, d / wide) ** 2, first.r + 1.3 * Math.min(1, pit / bowl) ** 2);
+      const gone = u > path.length - 1.01 ? smooth(1.5, 0, Math.hypot(x - last.x, z - last.z)) : 1; // al final se abre
+      y = mix(y, inside, smooth(6, 0, f) * gone);
+      way = Math.min(way, gone > 0.5 ? Math.min(d - wide, pit - bowl * 0.94) : FAR);
+    }
+    cell.path = way;
     // Hielo: plano, con la orilla de nieve que baja hasta él.
     let ice = FAR;
     for (const q of ices) {
@@ -333,6 +443,10 @@ export function buildHole(def: HoleDef): Hole {
       cell.land = Math.max(out, least < Infinity ? (least - 5 - y) * 0.8 : out);
     }
     for (const q of ridges) {
+      if (def.world === 'sky') { // murallas: derechas y parejas
+        y += q.h * smooth(0.1, -1, q.far(x, z));
+        continue;
+      }
       const f = q.far(x, z) + edge(x + 33, z, 2.2);
       if (f < 1) y += q.h * (0.86 + 0.3 * rough(x / 12, z / 12 + 4)) * smooth(1, -2.2, f) + 0.45 * clamp(-f - 1.5, 0, 6); // el lomo es redondo: arriba no queda nada
     }
@@ -342,7 +456,7 @@ export function buildHole(def: HoleDef): Hole {
     for (let i = 0; i < nx; i++) {
       const k = j * nx + i;
       heights[k] = survey(x0 + i, z0 + j);
-      for (const name of ['land', 'fairway', 'green', 'bunker', 'stream', 'ice'] as const) fields[name][k] = cell[name];
+      for (const name of ['land', 'fairway', 'green', 'bunker', 'stream', 'ice', 'path'] as const) fields[name][k] = cell[name];
     }
   }
 
@@ -376,6 +490,8 @@ export function buildHole(def: HoleDef): Hole {
     icy: (x, z) => Math.min(FAR, ...ices.map((q) => Math.max(q.far(x, z), q.isle ? -q.isle(x, z) : -FAR))),
     beach: def.beach ?? (mesas ? 0 : BEACH),
     mesa: !!mesas,
+    abyss: def.world === 'sky' ? Math.min(...def.mesa!.flatMap((h) => (typeof h === 'number' ? h : h.map((q) => q[2])))) - FALL : 7,
+    base: mesas ? mesaRise : () => def.rise,
     world: def.world ?? (mesas ? 'canyon' : 'beach'),
     length: Math.round([def.tee, ...def.route, def.pin].reduce((s, p, i, a) => (i ? s + Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) : 0), 0)),
     tee: { x: tx, y: height(tx, tz), z: tz },
@@ -385,6 +501,24 @@ export function buildHole(def: HoleDef): Hole {
     blocks: [],
     mills: [],
     movers: [],
+    decks,
+    wall: (x, z) => ridges.reduce((d, q) => Math.min(d, q.far(x, z)), Infinity),
+    floor: (x, z, y = Infinity) => (decks.length ? Math.max(height(x, z), hole.deck(x, z, y)) : height(x, z)),
+    deck(x, z, y) {
+      let best = -Infinity;
+      for (const { pts, r } of decks) for (let i = 0; i < pts.length - 1; i++) {
+        const [a, b] = [pts[i], pts[i + 1]];
+        const [dx, dz] = [b.x - a.x, b.z - a.z];
+        const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        if (Math.hypot(x - a.x - dx * t, z - a.z - dz * t) > r) continue;
+        const h = mix(a.y, b.y, t);
+        if (h <= y + 0.9 && h > best) best = h;
+      }
+      return best;
+    },
+    flumes: (def.chutes ?? []).filter((q) => q.air).map((q) => ({ pts: course(q.path), r: (q.r ?? 2.6) * YARD, out: q.out ?? 5 })),
+    chutes: chutes.map((q) => q.path.map((p) => ({ x: p.x, y: p.r, z: p.z }))),
+    rings: (def.rings ?? []).map(({ at: [x, y], h, r, turn, to, every = 8 }) => ({ x: x * YARD, y: h, z: -y * YARD, r, nx: Math.sin((turn * Math.PI) / 180), nz: -Math.cos((turn * Math.PI) / 180), to: to && { x: to[0] * YARD, y: to[2], z: -to[1] * YARD }, every })),
     blockY: Math.min(...(def.blocks ?? []).filter((b) => !b.base && !b.own).map(({ at }) => height(at[0] * YARD, -at[1] * YARD))),
     streamPath: stream ? stream.map((p, i) => ({ ...p, y: streamLevel(i / (stream.length - 1)) })) : [],
     normal(x, z, out) {
@@ -403,6 +537,7 @@ export function buildHole(def: HoleDef): Hole {
       if (land > 0) return 'water';
       const green = field('green', x, z);
       if (green < 0) return 'green';
+      if (field('path', x, z) < 0) return 'path';
       if (field('bunker', x, z) < 0) return 'bunker';
       if (green < 2.6) return 'fringe';
       if (Math.hypot(x - tx, z - tz) < TEE_R) return 'tee';
@@ -411,11 +546,12 @@ export function buildHole(def: HoleDef): Hole {
       return land > -hole.beach ? 'sand' : field('fairway', x, z) < SEMI ? 'semi' : 'rough';
     },
   };
-  for (const { at, r, h, base = 0, of = 'stone', own } of def.blocks ?? []) {
+  const build = ({ at, r, h, to, base = 0, of = 'stone', own }: Block): void => {
     const [x, z] = [at[0] * YARD, -at[1] * YARD];
     const foot = own ? height(x, z) : hole.blockY;
-    hole.blocks.push({ x, z, r, base: foot + base, top: foot + h, of });
-  }
+    hole.blocks.push({ x, z, r, base: foot + base, top: to ?? foot + h, of });
+  };
+  def.blocks?.forEach(build);
   for (const { at, turn, size, every } of def.mills ?? []) {
     const [x, z] = [at[0] * YARD, -at[1] * YARD];
     const foot = height(x, z);
@@ -423,13 +559,14 @@ export function buildHole(def: HoleDef): Hole {
     hole.blocks.push({ x, z, r: 4.1 * size, base: foot, top: foot + 8 * size, of: 'stone' }, { x, z, r: 3.1 * size, base: foot + 8 * size, top: foot + 18.4 * size, of: 'tree' });
   }
   for (const { kind, path, every, count = 1 } of def.movers ?? []) {
-    const cable = path[0][2] !== undefined;
+    const cable = kind === 'gondola';
+    const flying = kind === 'islote'; // da una vuelta por el aire, a su altura
     const line = cable
       ? path.slice(1).flatMap(([x, y, h], i) => Array.from({ length: 24 }, (_, k) => { // cada tramo hace panza
         const [a, u] = [path[i], (k + (i ? 1 : 0)) / (i ? 24 : 23)];
         return { x: mix(a[0], x, u) * YARD, z: -mix(a[1], y, u) * YARD, r: mix(a[2]!, h!, u) - Math.hypot(x - a[0], y - a[1]) * 0.1 * u * (1 - u) };
       }))
-      : smoothPath([...path, path[0]].map(([x, y]) => [x, y, 0] as const));
+      : smoothPath([...path, path[0]].map(([x, y, h = 0]) => [x, y, h / YARD] as const));
     // Puntos a distancia pareja: anda siempre a la misma velocidad
     const long = line.map((p, i) => (i ? Math.hypot(p.x - line[i - 1].x, p.z - line[i - 1].z) : 0));
     const total = long.reduce((s, v) => s + v, 0);
@@ -439,9 +576,9 @@ export function buildHole(def: HoleDef): Hole {
       while (k < line.length - 1 && past + long[k] < at) past += long[k++];
       const u = clamp((at - past) / (long[k] || 1), 0, 1);
       const [x, z] = [mix(line[k - 1].x, line[k].x, u), mix(line[k - 1].z, line[k].z, u)];
-      pts.push({ x, z, y: cable ? mix(line[k - 1].r, line[k].r, u) : height(x, z) });
+      pts.push({ x, z, y: cable || flying ? mix(line[k - 1].r, line[k].r, u) : height(x, z) });
     }
-    for (let i = 0; i < count; i++) hole.movers.push({ kind, pts, every, late: i / count, r: kind === 'gondola' ? 1.9 : 0.95, h: kind === 'gondola' ? 3.5 : 2.4 });
+    for (let i = 0; i < count; i++) hole.movers.push({ kind, pts, every, late: i / count, ...{ gondola: { r: 1.9, h: 3.5 }, pinguino: { r: 0.95, h: 2.4 }, islote: { r: 3.4, h: 7 } }[kind] });
   }
   const r = random(def.seed + 99);
   const gauss = (): number => r() + r() + r() - 1.5;
@@ -449,7 +586,8 @@ export function buildHole(def: HoleDef): Hole {
     for (let n = 0, tries = 0; n < count && tries < count * 12; tries++) {
       const x = (cx + gauss() * spread * 1.4) * YARD;
       const z = -(cy + gauss() * spread * 2) * YARD;
-      if (field('land', x, z) > (mesas ? -3 : -6) || field('fairway', x, z) < 3.5 || field('green', x, z) < 7 || field('bunker', x, z) < 3 || field('stream', x, z) < 4 || field('ice', x, z) < 4 || Math.hypot(x - tx, z - tz) < 14) continue;
+      if (field('land', x, z) > (mesas ? -3 : -6) || field('fairway', x, z) < 3.5 || field('green', x, z) < 7 || field('bunker', x, z) < 3 || field('stream', x, z) < 4 || field('ice', x, z) < 4 || field('path', x, z) < 4.5 || Math.hypot(x - tx, z - tz) < 14) continue;
+      if (hole.world === 'sky' && hole.normal(x, z, { x: 0, y: 1, z: 0 }).y < 0.84) continue;
       if (hole.pillars.some((p) => Math.hypot(p.x - x, p.z - z) < 7) || hole.blocks.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + 5)) continue;
       if (hole.trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.2)) continue;
       if (hole.world === 'snow') { // pinos: `h` es el alto total
@@ -462,5 +600,6 @@ export function buildHole(def: HoleDef): Hole {
       n++;
     }
   }
+  def.solids?.forEach(build);
   return hole;
 }

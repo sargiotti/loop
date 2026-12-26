@@ -1,22 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { buildHole, YARD } from './hole';
 import { CANON_HOLES } from './canon';
+import { perfect, play, run } from './course.check';
 import { ISLA_HOLES } from './holes';
-import { NIEVE_HOLES } from './nieve';
-import { walkerAt } from './ball';
-import { advance, lieOf, preview, reach, recover, startHole, strike, suggest, zoneFor } from './round';
+import { advance, preview, reach, recover, startHole, strike, suggest, zoneFor } from './round';
 import { PUTTER } from './clubs';
 import { cursorAt, judge, puttCursorAt, swingConfig } from './swing';
 import type { PlayState } from './round';
 
 const holes = ISLA_HOLES.map(buildHole);
-const canyon = CANON_HOLES.map(buildHole);
-const snow = NIEVE_HOLES.map(buildHole);
-const run = (s: PlayState): void => {
-  for (let i = 0; i < 4000 && advance(s, 1 / 60, () => {}); i++);
-};
 const normal = { white: 1, left: 1, right: 1 };
-const perfect = judge(0, normal);
 
 describe('barra', () => {
   it('sube, vuelve y sigue de largo si no se toca', () => {
@@ -45,11 +38,6 @@ describe('barra', () => {
 });
 
 describe('hoyos', () => {
-  it.each([...holes, ...canyon, ...snow].map((h) => [h.def.id, h] as const))('%s: salida, ruta y bandera donde corresponden', (_, h) => {
-    expect(h.surface(h.tee.x, h.tee.z)).toBe('tee');
-    expect(h.surface(h.pin.x, h.pin.z)).toBe('green');
-    for (const [x, y] of h.def.route) expect(h.surface(x * YARD, -y * YARD)).toBe('fairway');
-  });
   it('al mar: un Golpe más y se repite; al arroyo: la corriente la deja en el banco de arena', () => {
     const at = (s: PlayState, x: number, y: number): void => void Object.assign(s.ball, { mode: 'air', x: x * YARD, z: -y * YARD, y: 12, vx: 0, vy: 0, vz: 0 });
     const sea = startHole(holes[5], 1);
@@ -93,48 +81,6 @@ describe('hoyos', () => {
       const off = judge(0.05, normal);
       expect(roll(club, -1, -1, off)).toEqual(roll(club, -1, 0, off));
     }
-  });
-  it('en la nieve: 18 y par 72; en el hielo la pelota sigue de largo y lo que se pasea la hace rebotar', () => {
-    expect(new Set(snow.map((h) => h.def.id)).size).toBe(18);
-    expect(snow.reduce((n, h) => n + h.def.par, 0)).toBe(72);
-    const rink = snow.find((h) => h.def.id === 'pinguinos')!;
-    // Rasante, a 9 m/s: sobre el hielo llega bastante más lejos que en la calle de la playa.
-    const slide = (h: (typeof snow)[number], x: number, y: number): number => {
-      const s = startHole(h, 1);
-      Object.assign(s.ball, { mode: 'roll', x: x * YARD, z: -y * YARD, y: h.height(x * YARD, -y * YARD), vx: 9, vy: 0, vz: 0, t: 0 });
-      run(s);
-      return s.ball.x - x * YARD;
-    };
-    expect(slide({ ...rink, movers: [] }, 60, 118)).toBeGreaterThan(2 * slide(holes[0], ...holes[0].def.route[0]));
-    const w = rink.movers[0];
-    const at = { x: 0, y: 0, z: 0, ahead: 0 };
-    const s = startHole(rink, 1);
-    walkerAt(w, 0.1, at);
-    const kinds: string[] = [];
-    Object.assign(s.ball, { mode: 'air', at: 0, t: 0, x: at.x - 2, z: at.z, y: at.y + 0.8, vx: 20, vy: 0, vz: 0 });
-    for (let i = 0; i < 40; i++) advance(s, 1 / 120, (e) => kinds.push(e.kind));
-    expect(kinds.some((k) => k === 'stone' || k === 'tree')).toBe(true);
-    expect(s.ball.vx).toBeLessThan(0);
-  });
-  it('en el cañón: 18 y par 72; al barranco es un Golpe más y se repite, y la pared de una meseta no se atraviesa', () => {
-    expect(new Set(canyon.map((h) => h.def.id)).size).toBe(18);
-    expect(canyon.reduce((n, h) => n + h.def.par, 0)).toBe(72);
-    const s = startHole(canyon[1], 1);
-    const { x, z } = s.ball;
-    const kinds: string[] = [];
-    strike(s, { heading: Math.PI / 2, club: 0, power: 1, top: 0, side: 0, impact: perfect });
-    for (let i = 0; i < 4000 && advance(s, 1 / 60, (e) => kinds.push(e.kind)); i++);
-    expect(kinds).toContain('abyss');
-    recover(s);
-    expect([s.strokes, s.ball.x, s.ball.z]).toEqual([2, x, z]);
-    // De frente contra la pared, 9 m más abajo del borde: rebota o cae, nunca queda adentro ni arriba.
-    const w = startHole(canyon[0], 1);
-    const { pin } = w.hole;
-    let edge = pin.z;
-    while (w.hole.field('land', pin.x, edge) < 0) edge += 1;
-    Object.assign(w.ball, { mode: 'air', x: pin.x, z: edge + 12, y: w.hole.top(pin.x, pin.z) - 9, vx: 0, vz: -30, vy: 0, t: 1 });
-    for (let i = 0; i < 240; i++) advance(w, 1 / 120, () => {});
-    expect(w.hole.field('land', w.ball.x, w.ball.z)).toBeGreaterThan(-2);
   });
   it('una columna de piedra devuelve la pelota', () => {
     const s = startHole(holes[7], 1);
@@ -224,56 +170,10 @@ describe('hoyos', () => {
     for (let v = 1; v <= 9; v++) expect(speeds[v]).toBeGreaterThan(60); // parejo: 100 de cada uno
     for (const n of count((w) => Math.floor(((w.angle + Math.PI) / (Math.PI * 2)) * 8))) expect(n).toBeGreaterThan(70);
   });
-  const hit = (s: PlayState, heading: number, club: number, power: number): void => strike(s, { heading, club, power, top: 0, side: 0, impact: perfect });
-  // Prueba el tiro, mira cuánto lo corrió el viento y corrige mira, fuerza y palo. Si ahí no llega, apunta más corto.
-  const correct = (s: PlayState, a: ReturnType<typeof suggest>): [number, number, number] => {
-    const strongest = ['tee', 'fairway'].includes(lieOf(s)) ? 0 : 2;
-    let best: [number, number, number] = [a.heading, a.club, Math.min(1, a.distance / reach(s, a.club))];
-    for (const part of [1, 0.85, 0.7, 0.55]) {
-      const goal = preview(s, a.heading, a.club, Math.min(1, a.distance / reach(s, a.club)) * part);
-      let [heading, club, power] = [a.heading, a.club, Math.min(1, a.distance / reach(s, a.club)) * part];
-      for (let i = 0; i < 8; i++) {
-        const trial: PlayState = { ...s, ball: { ...s.ball } };
-        hit(trial, heading, club, power);
-        let landed = false;
-        for (let k = 0; k < 2400 && !landed; k++) if (!advance(trial, 1 / 120, () => (landed = true))) break;
-        const [dx, dz] = [goal.x - trial.ball.x, goal.z - trial.ball.z];
-        const [short, right] = [dx * Math.sin(heading) - dz * Math.cos(heading), dx * Math.cos(heading) + dz * Math.sin(heading)];
-        if (Math.hypot(short, right) < 1.5) {
-          run(trial);
-          if (trial.ball.mode !== 'lost') return [heading, club, power];
-          break;
-        }
-        heading += Math.atan2(right, goal.d * YARD);
-        const yards = power * reach(s, club) + (short / YARD) * 0.9;
-        while (club > strongest && yards > reach(s, club)) club--;
-        power = Math.min(1, Math.max(0.05, yards / reach(s, club)));
-        best = [heading, club, power];
-      }
-    }
-    return best;
-  };
-  const play = (h: (typeof holes)[number], speed: number, angle: number): number => {
-    const s = startHole(h, 1);
-    s.wind = { speed, angle, x: Math.sin(angle) * speed, z: -Math.cos(angle) * speed };
-    while (s.ball.mode !== 'holed' && s.strokes < 12) {
-      const a = suggest(s);
-      if (a.club === PUTTER) hit(s, a.heading, PUTTER, Math.min(1, a.distance / reach(s, PUTTER) + 0.06));
-      else if (speed) hit(s, ...correct(s, a));
-      else hit(s, a.heading, a.club, Math.min(1, a.distance / reach(s, a.club)));
-      run(s);
-      recover(s);
-    }
-    return s.strokes;
-  };
-  // Un Jugador que sigue la sugerencia y clava todo tiene que andar cerca del Par.
-  it.each([...holes, ...canyon, ...snow].map((h) => [h.def.id, h] as const))('%s: se juega siguiendo la sugerencia', (_, h) => {
-    expect(play(h, 0, 0)).toBeLessThanOrEqual(h.def.par + 1);
-  });
+});
   it('con 9 de viento la sugerencia no propone un cruce imposible ni un palo que pega contra la loma', () => {
-    for (const h of [canyon[3], holes[11]]) {
+    for (const h of [buildHole(CANON_HOLES[3]), holes[11]]) {
       const ahead = Math.atan2(h.pin.x - h.tee.x, h.tee.z - h.pin.z);
       for (const angle of [ahead + Math.PI, ahead + Math.PI / 2]) expect(play(h, 9, angle)).toBeLessThanOrEqual(h.def.par + 2);
     }
   });
-});

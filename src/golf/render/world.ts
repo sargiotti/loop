@@ -16,6 +16,7 @@ import { sign } from './beach/sign';
 import { beachStage, volcano } from './beach/sky';
 import { sea, stream } from './beach/water';
 import { canyon } from './canyon/build';
+import { sky } from './sky/build';
 import { snow } from './snow/build';
 import type { Stage } from './stage';
 
@@ -27,6 +28,7 @@ export interface World {
   ground(x: number, z: number): number; // altura del suelo que se ve
   setGrid(ball: { x: number; z: number } | null): void; // caída del green alrededor del putt; null = apagada
   setWind(angle: number, speed: number): void;
+  flare(): void; // la pelota pasó por un aro
   update(time: number, camera: THREE.Camera, ball: { x: number; z: number }, beat: number): void; // beat: el reloj de lo que se mueve a ritmo fijo
   dispose(): void;
 }
@@ -148,14 +150,15 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
   const group = new THREE.Group();
   const scene = sceneOf(hole.def.id);
   const snowy = hole.world === 'snow' ? await snow(hole) : null;
-  const around = snowy ?? (hole.mesa ? await canyon(hole) : null);
+  const heaven = hole.world === 'sky' ? await sky(hole) : null;
+  const around = snowy ?? heaven ?? (hole.mesa ? await canyon(hole) : null);
   const stage = around?.stage ?? beachStage();
   const kit = around?.kit ?? (await loadKit());
   const own = around ? null : await landmark(hole, scene, kit);
   step(0.25);
   const lay = around ? { near: [], far: [], keep: around.keep } : layProps(hole, scene, hole.def.seed);
-  const spots = snowy ? [] : layPlants(hole, hole.def.seed, lay.keep);
-  const tex = fieldTextures(hole, [...spots, ...lay.keep], snowy?.lamps);
+  const spots = snowy ? [] : layPlants(hole, hole.def.seed, lay.keep, heaven?.road);
+  const tex = fieldTextures(hole, [...spots, ...lay.keep], snowy?.lamps, heaven ?? undefined);
   step(0.45);
   await nextPaint();
   const land = terrain(hole, tex, kit, stage.night);
@@ -191,6 +194,7 @@ export async function buildWorld(hole: Hole, step: (k: number) => void): Promise
       grid.group.visible = ball !== null;
       if (ball) grid.aim(ball.x, ball.z);
     },
+    flare: () => heaven?.flare(),
     setWind(angle, speed) {
       f.cloth.rotation.y = Math.PI / 2 - angle; // la tela (eje +x) mira hacia donde sopla
       f.breeze.value = clamp(speed / 9, 0.12, 1);

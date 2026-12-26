@@ -10,5 +10,5 @@ export interface Stage {
   fog: THREE.ColorRepresentation; fogNear: number; fogFar: number;
   ink: number; // color de la línea
   look: Look;
-  place: 'beach' | 'canyon' | 'snow'; night: number; // para el sonido de fondo: dónde es y cuánto anocheció (0 a 1)
+  place: 'beach' | 'canyon' | 'snow' | 'sky'; night: number; // para el sonido de fondo: dónde es y cuánto anocheció (0 a 1)
 }

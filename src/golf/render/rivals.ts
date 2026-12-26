@@ -137,7 +137,7 @@ export function createRivals(scene: THREE.Scene, root: HTMLElement) {
               label(r);
             }
           }
-        } else if (r.rest) r.at.set(r.rest.x, hole.height(r.rest.x, r.rest.z) + BALL_R, r.rest.z);
+        } else if (r.rest) r.at.set(r.rest.x, hole.floor(r.rest.x, r.rest.z) + BALL_R, r.rest.z);
         else {
           drop(key);
           continue;
@@ -154,7 +154,7 @@ export function createRivals(scene: THREE.Scene, root: HTMLElement) {
         ball.scale.setScalar(size);
         ball.visible = visible;
         hole.normal(at.x, at.z, n);
-        const y = Math.max(0, ground(at.x, at.z));
+        const y = Math.max(0, ground(at.x, at.z), hole.decks.length ? hole.deck(at.x, at.z, at.y) : 0);
         if (y === 0) n.set(0, 1, 0);
         shade.visible = visible;
         shade.position.set(at.x + n.x * 0.02, y + n.y * 0.02, at.z + n.z * 0.02);

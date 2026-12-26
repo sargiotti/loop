@@ -214,7 +214,19 @@ export function createMarks(scene: THREE.Scene) {
       lay(shade, hole, ground, s.x, s.z, 0.02);
       const h = Math.max(0, s.y - shade.position.y);
       shade.scale.setScalar(r * (1.15 + Math.min(2.2, h * 0.08)));
-      (shade.material as THREE.MeshBasicMaterial).opacity = 0.55 / (1 + h * 0.02);
+      const shadow = shade.material as THREE.MeshBasicMaterial;
+      shadow.opacity = 0.55 / (1 + h * 0.02);
+      // Sobre la nube, blanco con blanco no se ve: viaja adentro de un hueco azul.
+      const milky = s.ball.mode === 'ride' || (s.ball.mode === 'roll' && hole.world === 'sky' && hole.surface(s.x, s.z) === 'path');
+      shadow.color.set(milky ? 0x1f5fc4 : 0x101418);
+      if (milky) {
+        if (s.ball.mode === 'ride') {
+          shade.position.set(s.x, s.y + 0.03, s.z);
+          shade.quaternion.setFromUnitVectors(up, n.set(0, 1, 0));
+        }
+        shade.scale.setScalar(Math.max(r * 2.6, 0.16));
+        shadow.opacity = 0.8;
+      }
       const td = camera.position.distanceTo(target.position);
       target.scale.setScalar(putting ? 0.12 : Math.max(0.6, td * 0.03) * (1 + 0.07 * Math.sin(time * 4)));
 

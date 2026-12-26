@@ -9,7 +9,7 @@ import type { PieceId } from './music-score';
 
 const TAU = Math.PI * 2;
 const SR = 44100;
-export type GolfSound = 'tick' | 'swing' | 'wood' | 'iron' | 'putt' | 'duff' | 'blast' | 'turf' | 'chime' | 'fly' | 'thud' | 'puff' | 'splash' | 'leaves' | 'pole' | 'cup' | 'pop' | 'good' | 'club';
+export type GolfSound = 'tick' | 'swing' | 'wood' | 'iron' | 'putt' | 'duff' | 'blast' | 'turf' | 'chime' | 'fly' | 'thud' | 'puff' | 'splash' | 'leaves' | 'pole' | 'cup' | 'pop' | 'good' | 'club' | 'ring' | 'cloud' | 'bell';
 
 export interface Strike { kind: 'wood' | 'iron' | 'putt'; quality: 'perfect' | 'good' | 'bad'; power: number; sand: boolean; deep: boolean }
 
@@ -79,6 +79,15 @@ function bank(sr: number): Record<GolfSound, () => Float32Array> {
     duff: () => hitSound(sr, { seed: 8, seconds: 0.35, crack: [900, 0.6, 0.014], modes: [[390, 0.5, 0.02], [640, 0.25, 0.014]], push: [150, 80, 0.7, 0.05], drive: 1.1, echo: 0.2 }),
     blast: () => blastSound(sr),
     turf: noisy(14, 0.24, (t) => 1500 - 2800 * t, 0.7, (t) => Math.min(1, t * 160) * Math.exp(-t * 21)), // el pasto que se corta
+    // El aro: cinco campanitas que suben con un soplo de aire abajo
+    ring: () => shot(sr, 1.9, (t) => [784, 987.8, 1174.7, 1568, 1975.5].reduce((v, hz, i) => (t > i * 0.055 ? v + (0.85 - i * 0.1) * Math.min(1, (t - i * 0.055) * 140) * bell(t - i * 0.055, hz, 0.55) : v), 0) + 0.16 * (Math.random() * 2 - 1) * Math.min(1, t * 9) * Math.exp(-t * 5)),
+    // Subirse al río de nube: un soplo que se abre y se va, con dos notas que suben
+    cloud: () => {
+      const [r, f] = [rng(16), filter(sr)];
+      return shot(sr, 1.5, (t) => f(r(), 500 + 1500 * Math.sin(Math.min(1, t / 0.9) * Math.PI * 0.5), 1.1).band * Math.min(1, t * 9) * Math.exp(-t * 2.6) * 1.1 + [587.3, 880].reduce((v, hz, i) => (t > i * 0.12 ? v + 0.3 * Math.min(1, (t - i * 0.12) * 60) * bell(t - i * 0.12, hz, 0.5) : v), 0));
+    },
+    // La campana de oro: grande y redonda, tarda en callarse
+    bell: () => shot(sr, 5.5, (t) => [[146.8, 0.5, 2.6], [293.7, 1, 1.9], [370, 0.42, 1.2], [440, 0.4, 1], [587.3, 0.5, 0.8], [796, 0.24, 0.4], [1174.7, 0.18, 0.22]].reduce((v, [hz, a, d], i) => v + a * Math.sin(TAU * hz * t * (1 + (i % 2 ? 0.0012 : 0))) * Math.exp(-t / d), 0) * Math.min(1, t * 400)),
     // La Clavada: dos campanitas suaves que entran después del golpe, para no taparlo.
     chime: () => shot(sr, 1.7, (t) => [1318.5, 1975.5, 2637].reduce((v, hz, i) => (t > 0.09 + i * 0.075 ? v + (1 - i * 0.22) * Math.min(1, (t - 0.09 - i * 0.075) * 120) * bell(t - 0.09 - i * 0.075, hz, 0.5) : v), 0)),
     // La pelota que se va: un silbido finito que baja.
@@ -148,6 +157,26 @@ const crystals = (): Float32Array => {
     for (let i = 0; i < SR * 1.5; i++) {
       const t = i / SR;
       d[Math.floor(at * SR) + i] += amp * (Math.sin(TAU * hz * t) + 0.3 * Math.sin(TAU * hz * 1.52 * t) * Math.exp(-t * 8)) * Math.min(1, t * 200) * Math.exp(-t * 3.6);
+    }
+  }
+  return loopLevel(d);
+};
+
+// Campanitas de viento colgadas en las ruinas: caños de metal que se tocan de a dos o tres, y un pájaro cada tanto.
+const chimes = (): Float32Array => {
+  const d = new Float32Array(SR * 14);
+  for (const [at, hz, amp] of [[0.6, 1174.7, 0.8], [0.95, 880, 0.6], [1.5, 1480, 0.4], [5.1, 987.8, 0.7], [5.3, 1318.5, 0.5], [9.2, 880, 0.7], [9.7, 1174.7, 0.6], [9.95, 1760, 0.35]]) {
+    for (let i = 0; i < SR * 2.6; i++) {
+      const t = i / SR;
+      d[Math.floor(at * SR) + i] += amp * (Math.sin(TAU * hz * t) + 0.22 * Math.sin(TAU * hz * 2.76 * t) * Math.exp(-t * 7)) * Math.min(1, t * 150) * Math.exp(-t * 2);
+    }
+  }
+  for (const [at, from, to] of [[3.4, 2300, 2900], [3.62, 2900, 2500], [7.4, 2500, 3100], [7.6, 2500, 3100], [7.82, 3000, 2300]]) {
+    let phase = 0;
+    for (let i = 0; i < SR * 0.17; i++) {
+      const k = i / (SR * 0.17);
+      phase += (TAU * (from + (to - from) * k)) / SR;
+      d[Math.floor(at * SR) + i] += 0.34 * Math.sin(phase) * Math.sin(Math.PI * k) ** 2;
     }
   }
   return loopLevel(d);
@@ -224,14 +253,14 @@ export function createGolfAudio(tune: PieceId) {
     else setTimeout(() => void (off() && ctx?.suspend().catch(() => {})), 250);
   };
 
-  // Lo que se escucha de fondo en cada lugar: el mar en la playa; en el cañón, viento y agua lejos, y grillos cuando anochece.
-  let place: { at: 'beach' | 'canyon' | 'snow'; night: number } = { at: 'beach', night: 0 };
-  let air: { beach: GainNode; wind: GainNode | null; night: GainNode | null; ice: GainNode | null; load(d: Float32Array): AudioBuffer } | null = null;
+  // Lo que se escucha de fondo en cada lugar: el mar en la playa; en el cañón, viento y agua lejos, y grillos cuando anochece; en el cielo, campanitas de viento.
+  let place: { at: 'beach' | 'canyon' | 'snow' | 'sky'; night: number } = { at: 'beach', night: 0 };
+  let air: { beach: GainNode; wind: GainNode | null; night: GainNode | null; ice: GainNode | null; chimes: GainNode | null; load(d: Float32Array): AudioBuffer } | null = null;
   const setAir = (): void => {
     if (!ctx || !master || !air) return;
     const canyon = place.at === 'canyon';
     const windy = place.at !== 'beach';
-    if (windy && !air.wind) {
+    if (windy) {
       const loop = (d: Float32Array): GainNode => {
         const [s, g] = [ctx!.createBufferSource(), ctx!.createGain()];
         s.buffer = air!.load(d);
@@ -241,12 +270,14 @@ export function createGolfAudio(tune: PieceId) {
         s.start();
         return g;
       };
-      air.wind = loop(breeze());
-      air.night = loop(crickets());
-      air.ice = loop(crystals());
+      air.wind ??= loop(breeze());
+      if (canyon) air.night ??= loop(crickets());
+      if (place.at === 'snow') air.ice ??= loop(crystals());
+      if (place.at === 'sky') air.chimes ??= loop(chimes());
     }
     air.beach.gain.setTargetAtTime(windy ? 0 : 1, ctx.currentTime, 0.8);
     air.wind?.gain.setTargetAtTime(windy ? 0.075 : 0, ctx.currentTime, 0.8);
+    air.chimes?.gain.setTargetAtTime(place.at === 'sky' ? 0.03 : 0, ctx.currentTime, 0.8);
     air.ice?.gain.setTargetAtTime(place.at === 'snow' ? 0.022 : 0, ctx.currentTime, 0.8);
     air.night?.gain.setTargetAtTime(canyon ? 0.05 * Math.max(0, Math.min(1, (place.night - 0.45) / 0.45)) : 0, ctx.currentTime, 0.8);
   };
@@ -289,7 +320,7 @@ export function createGolfAudio(tune: PieceId) {
       sea.connect(g).connect(beach).connect(master);
       sea.start();
       lfo.start();
-      air = { beach, wind: null, night: null, ice: null, load: put };
+      air = { beach, wind: null, night: null, ice: null, chimes: null, load: put };
       setAir();
       apply();
       startMusic();
@@ -330,7 +361,7 @@ export function createGolfAudio(tune: PieceId) {
         setTimeout(prepare, 30);
       }
     },
-    setPlace(at: 'beach' | 'canyon' | 'snow', night = 0): void {
+    setPlace(at: 'beach' | 'canyon' | 'snow' | 'sky', night = 0): void {
       place = { at, night };
       setAir();
     },
